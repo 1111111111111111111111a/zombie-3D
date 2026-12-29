@@ -2,7 +2,8 @@
 
 2D 像素版《废土孤影》（ApocalypseDemo）的 3D 试验支线。Godot 4.3 / GL Compatibility，**全程序化低模**：角色、树石、破屋、草丛、地面贴图都由代码/脚本生成，不依赖外部模型资产。
 
-当前版本 **v0.1 原型（第一章试验场）**：俯视 3D 镜头 + 一个可玩的小切片（跑动、挥砍、砍树、挖矿、清游荡丧尸、打巨型冲撞者）。
+当前版本 **v0.2 原型（第一章试验场）**：俯视 3D 镜头 + 一个可玩的小切片（跑动、挥砍、砍树、挖矿、清游荡丧尸、打巨型冲撞者）。
+v0.2 重做了主角建模（见下「主角建模」）。
 
 ## 运行
 
@@ -14,6 +15,9 @@ godot --path .
 godot --path . -- --demo
 godot --path . -- --demo --demoquit     # 演示结束自动退出
 
+# 主角模型展示（镜头贴身绕圈 + 定时挥砍，无 HUD）
+godot --path . -- --showcase
+
 # 无显卡环境录屏（Linux / xvfb）
 xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-driver opengl3 \
   --resolution 1280x720 --write-movie out.avi --fixed-fps 60 --quit-after 1465 -- --demo
@@ -21,8 +25,23 @@ xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-driver opengl3
 
 ## 演示视频
 
-- `demo_v0.1.mp4`：自动演示全程 24.4s / 1280×720 / 60fps（砍树 → 挖矿 → 三只游荡者 → 破障冲撞者 → 收尾）
-- `demo_v0.1.png`：六格分镜
+- `docs/showcase_v0.2.mp4`：主角建模特写（环绕一周 + 挥砍），12s / 1280×720 / 60fps
+- `docs/showcase_v0.2.png`：主角六视角拼图
+- `docs/demo_v0.2.mp4`：自动演示全程 24.4s / 1280×720 / 60fps（砍树 → 挖矿 → 三只游荡者 → 破障冲撞者 → 收尾）
+- `docs/demo_v0.2.png`：六格分镜
+
+## 主角建模（v0.2）
+
+主角不再是纯方盒拼装，改用 `scripts/model_kit.gd` 的**倒角方盒**（六面 + 12 条棱斜切 + 8 个角，平直着色）和**多边形挤出**（柴刀刀身）重画：
+
+- 头：脖子 + 倒角头部 + 头发（顶盖/后脑/鬓角/刘海）+ 耳朵 + 眉毛（微斜）+ 眼白/瞳孔 + 鼻子 + 嘴 + 下巴胡茬；整头 ×1.12
+- 躯干：腰腹 / 胸 / 肩轭 / 两侧肩垫 / 后领 + 两片翻领 / 拉链 / 胸袋 / 腰带 + 金属带扣 + 腰包
+- 手臂：肩袖 + 卷起的袖口 + 露出的前臂 + 腕带 + 手 + 拇指（左右各一）
+- 背包：主包 + 顶盖 + 后袋 + 两侧袋 + 横绑的睡袋卷（两道绑带）+ 过肩/胸前肩带 + 卡扣 + 侧面水壶
+- 柴刀：柄尾 + 握柄 + 三道缠带 + 护手 + 挤出成型的刀身（直背、弧刃、收尖）
+- 腿：牛仔裤大腿（侧袋）/ 膝盖补强 / 小腿 / 靴口 / 靴筒 / 鞋面 + 鞋头 + 鞋底（两腿镜像）
+- 配色：橄榄绿外套 + 蓝灰牛仔裤 + 棕靴 + 卡其背包 + 锈红睡袋卷（沿用 2D 版主角配色口径）
+- 丧尸（walker / brute）暂未重画，仍是旧的方盒版本；环境光 0.55 → 0.66（阴影面更清楚）
 
 ## v0.1 已实现
 
@@ -53,7 +72,7 @@ xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-driver opengl3
 - 树冠挡住玩家时临时半透明（避免站在树后被遮住）
 - 镜头：FOV 40，约 51° 俯角跟随（指数平滑），受击轻微震屏
 
-## 数值（v0.1）
+## 数值（v0.1 起未变）
 
 | 项 | 值 |
 |---|---|
@@ -76,6 +95,7 @@ scripts/zombie3d.gd          丧尸 AI（游荡/追击/挥抓/倒地淡出）
 scripts/resource_node3d.gd   树与石头（砍/挖、倒下/碎裂、半透明）
 scripts/hud3d.gd             HUD 自绘
 scripts/demo_bot.gd          自动演示时间线
+scripts/model_kit.gd         倒角方盒 / 多边形挤出网格生成器（主角建模用）
 scripts/fx3d.gd              粒子、挥砍弧光、飘字、低模多面体生成
 shaders/hp_bar3d.gdshader    头顶血条（billboard + 血量填充）
 assets/tex/ground.png        地面贴图（tools/gen_ground.py 生成）

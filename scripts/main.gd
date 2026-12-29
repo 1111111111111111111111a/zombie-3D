@@ -20,6 +20,9 @@ var tree_demo: ResourceNode3D
 var rock_demo: ResourceNode3D
 var kills := 0
 var demo_mode := false
+var showcase_mode := false
+var _showcase_t := 0.0
+var _showcase_atk := 1.0
 var _cam_pos := Vector3.ZERO
 var _shake := 0.0
 var _time := 0.0
@@ -31,6 +34,7 @@ var _trees: Array = []
 func _ready() -> void:
 	rng.seed = 20261229
 	demo_mode = "--demo" in OS.get_cmdline_user_args()
+	showcase_mode = "--showcase" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
 	_build_grass()
@@ -39,6 +43,8 @@ func _ready() -> void:
 	_spawn_player()
 	_build_camera()
 	_build_hud()
+	if showcase_mode:
+		hud.visible = false
 	if demo_mode:
 		hud.title_alpha = 1.0
 		var tw := create_tween()
@@ -68,7 +74,7 @@ func _build_env() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.55
+	env.ambient_light_energy = 0.66
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_exposure = 0.95
 	env.fog_enabled = true
@@ -449,10 +455,27 @@ func _update_occlusion() -> void:
 		t.set_opacity(0.36 if occl else 1.0)
 
 
+func _run_showcase(delta: float) -> void:
+	# 主角模型展示：镜头贴身绕圈 + 定时挥砍
+	_showcase_t += delta
+	var ang := _showcase_t * 0.62 + 0.55
+	var dist := 4.1
+	var target := player.global_position + Vector3(0.0, 1.02, 0.0)
+	cam.global_position = target + Vector3(sin(ang) * dist, 1.15, cos(ang) * dist)
+	cam.look_at(target, Vector3.UP)
+	_showcase_atk -= delta
+	if _showcase_atk <= 0.0:
+		_showcase_atk = 1.75
+		player.try_attack()
+
+
 func _process(delta: float) -> void:
 	_time += delta
 	if player != null:
 		_update_occlusion()
+	if showcase_mode and cam != null and player != null:
+		_run_showcase(delta)
+		return
 	if cam != null and player != null:
 		var target := player.global_position + CAM_OFFSET
 		_cam_pos = _cam_pos.lerp(target, 1.0 - exp(-7.5 * delta))
