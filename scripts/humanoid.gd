@@ -204,26 +204,23 @@ func _build_player(p: Dictionary) -> void:
 	_smooth(head, ModelKit.ellipsoid(0.020, 0.038, 0.028, Vector3(0.121, 0.183, 0.008), 6, 12), p["skin"])
 	_smooth(head, ModelKit.ellipsoid(0.009, 0.022, 0.014, Vector3(-0.133, 0.182, 0.004), 4, 8), p["skin_shade"])
 	_smooth(head, ModelKit.ellipsoid(0.009, 0.022, 0.014, Vector3(0.133, 0.182, 0.004), 4, 8), p["skin_shade"])
-	# 眉毛（两段：主眉 + 外侧下垂眉尾，读起来是自然的弧形眉）
-	_cbox(head, Vector3(0.044, 0.0105, 0.014), Vector3(-0.042, 0.232, -0.110), p["brow"], 0.004, 0.0, 0.9, Vector3(0.0, 0.0, 0.02))
-	_cbox(head, Vector3(0.044, 0.0105, 0.014), Vector3(0.042, 0.232, -0.110), p["brow"], 0.004, 0.0, 0.9, Vector3(0.0, 0.0, -0.02))
-	_cbox(head, Vector3(0.026, 0.009, 0.012), Vector3(-0.069, 0.228, -0.099), p["brow"], 0.004, 0.0, 0.9, Vector3(0.0, 0.0, 0.14))
-	_cbox(head, Vector3(0.026, 0.009, 0.012), Vector3(0.069, 0.228, -0.099), p["brow"], 0.004, 0.0, 0.9, Vector3(0.0, 0.0, -0.14))
-	# 眼窝阴影（在眼睛周围垫一层略深的肤色，让眼睛不“浮”在脸上）
-	_smooth(head, ModelKit.ellipsoid(0.029, 0.020, 0.008, Vector3(-0.047, 0.202, -0.111), 5, 12), p["skin_mid"])
-	_smooth(head, ModelKit.ellipsoid(0.029, 0.020, 0.008, Vector3(0.047, 0.202, -0.111), 5, 12), p["skin_mid"])
-	# 眼白 + 棕色虹膜 + 瞳孔 + 高光（两眼同高、瞳孔居中，正视前方）
-	_smooth(head, ModelKit.ellipsoid(0.0195, 0.0135, 0.010, Vector3(-0.047, 0.199, -0.1135), 6, 12), p["eye_white"], Vector3.ZERO, 0.78)
-	_smooth(head, ModelKit.ellipsoid(0.0195, 0.0135, 0.010, Vector3(0.047, 0.199, -0.1135), 6, 12), p["eye_white"], Vector3.ZERO, 0.78)
-	_smooth(head, ModelKit.ellipsoid(0.0124, 0.0120, 0.0080, Vector3(-0.0468, 0.1990, -0.1186), 5, 10), p["iris"], Vector3.ZERO, 0.62)
-	_smooth(head, ModelKit.ellipsoid(0.0124, 0.0120, 0.0080, Vector3(0.0468, 0.1990, -0.1186), 5, 10), p["iris"], Vector3.ZERO, 0.62)
-	_smooth(head, ModelKit.ellipsoid(0.0068, 0.0078, 0.005, Vector3(-0.0468, 0.1990, -0.1212), 4, 8), p["eye"], Vector3.ZERO, 0.5)
-	_smooth(head, ModelKit.ellipsoid(0.0068, 0.0078, 0.005, Vector3(0.0468, 0.1990, -0.1212), 4, 8), p["eye"], Vector3.ZERO, 0.5)
-	_smooth(head, ModelKit.ellipsoid(0.0026, 0.0026, 0.0022, Vector3(-0.0498, 0.2020, -0.1235), 4, 8), p["eye_white"], Vector3.ZERO, 0.75)
-	_smooth(head, ModelKit.ellipsoid(0.0026, 0.0026, 0.0022, Vector3(0.0438, 0.2020, -0.1235), 4, 8), p["eye_white"], Vector3.ZERO, 0.75)
-	# 上眼睑线（细细一条深肤色弧线，压住眼白上缘）
-	_cbox(head, Vector3(0.042, 0.006, 0.013), Vector3(-0.047, 0.212, -0.112), p["brow"], 0.003, 0.0, 0.9, Vector3(0.0, 0.0, -0.06))
-	_cbox(head, Vector3(0.042, 0.006, 0.013), Vector3(0.047, 0.212, -0.112), p["brow"], 0.003, 0.0, 0.9, Vector3(0.0, 0.0, 0.06))
+	# 眉毛（两段：主眉 + 外侧眉尾，偏棕、薄贴，不画成黑杠）
+	_cbox(head, Vector3(0.044, 0.010, 0.011), Vector3(-0.042, 0.236, -0.109), p["brow"], 0.004, 0.0, 0.9, Vector3(0.0, 0.0, 0.03))
+	_cbox(head, Vector3(0.044, 0.010, 0.011), Vector3(0.042, 0.236, -0.109), p["brow"], 0.004, 0.0, 0.9, Vector3(0.0, 0.0, -0.03))
+	_cbox(head, Vector3(0.026, 0.009, 0.009), Vector3(-0.069, 0.232, -0.098), p["brow"], 0.004, 0.0, 0.9, Vector3(0.0, 0.0, 0.16))
+	_cbox(head, Vector3(0.026, 0.009, 0.009), Vector3(0.069, 0.232, -0.098), p["brow"], 0.004, 0.0, 0.9, Vector3(0.0, 0.0, -0.16))
+	# 眼睛：小眼白（只在眼角露一点）+ 大棕虹膜 + 瞳孔 + 微高光；全部哑光，不再像玻璃球反光
+	_smooth(head, ModelKit.ellipsoid(0.0158, 0.0100, 0.0072, Vector3(-0.047, 0.200, -0.1135), 6, 12), p["eye_white"], Vector3.ZERO, 0.95)
+	_smooth(head, ModelKit.ellipsoid(0.0158, 0.0100, 0.0072, Vector3(0.047, 0.200, -0.1135), 6, 12), p["eye_white"], Vector3.ZERO, 0.95)
+	_smooth(head, ModelKit.ellipsoid(0.0126, 0.0104, 0.0058, Vector3(-0.0468, 0.2000, -0.1172), 5, 10), p["iris"], Vector3.ZERO, 0.92)
+	_smooth(head, ModelKit.ellipsoid(0.0126, 0.0104, 0.0058, Vector3(0.0468, 0.2000, -0.1172), 5, 10), p["iris"], Vector3.ZERO, 0.92)
+	_smooth(head, ModelKit.ellipsoid(0.0060, 0.0064, 0.0038, Vector3(-0.0468, 0.2000, -0.1192), 4, 8), p["eye"], Vector3.ZERO, 0.92)
+	_smooth(head, ModelKit.ellipsoid(0.0060, 0.0064, 0.0038, Vector3(0.0468, 0.2000, -0.1192), 4, 8), p["eye"], Vector3.ZERO, 0.92)
+	_smooth(head, ModelKit.ellipsoid(0.0018, 0.0018, 0.0014, Vector3(-0.0490, 0.2026, -0.1196), 4, 8), p["eye_white"], Vector3.ZERO, 0.92)
+	_smooth(head, ModelKit.ellipsoid(0.0018, 0.0018, 0.0014, Vector3(0.0446, 0.2026, -0.1196), 4, 8), p["eye_white"], Vector3.ZERO, 0.92)
+	# 上眼睑线（细的一条压住眼睛上缘，眼神放松不瞪）
+	_cbox(head, Vector3(0.038, 0.0056, 0.012), Vector3(-0.047, 0.2110, -0.1135), p["brow"], 0.002, 0.0, 0.9, Vector3(0.0, 0.0, -0.05))
+	_cbox(head, Vector3(0.038, 0.0056, 0.012), Vector3(0.047, 0.2110, -0.1135), p["brow"], 0.002, 0.0, 0.9, Vector3(0.0, 0.0, 0.05))
 	# 鼻子：鼻梁 + 鼻头 + 两侧鼻翼（同肤色略深，靠光照出立体，不再有一块发白的圆球）
 	_smooth(head, ModelKit.ellipsoid(0.0105, 0.034, 0.015, Vector3(0.0, 0.180, -0.115), 6, 10), p["skin_shade"])
 	_smooth(head, ModelKit.ellipsoid(0.0155, 0.0135, 0.015, Vector3(0.0, 0.151, -0.121), 6, 12), p["skin_shade"])
@@ -384,8 +381,8 @@ func _palette(k: String) -> Dictionary:
 			"pack": Color(0.46, 0.36, 0.24), "pack_dark": Color(0.33, 0.25, 0.16), "roll": Color(0.58, 0.30, 0.20),
 			"wrap": Color(0.42, 0.36, 0.27), "metal": Color(0.62, 0.60, 0.54),
 			"grip": Color(0.24, 0.16, 0.10), "blade": Color(0.80, 0.82, 0.86),
-			"eye": Color(0.06, 0.05, 0.05), "eye_white": Color(0.90, 0.88, 0.83), "iris": Color(0.30, 0.20, 0.12),
-			"brow": Color(0.24, 0.18, 0.13), "lip": Color(0.70, 0.47, 0.37), "lip_light": Color(0.78, 0.55, 0.42),
+			"eye": Color(0.07, 0.06, 0.05), "eye_white": Color(0.79, 0.74, 0.66), "iris": Color(0.33, 0.22, 0.13),
+			"brow": Color(0.28, 0.21, 0.15), "lip": Color(0.70, 0.47, 0.37), "lip_light": Color(0.78, 0.55, 0.42),
 			"mouth": Color(0.40, 0.22, 0.18), "blood": Color(0.30, 0.06, 0.05),
 		}
 	if k == "brute":
