@@ -25,6 +25,8 @@ var rock_demo: ResourceNode3D
 var kills := 0
 var demo_mode := false
 var showcase_mode := false
+var topmove_mode := false   # v0.14 俯视角移动演示（--topmove）：走正式游戏镜头 + HUD，脚本驱动走/斜切/掉头/跑/停
+var _topmove_t := 0.0
 var _showcase_t := 0.0
 var _showcase_atk := 1.0
 const GATHER_T := 18.9   # 砍树/挖矿段起点
@@ -42,6 +44,7 @@ func _ready() -> void:
 	rng.seed = 20261229
 	demo_mode = "--demo" in OS.get_cmdline_user_args()
 	showcase_mode = "--showcase" in OS.get_cmdline_user_args()
+	topmove_mode = "--topmove" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
 	_build_grass()
@@ -522,6 +525,43 @@ func _run_showcase(delta: float) -> void:
 
 
 # 砍树 / 挖矿段（v0.12）：站到树前横砍 3 刀砍倒 → 站到石头前竖劈 3 下砸碎，镜头固定 3/4 右前方看刀路
+# 俯视角移动演示（v0.14，--topmove）：不切展示镜头，用正式游戏镜头 + HUD 看动画状态
+# 待机呼吸 → 起步/走 → 左右斜切 → 原地掉头（侧/后步混合）→ 跑 → 停步收脚 → 站定 → 再转向/跑/停
+func _run_topmove(delta: float) -> void:
+	_topmove_t += delta
+	var t := _topmove_t
+	var a0 := 1.7907   # 沿土路往西的朝向角（与展示段 dir_a 一致）
+	var segs := [
+		[0.0, 1.50, -1.0, false],
+		[1.50, 3.30, a0, false],
+		[3.30, 3.90, a0 + 0.8, false],
+		[3.90, 4.50, a0 - 0.8, false],
+		[4.50, 5.10, a0 + PI, false],
+		[5.10, 6.90, a0 + PI, true],
+		[6.90, 7.90, -1.0, false],
+		[7.90, 8.80, -1.0, false],
+		[8.80, 9.40, a0 + PI + 0.9, false],
+		[9.40, 10.00, a0 + PI - 0.9, false],
+		[10.00, 12.00, a0 + PI, true],
+		[12.00, 13.20, -1.0, false],
+	]
+	var heading := -1.0
+	var run_f := false
+	for sg in segs:
+		if t >= float(sg[0]) and t < float(sg[1]):
+			heading = float(sg[2])
+			run_f = bool(sg[3])
+			break
+	player.demo_control = true
+	player.demo_crouch = false
+	if heading < -0.5:
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+	else:
+		player.demo_move = Vector3(-sin(heading), 0.0, -cos(heading))
+		player.demo_run = run_f
+
+
 func _gather_place(target_pos: Vector3, stand_dist: float) -> void:
 	player.global_position = Vector3(target_pos.x, 0.0, target_pos.z + stand_dist)
 	player.velocity = Vector3.ZERO
@@ -579,6 +619,8 @@ func _process(delta: float) -> void:
 	if showcase_mode and cam != null and player != null:
 		_run_showcase(delta)
 		return
+	if topmove_mode and cam != null and player != null:
+		_run_topmove(delta)
 	if cam != null and player != null:
 		var target := player.global_position + CAM_OFFSET
 		if CAM_LAG_ENABLED:
