@@ -108,82 +108,142 @@ func _build_zombie(p: Dictionary) -> void:
 
 
 func _build_player(p: Dictionary) -> void:
-	# ———————— 骨盆 ————————
+	# ———————— 骨盆（裤腰/胯，平滑放样）————————
 	pelvis = _node(root_visual, Vector3(0.0, 0.90, 0.0))
-	_cbox(pelvis, Vector3(0.35, 0.19, 0.245), Vector3(0.0, 0.0, 0.0), p["pants_dark"], 0.035)
+	_smooth(pelvis, ModelKit.loft([
+		Vector4(0.0, 0.0, -0.175, 0.0),
+		Vector4(0.125, 0.100, -0.145, 0.0),
+		Vector4(0.170, 0.122, -0.05, 0.0),
+		Vector4(0.176, 0.126, 0.03, 0.0),
+		Vector4(0.162, 0.118, 0.085, 0.0),
+		Vector4(0.0, 0.0, 0.105, 0.0),
+	], 16), p["pants"])
 
-	# ———————— 躯干（枢轴在腰 y=1.00）————————
+	# ———————— 躯干（一整块平滑放样：腰→胸→肩→颈）————————
 	torso = _node(root_visual, Vector3(0.0, 1.00, 0.0))
-	_cbox(torso, Vector3(0.345, 0.20, 0.235), Vector3(0.0, 0.11, 0.0), p["shirt_dark"], 0.03)      # 腰腹
-	_cbox(torso, Vector3(0.455, 0.33, 0.265), Vector3(0.0, 0.34, 0.0), p["shirt"], 0.05)          # 胸
-	_cbox(torso, Vector3(0.40, 0.10, 0.265), Vector3(0.0, 0.475, 0.0), p["shirt"], 0.03)          # 肩轭
-	_cbox(torso, Vector3(0.155, 0.125, 0.245), Vector3(-0.275, 0.475, 0.0), p["shirt_light"], 0.035)  # 肩垫
-	_cbox(torso, Vector3(0.155, 0.125, 0.245), Vector3(0.275, 0.475, 0.0), p["shirt_light"], 0.035)
-	# 领子（后领 + 两片翻领）
-	_cbox(torso, Vector3(0.27, 0.075, 0.07), Vector3(0.0, 0.545, 0.10), p["shirt_light"], 0.02)
-	_cbox(torso, Vector3(0.075, 0.10, 0.035), Vector3(-0.078, 0.525, -0.13), p["shirt_light"], 0.012, 0.0, 0.9, Vector3(0.0, 0.0, -0.32))
-	_cbox(torso, Vector3(0.075, 0.10, 0.035), Vector3(0.078, 0.525, -0.13), p["shirt_light"], 0.012, 0.0, 0.9, Vector3(0.0, 0.0, 0.32))
-	# 拉链 + 胸袋
-	_cbox(torso, Vector3(0.032, 0.36, 0.016), Vector3(0.0, 0.33, -0.132), p["shirt_dark"], 0.006)
-	_cbox(torso, Vector3(0.11, 0.10, 0.016), Vector3(0.115, 0.36, -0.135), p["shirt_dark"], 0.008)
-	# 腰带 + 带扣 + 腰包
-	_cbox(torso, Vector3(0.375, 0.075, 0.255), Vector3(0.0, 0.03, 0.0), p["belt"], 0.02)
-	_cbox(torso, Vector3(0.075, 0.06, 0.03), Vector3(0.0, 0.03, -0.128), p["metal"], 0.012, 0.5, 0.45)
-	_cbox(torso, Vector3(0.10, 0.115, 0.085), Vector3(0.165, -0.02, -0.06), p["pack_dark"], 0.025)
+	_smooth(torso, ModelKit.loft([
+		Vector4(0.0, 0.0, -0.055, 0.0),
+		Vector4(0.150, 0.112, -0.03, 0.0),
+		Vector4(0.172, 0.124, 0.06, 0.0),
+		Vector4(0.190, 0.132, 0.17, 0.0),
+		Vector4(0.218, 0.143, 0.30, 0.0),
+		Vector4(0.238, 0.146, 0.40, 0.0),
+		Vector4(0.236, 0.138, 0.455, 0.0),
+		Vector4(0.190, 0.118, 0.505, 0.0),
+		Vector4(0.112, 0.092, 0.545, 0.0),
+		Vector4(0.068, 0.068, 0.575, 0.0),
+		Vector4(0.064, 0.064, 0.61, 0.0),
+		Vector4(0.0, 0.0, 0.625, 0.0),
+	], 18), p["shirt"])
+	# 腰带（一圈鼓起的带子）+ 带扣 + 右腰小包
+	_smooth(torso, ModelKit.loft([
+		Vector4(0.0, 0.0, 0.005, 0.0),
+		Vector4(0.172, 0.124, 0.02, 0.0),
+		Vector4(0.190, 0.140, 0.05, 0.0),
+		Vector4(0.186, 0.136, 0.085, 0.0),
+		Vector4(0.168, 0.122, 0.10, 0.0),
+		Vector4(0.0, 0.0, 0.112, 0.0),
+	], 18), p["belt"], Vector3.ZERO, 0.85)
+	_cbox(torso, Vector3(0.06, 0.05, 0.026), Vector3(0.0, 0.052, -0.143), p["metal"], 0.012, 0.5, 0.45)
+	_cbox(torso, Vector3(0.085, 0.10, 0.068), Vector3(0.152, -0.01, -0.055), p["pack_dark"], 0.03)
+	# 拉链
+	_cbox(torso, Vector3(0.026, 0.34, 0.018), Vector3(0.0, 0.30, -0.133), p["shirt_dark"], 0.006)
+	# 立领（一圈开口的领子，里面露出脖子）
+	_smooth(torso, ModelKit.loft([
+		Vector4(0.104, 0.098, 0.528, 0.004),
+		Vector4(0.118, 0.110, 0.552, 0.004),
+		Vector4(0.118, 0.110, 0.585, 0.006),
+		Vector4(0.108, 0.100, 0.60, 0.006),
+	], 18), p["shirt_light"], Vector3.ZERO, 0.9)
 
-	# ———————— 头（枢轴在颈根，torso 局部 y=0.58）————————
+	# ———————— 头（蛋形头 + 收窄的下颌，平滑放样）————————
 	head = _node(torso, Vector3(0.0, 0.58, 0.0))
-	head.scale = Vector3(1.12, 1.12, 1.12)
-	_cbox(head, Vector3(0.125, 0.11, 0.125), Vector3(0.0, 0.02, 0.0), p["skin_dark"], 0.02)       # 脖子
-	_cbox(head, Vector3(0.255, 0.255, 0.25), Vector3(0.0, 0.175, 0.0), p["skin"], 0.045)          # 头
-	# 头发：顶盖 + 后脑 + 鬓角 + 刘海
-	_cbox(head, Vector3(0.275, 0.105, 0.27), Vector3(0.0, 0.305, 0.005), p["hair"], 0.035)
-	_cbox(head, Vector3(0.275, 0.17, 0.075), Vector3(0.0, 0.225, 0.115), p["hair"], 0.025)
-	_cbox(head, Vector3(0.035, 0.10, 0.06), Vector3(-0.128, 0.235, -0.045), p["hair"], 0.01)
-	_cbox(head, Vector3(0.035, 0.10, 0.06), Vector3(0.128, 0.235, -0.045), p["hair"], 0.01)
-	_cbox(head, Vector3(0.22, 0.05, 0.05), Vector3(-0.012, 0.285, -0.118), p["hair"], 0.012)
+	_smooth(head, ModelKit.loft([
+		Vector4(0.0, 0.0, 0.012, -0.010),
+		Vector4(0.050, 0.052, 0.030, -0.022),
+		Vector4(0.084, 0.086, 0.072, -0.012),
+		Vector4(0.106, 0.108, 0.130, -0.004),
+		Vector4(0.118, 0.122, 0.190, 0.0),
+		Vector4(0.116, 0.123, 0.245, 0.004),
+		Vector4(0.098, 0.108, 0.290, 0.008),
+		Vector4(0.058, 0.064, 0.315, 0.008),
+		Vector4(0.0, 0.0, 0.325, 0.008),
+	], 18), p["skin"])
+	# 头发：头顶帽壳 + 后脑发团 + 刘海
+	_smooth(head, ModelKit.loft([
+		Vector4(0.123, 0.131, 0.232, 0.006),
+		Vector4(0.124, 0.133, 0.268, 0.007),
+		Vector4(0.112, 0.121, 0.300, 0.008),
+		Vector4(0.080, 0.088, 0.322, 0.008),
+		Vector4(0.0, 0.0, 0.336, 0.008),
+	], 18), p["hair"], Vector3.ZERO, 0.95)
+	_smooth(head, ModelKit.loft([
+		Vector4(0.0, 0.0, 0.060, 0.088),
+		Vector4(0.070, 0.040, 0.085, 0.088),
+		Vector4(0.122, 0.064, 0.140, 0.086),
+		Vector4(0.126, 0.070, 0.195, 0.086),
+		Vector4(0.118, 0.068, 0.250, 0.082),
+		Vector4(0.086, 0.058, 0.292, 0.070),
+		Vector4(0.0, 0.0, 0.310, 0.060),
+	], 18), p["hair"], Vector3.ZERO, 0.95)
+	_smooth(head, ModelKit.ellipsoid(0.094, 0.040, 0.036, Vector3(-0.010, 0.272, -0.090), 5, 14), p["hair"], Vector3.ZERO, 0.95)
 	# 耳朵
-	_cbox(head, Vector3(0.03, 0.075, 0.055), Vector3(-0.14, 0.175, 0.005), p["skin_dark"], 0.01)
-	_cbox(head, Vector3(0.03, 0.075, 0.055), Vector3(0.14, 0.175, 0.005), p["skin_dark"], 0.01)
-	# 眉毛 / 眼白 / 瞳孔 / 鼻子 / 嘴 / 下巴胡茬
-	_cbox(head, Vector3(0.065, 0.02, 0.02), Vector3(-0.062, 0.224, -0.128), p["hair"], 0.0, 0.0, 0.9, Vector3(0.0, 0.0, -0.14))
-	_cbox(head, Vector3(0.065, 0.02, 0.02), Vector3(0.062, 0.224, -0.128), p["hair"], 0.0, 0.0, 0.9, Vector3(0.0, 0.0, 0.14))
-	_cbox(head, Vector3(0.058, 0.042, 0.016), Vector3(-0.062, 0.187, -0.124), p["eye_white"], 0.0)
-	_cbox(head, Vector3(0.058, 0.042, 0.016), Vector3(0.062, 0.187, -0.124), p["eye_white"], 0.0)
-	_cbox(head, Vector3(0.03, 0.036, 0.016), Vector3(-0.058, 0.184, -0.13), p["eye"], 0.0)
-	_cbox(head, Vector3(0.03, 0.036, 0.016), Vector3(0.058, 0.184, -0.13), p["eye"], 0.0)
-	_cbox(head, Vector3(0.04, 0.065, 0.035), Vector3(0.0, 0.152, -0.132), p["skin_dark"], 0.012)
-	_cbox(head, Vector3(0.09, 0.02, 0.016), Vector3(0.0, 0.09, -0.126), p["mouth"], 0.0)
-	_cbox(head, Vector3(0.17, 0.035, 0.016), Vector3(0.0, 0.055, -0.124), p["skin_dark"], 0.0)
+	_smooth(head, ModelKit.ellipsoid(0.018, 0.032, 0.022, Vector3(-0.117, 0.182, 0.004), 5, 10), p["skin_dark"])
+	_smooth(head, ModelKit.ellipsoid(0.018, 0.032, 0.022, Vector3(0.117, 0.182, 0.004), 5, 10), p["skin_dark"])
+	# 眉毛（微倾斜）
+	_cbox(head, Vector3(0.050, 0.013, 0.016), Vector3(-0.046, 0.226, -0.108), p["hair"], 0.0, 0.0, 0.9, Vector3(0.0, 0.0, -0.12))
+	_cbox(head, Vector3(0.050, 0.013, 0.016), Vector3(0.046, 0.226, -0.108), p["hair"], 0.0, 0.0, 0.9, Vector3(0.0, 0.0, 0.12))
+	# 眼白 + 瞳孔（小椭球贴着脸弧面）
+	_smooth(head, ModelKit.ellipsoid(0.025, 0.019, 0.012, Vector3(-0.045, 0.196, -0.106), 5, 10), p["eye_white"])
+	_smooth(head, ModelKit.ellipsoid(0.025, 0.019, 0.012, Vector3(0.045, 0.196, -0.106), 5, 10), p["eye_white"])
+	_smooth(head, ModelKit.ellipsoid(0.013, 0.015, 0.011, Vector3(-0.043, 0.194, -0.113), 5, 10), p["eye"], Vector3.ZERO, 0.5)
+	_smooth(head, ModelKit.ellipsoid(0.013, 0.015, 0.011, Vector3(0.043, 0.194, -0.113), 5, 10), p["eye"], Vector3.ZERO, 0.5)
+	# 鼻子 + 嘴
+	_smooth(head, ModelKit.ellipsoid(0.018, 0.028, 0.024, Vector3(0.0, 0.156, -0.110), 5, 10), p["skin_shade"])
+	_cbox(head, Vector3(0.050, 0.012, 0.014), Vector3(0.0, 0.098, -0.100), p["mouth"], 0.0)
 
-	# ———————— 左臂（卷袖 + 露前臂 + 腕带）————————
-	arm_l = _node(torso, Vector3(-0.30, 0.46, 0.0))
-	_cbox(arm_l, Vector3(0.12, 0.26, 0.125), Vector3(0.0, -0.15, 0.0), p["sleeve"], 0.03)
-	_cbox(arm_l, Vector3(0.14, 0.055, 0.145), Vector3(0.0, -0.28, 0.0), p["sleeve_light"], 0.02)     # 卷起的袖口
-	fore_l = _node(arm_l, Vector3(0.0, -0.30, 0.0))
-	_cbox(fore_l, Vector3(0.125, 0.07, 0.13), Vector3(0.0, -0.03, 0.0), p["sleeve_light"], 0.02)
-	_cbox(fore_l, Vector3(0.095, 0.19, 0.10), Vector3(0.0, -0.15, 0.0), p["skin"], 0.025)
-	_cbox(fore_l, Vector3(0.105, 0.07, 0.11), Vector3(0.0, -0.245, 0.0), p["wrap"], 0.02)            # 腕带
-	_cbox(fore_l, Vector3(0.095, 0.09, 0.105), Vector3(0.0, -0.315, -0.005), p["skin"], 0.025)       # 手
-	_cbox(fore_l, Vector3(0.04, 0.055, 0.05), Vector3(0.058, -0.30, -0.03), p["skin"], 0.015)        # 拇指
+	# ———————— 左臂（肩球 + 圆头袖管 + 肘球 + 卷袖口 + 前臂 + 手 + 拇指）————————
+	arm_l = _node(torso, Vector3(-0.245, 0.445, 0.0))
+	_smooth(arm_l, ModelKit.ellipsoid(0.080, 0.076, 0.086, Vector3(0.0, -0.008, 0.0)), p["shirt"])
+	_smooth(arm_l, ModelKit.bone(0.070, 0.058, 0.27, 12), p["sleeve"])
+	fore_l = _node(arm_l, Vector3(0.0, -0.27, 0.0))
+	_smooth(fore_l, ModelKit.ellipsoid(0.058, 0.056, 0.060, Vector3.ZERO), p["sleeve"])
+	_smooth(fore_l, ModelKit.loft([
+		Vector4(0.0, 0.0, 0.062, 0.0),
+		Vector4(0.056, 0.056, 0.048, 0.0),
+		Vector4(0.070, 0.070, 0.018, 0.0),
+		Vector4(0.070, 0.070, -0.012, 0.0),
+		Vector4(0.054, 0.054, -0.040, 0.0),
+		Vector4(0.0, 0.0, -0.052, 0.0),
+	], 12), p["sleeve_light"])
+	_smooth(fore_l, ModelKit.bone(0.050, 0.040, 0.22, 12), p["skin"])
+	_smooth(fore_l, ModelKit.ellipsoid(0.042, 0.055, 0.050, Vector3(0.0, -0.262, -0.008), 6, 12), p["skin"])
+	_smooth(fore_l, ModelKit.ellipsoid(0.020, 0.032, 0.024, Vector3(0.042, -0.245, -0.030), 5, 8), p["skin"])
 
 	# ———————— 右臂 + 手 + 柴刀 ————————
-	arm_r = _node(torso, Vector3(0.30, 0.46, 0.0))
-	_cbox(arm_r, Vector3(0.12, 0.26, 0.125), Vector3(0.0, -0.15, 0.0), p["sleeve"], 0.03)
-	_cbox(arm_r, Vector3(0.14, 0.055, 0.145), Vector3(0.0, -0.28, 0.0), p["sleeve_light"], 0.02)
-	fore_r = _node(arm_r, Vector3(0.0, -0.30, 0.0))
-	_cbox(fore_r, Vector3(0.125, 0.07, 0.13), Vector3(0.0, -0.03, 0.0), p["sleeve_light"], 0.02)
-	_cbox(fore_r, Vector3(0.095, 0.19, 0.10), Vector3(0.0, -0.15, 0.0), p["skin"], 0.025)
-	_cbox(fore_r, Vector3(0.105, 0.07, 0.11), Vector3(0.0, -0.245, 0.0), p["wrap"], 0.02)
-	_cbox(fore_r, Vector3(0.095, 0.09, 0.105), Vector3(0.0, -0.315, -0.005), p["skin"], 0.025)
-	_cbox(fore_r, Vector3(0.04, 0.055, 0.05), Vector3(-0.058, -0.30, -0.03), p["skin"], 0.015)
-	var hand_r := _node(fore_r, Vector3(0.0, -0.31, 0.0))
-	weapon = _node(hand_r, Vector3(0.0, -0.02, 0.0))
-	_cbox(weapon, Vector3(0.054, 0.055, 0.078), Vector3(0.0, 0.135, 0.0), p["grip"], 0.015)          # 柄尾
-	_cbox(weapon, Vector3(0.05, 0.21, 0.058), Vector3(0.0, 0.025, 0.0), p["grip"], 0.018)            # 握柄
+	arm_r = _node(torso, Vector3(0.245, 0.445, 0.0))
+	_smooth(arm_r, ModelKit.ellipsoid(0.080, 0.076, 0.086, Vector3(0.0, -0.008, 0.0)), p["shirt"])
+	_smooth(arm_r, ModelKit.bone(0.070, 0.058, 0.27, 12), p["sleeve"])
+	fore_r = _node(arm_r, Vector3(0.0, -0.27, 0.0))
+	_smooth(fore_r, ModelKit.ellipsoid(0.058, 0.056, 0.060, Vector3.ZERO), p["sleeve"])
+	_smooth(fore_r, ModelKit.loft([
+		Vector4(0.0, 0.0, 0.062, 0.0),
+		Vector4(0.056, 0.056, 0.048, 0.0),
+		Vector4(0.070, 0.070, 0.018, 0.0),
+		Vector4(0.070, 0.070, -0.012, 0.0),
+		Vector4(0.054, 0.054, -0.040, 0.0),
+		Vector4(0.0, 0.0, -0.052, 0.0),
+	], 12), p["sleeve_light"])
+	_smooth(fore_r, ModelKit.bone(0.050, 0.040, 0.22, 12), p["skin"])
+	_smooth(fore_r, ModelKit.ellipsoid(0.042, 0.055, 0.050, Vector3(0.0, -0.262, -0.008), 6, 12), p["skin"])
+	_smooth(fore_r, ModelKit.ellipsoid(0.020, 0.032, 0.024, Vector3(-0.042, -0.245, -0.030), 5, 8), p["skin"])
+	var hand_r := _node(fore_r, Vector3(0.0, -0.262, 0.0))
+	weapon = _node(hand_r, Vector3(0.0, -0.05, 0.0))
+	_cbox(weapon, Vector3(0.054, 0.055, 0.078), Vector3(0.0, 0.135, 0.0), p["grip"], 0.015)
+	_cbox(weapon, Vector3(0.05, 0.21, 0.058), Vector3(0.0, 0.025, 0.0), p["grip"], 0.018)
 	for gy in [-0.03, 0.03, 0.09]:
-		_cbox(weapon, Vector3(0.056, 0.022, 0.064), Vector3(0.0, gy, 0.0), p["wrap"], 0.008)          # 缠带
-	_cbox(weapon, Vector3(0.048, 0.042, 0.155), Vector3(0.0, -0.085, 0.0), p["metal"], 0.015, 0.5, 0.45)  # 护手
+		_cbox(weapon, Vector3(0.056, 0.022, 0.064), Vector3(0.0, gy, 0.0), p["wrap"], 0.008)
+	_cbox(weapon, Vector3(0.048, 0.042, 0.155), Vector3(0.0, -0.085, 0.0), p["metal"], 0.015, 0.5, 0.45)
 	var blade := MeshInstance3D.new()
 	blade.mesh = ModelKit.extrude_polygon(PackedVector2Array([
 		Vector2(0.05, 0.0), Vector2(0.056, -0.44), Vector2(0.03, -0.60), Vector2(-0.04, -0.665),
@@ -194,19 +254,44 @@ func _build_player(p: Dictionary) -> void:
 	blade.position = Vector3(0.0, -0.105, 0.0)
 	weapon.add_child(blade)
 
-	# ———————— 腿 + 靴子 ————————
+	# ———————— 腿（圆头大腿 + 膝球 + 小腿 + 放样靴子 + 靴口 + 鞋底）————————
 	for side in [-1, 1]:
-		var leg := _node(root_visual, Vector3(0.11 * side, 0.90, 0.0))
-		_cbox(leg, Vector3(0.175, 0.42, 0.19), Vector3(0.0, -0.21, 0.0), p["pants"], 0.04)
-		_cbox(leg, Vector3(0.05, 0.14, 0.14), Vector3(0.088 * side, -0.25, 0.0), p["pants_dark"], 0.015)     # 工装侧袋
-		_cbox(leg, Vector3(0.172, 0.10, 0.188), Vector3(0.0, -0.40, -0.006), p["pants_dark"], 0.035)         # 膝部补强
-		var shin := _node(leg, Vector3(0.0, -0.42, 0.0))
-		_cbox(shin, Vector3(0.15, 0.30, 0.16), Vector3(0.0, -0.145, 0.0), p["pants"], 0.035)
-		_cbox(shin, Vector3(0.166, 0.05, 0.176), Vector3(0.0, -0.262, 0.0), p["boots_light"], 0.018)         # 靴口
-		_cbox(shin, Vector3(0.158, 0.14, 0.168), Vector3(0.0, -0.35, 0.0), p["boots"], 0.03)                 # 靴筒
-		_cbox(shin, Vector3(0.162, 0.105, 0.275), Vector3(0.0, -0.412, -0.058), p["boots"], 0.032)           # 鞋面
-		_cbox(shin, Vector3(0.15, 0.08, 0.085), Vector3(0.0, -0.418, -0.175), p["boots_light"], 0.028)       # 鞋头
-		_cbox(shin, Vector3(0.172, 0.034, 0.29), Vector3(0.0, -0.468, -0.058), p["sole"], 0.012)             # 鞋底
+		var leg := _node(root_visual, Vector3(0.10 * side, 0.90, 0.0))
+		_smooth(leg, ModelKit.bone(0.102, 0.076, 0.40, 14), p["pants"])
+		_smooth(leg, ModelKit.ellipsoid(0.079, 0.076, 0.082, Vector3(0.0, -0.40, 0.0), 6, 12), p["pants_dark"])
+		var shin := _node(leg, Vector3(0.0, -0.40, 0.0))
+		_smooth(shin, ModelKit.bone(0.074, 0.068, 0.22, 14), p["pants"])
+		# 靴身（靴筒 → 脚背 → 鞋头）
+		_smooth(shin, ModelKit.loft([
+			Vector4(0.0, 0.0, -0.150, 0.0),
+			Vector4(0.070, 0.076, -0.172, 0.0),
+			Vector4(0.082, 0.088, -0.225, 0.0),
+			Vector4(0.080, 0.088, -0.285, -0.004),
+			Vector4(0.080, 0.100, -0.345, -0.018),
+			Vector4(0.082, 0.126, -0.400, -0.040),
+			Vector4(0.084, 0.148, -0.440, -0.055),
+			Vector4(0.078, 0.150, -0.466, -0.057),
+			Vector4(0.058, 0.128, -0.482, -0.055),
+			Vector4(0.0, 0.0, -0.488, -0.053),
+		], 14), p["boots"])
+		# 靴口卷边
+		_smooth(shin, ModelKit.loft([
+			Vector4(0.0, 0.0, -0.168, 0.0),
+			Vector4(0.078, 0.084, -0.180, 0.0),
+			Vector4(0.094, 0.100, -0.196, 0.0),
+			Vector4(0.094, 0.100, -0.214, 0.0),
+			Vector4(0.080, 0.086, -0.230, 0.0),
+			Vector4(0.0, 0.0, -0.242, 0.0),
+		], 14), p["boots_light"])
+		# 鞋底
+		_smooth(shin, ModelKit.loft([
+			Vector4(0.0, 0.0, -0.452, -0.058),
+			Vector4(0.068, 0.138, -0.462, -0.058),
+			Vector4(0.088, 0.154, -0.476, -0.058),
+			Vector4(0.088, 0.154, -0.494, -0.058),
+			Vector4(0.080, 0.144, -0.503, -0.057),
+			Vector4(0.0, 0.0, -0.507, -0.056),
+		], 14), p["sole"])
 		if side < 0:
 			leg_l = leg
 			shin_l = shin
@@ -214,56 +299,53 @@ func _build_player(p: Dictionary) -> void:
 			leg_r = leg
 			shin_r = shin
 
-	# ———————— 背包 ————————
-	_cbox(torso, Vector3(0.34, 0.42, 0.20), Vector3(0.0, 0.27, 0.215), p["pack"], 0.045)
-	_cbox(torso, Vector3(0.365, 0.095, 0.225), Vector3(0.0, 0.495, 0.215), p["pack_dark"], 0.03)          # 顶盖
-	_cbox(torso, Vector3(0.24, 0.17, 0.075), Vector3(0.0, 0.16, 0.335), p["pack_dark"], 0.025)           # 后袋
-	_cbox(torso, Vector3(0.06, 0.22, 0.14), Vector3(-0.195, 0.20, 0.22), p["pack_dark"], 0.02)           # 左侧袋
-	_cbox(torso, Vector3(0.06, 0.22, 0.14), Vector3(0.195, 0.20, 0.22), p["pack_dark"], 0.02)            # 右侧袋
-	# 睡袋卷横绑在背包顶上 + 两道绑带
+	# ———————— 背包（贴着后背，倒角方盒 + 圆柱）————————
+	_cbox(torso, Vector3(0.32, 0.40, 0.19), Vector3(0.0, 0.27, 0.185), p["pack"], 0.055)
+	_cbox(torso, Vector3(0.345, 0.10, 0.21), Vector3(0.0, 0.48, 0.185), p["pack_dark"], 0.04)
+	_cbox(torso, Vector3(0.22, 0.16, 0.06), Vector3(0.0, 0.17, 0.30), p["pack_dark"], 0.03)
+	_cbox(torso, Vector3(0.055, 0.20, 0.12), Vector3(-0.185, 0.20, 0.19), p["pack_dark"], 0.025)
+	_cbox(torso, Vector3(0.055, 0.20, 0.12), Vector3(0.185, 0.20, 0.19), p["pack_dark"], 0.025)
 	for i in 3:
 		var cyl_mesh := CylinderMesh.new()
-		var rad := 0.075 if i == 0 else 0.079
+		var rad := 0.070 if i == 0 else 0.074
 		cyl_mesh.top_radius = rad
 		cyl_mesh.bottom_radius = rad
-		cyl_mesh.height = 0.46 if i == 0 else 0.04
-		cyl_mesh.radial_segments = 10
+		cyl_mesh.height = 0.42 if i == 0 else 0.04
+		cyl_mesh.radial_segments = 14
 		cyl_mesh.rings = 1
 		var mi := MeshInstance3D.new()
 		mi.mesh = cyl_mesh
 		mi.material_override = _mat(p["roll"] if i == 0 else p["pack_dark"], 0.95)
 		mi.rotation.z = PI * 0.5
-		mi.position = Vector3(0.0 if i == 0 else (-0.13 if i == 1 else 0.13), 0.60, 0.215)
+		mi.position = Vector3(0.0 if i == 0 else (-0.12 if i == 1 else 0.12), 0.575, 0.185)
 		torso.add_child(mi)
-	# 肩带（过肩 + 胸前竖带 + 卡扣）
-	_cbox(torso, Vector3(0.06, 0.05, 0.30), Vector3(-0.125, 0.56, 0.03), p["pack_dark"], 0.018)
-	_cbox(torso, Vector3(0.06, 0.05, 0.30), Vector3(0.125, 0.56, 0.03), p["pack_dark"], 0.018)
-	_cbox(torso, Vector3(0.055, 0.32, 0.022), Vector3(-0.125, 0.40, -0.136), p["pack_dark"], 0.01)
-	_cbox(torso, Vector3(0.055, 0.32, 0.022), Vector3(0.125, 0.40, -0.136), p["pack_dark"], 0.01)
-	_cbox(torso, Vector3(0.062, 0.04, 0.03), Vector3(-0.125, 0.33, -0.14), p["metal"], 0.01, 0.5, 0.5)
-	_cbox(torso, Vector3(0.062, 0.04, 0.03), Vector3(0.125, 0.33, -0.14), p["metal"], 0.01, 0.5, 0.5)
-	# 水壶（挂在右侧）
+	_cbox(torso, Vector3(0.055, 0.045, 0.28), Vector3(-0.115, 0.535, 0.02), p["pack_dark"], 0.018)
+	_cbox(torso, Vector3(0.055, 0.045, 0.28), Vector3(0.115, 0.535, 0.02), p["pack_dark"], 0.018)
+	_cbox(torso, Vector3(0.048, 0.30, 0.022), Vector3(-0.112, 0.385, -0.130), p["pack_dark"], 0.01)
+	_cbox(torso, Vector3(0.048, 0.30, 0.022), Vector3(0.112, 0.385, -0.130), p["pack_dark"], 0.01)
+	_cbox(torso, Vector3(0.056, 0.036, 0.03), Vector3(-0.112, 0.31, -0.134), p["metal"], 0.01, 0.5, 0.5)
+	_cbox(torso, Vector3(0.056, 0.036, 0.03), Vector3(0.112, 0.31, -0.134), p["metal"], 0.01, 0.5, 0.5)
 	var can_mesh := CylinderMesh.new()
-	can_mesh.top_radius = 0.048
-	can_mesh.bottom_radius = 0.048
-	can_mesh.height = 0.15
-	can_mesh.radial_segments = 10
+	can_mesh.top_radius = 0.046
+	can_mesh.bottom_radius = 0.046
+	can_mesh.height = 0.14
+	can_mesh.radial_segments = 12
 	can_mesh.rings = 1
 	var canteen := MeshInstance3D.new()
 	canteen.mesh = can_mesh
 	canteen.material_override = _mat(p["metal"], 0.45, 0.55)
-	canteen.position = Vector3(0.24, 0.13, 0.245)
+	canteen.position = Vector3(0.228, 0.12, 0.205)
 	torso.add_child(canteen)
-	_cbox(torso, Vector3(0.04, 0.035, 0.04), Vector3(0.24, 0.222, 0.245), p["pack_dark"], 0.012)
+	_cbox(torso, Vector3(0.04, 0.035, 0.04), Vector3(0.228, 0.205, 0.205), p["pack_dark"], 0.012)
 
 
 func _palette(k: String) -> Dictionary:
 	if k == "player":
 		return {
-			"skin": Color(0.84, 0.66, 0.49), "skin_dark": Color(0.66, 0.50, 0.36),
+			"skin": Color(0.84, 0.66, 0.49), "skin_dark": Color(0.66, 0.50, 0.36), "skin_shade": Color(0.75, 0.57, 0.42),
 			"hair": Color(0.17, 0.13, 0.10),
 			"shirt": Color(0.32, 0.40, 0.25), "shirt_light": Color(0.42, 0.49, 0.32), "shirt_dark": Color(0.22, 0.28, 0.18),
-			"sleeve": Color(0.29, 0.36, 0.23), "sleeve_light": Color(0.40, 0.47, 0.31),
+			"sleeve": Color(0.31, 0.385, 0.245), "sleeve_light": Color(0.40, 0.47, 0.31),
 			"belt": Color(0.20, 0.15, 0.10), "pants": Color(0.30, 0.35, 0.44), "pants_dark": Color(0.21, 0.25, 0.33),
 			"boots": Color(0.28, 0.20, 0.13), "boots_light": Color(0.40, 0.30, 0.20), "sole": Color(0.10, 0.085, 0.07),
 			"pack": Color(0.46, 0.36, 0.24), "pack_dark": Color(0.33, 0.25, 0.16), "roll": Color(0.58, 0.30, 0.20),
@@ -311,6 +393,17 @@ func _mat(col: Color, rough: float = 0.92, metallic: float = 0.0, emission: Colo
 		m.emission_energy_multiplier = 1.8
 	mats.append(m)
 	return m
+
+
+func _smooth(parent: Node3D, mesh: ArrayMesh, col: Color, pos: Vector3 = Vector3.ZERO, rough: float = 0.85,
+		metallic: float = 0.0, rot: Vector3 = Vector3.ZERO) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = _mat(col, rough, metallic)
+	mi.position = pos
+	mi.rotation = rot
+	parent.add_child(mi)
+	return mi
 
 
 func _cbox(parent: Node3D, size: Vector3, pos: Vector3, col: Color, bevel: float = 0.03, metallic: float = 0.0, rough: float = 0.9,
