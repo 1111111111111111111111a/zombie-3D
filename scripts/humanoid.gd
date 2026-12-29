@@ -55,6 +55,7 @@ var _sh_z := 0.0
 var _sh_scale := 1.0
 var _sh_strength := 0.5
 var run_phase := 0.0
+var hold_theta := 0.0   # v0.17 拿刀：手腕相对前臂的角度——站立自然下垂 0°，跑动时约 45°（刀与前臂成 45°）
 var attack_t := -1.0
 var attack_dur := 0.42
 var attack_mode := "slash"   # slash 战斗挥砍 / chop 横砍树 / mine 竖挖矿
@@ -690,10 +691,10 @@ const IDLE_KNEE_L := 0.30
 const IDLE_HIP_R := -0.04
 const IDLE_KNEE_R := 0.16
 # v0.17 拿刀：平时（待机/走/跑/蹲）单手握住柴刀——刀身和手/前臂平行（GRIP_HOLD = 零旋转，刀柄顺着前臂方向、刀尖从拳头往下垂），
-# 武器原点在拳心 → 拳头正好握在护手/柄根处（护手贴着拳底、柄尾藏在拳后），不再横着往外拐；
-# 待机/走路手臂自然下垂微屈（右臂 a=0.10、z=0.12 略外放、f=0.40）刀就平行垂在右腿边；
-# 跑起来肘屈 ~70°，前臂抬平把手和刀一起「拿起来」，刀尖跟着朝前上方。
-const GRIP_HOLD := Vector3.ZERO
+# 武器原点在拳心 → 四指握住刀柄、握在护手/柄根处（护手贴着拳底、柄尾从拳后露出）；
+# 站立时手腕不动、刀顺着前臂自然垂下（hold_theta=0）；走/跑时手腕前压（hold_theta 跑=45°），刀尖相对前臂往前下方压，像正常握刀跑动。
+const GRIP_HOLD := Vector3.ZERO   # 站立自然握：刀和前臂同轴（刀尖垂下）
+const HOLD_RUN_DEG := 45.0       # 跑动时刀和前臂（手腕）的夹角：刀尖往前下方压 45°
 const POSE_IDLE := {
 	"ar": Vector3(0.10, 0.0, 0.12), "fr": 0.40,
 	"al": Vector3(0.05, 0.0, -0.10), "fl": 0.26,
@@ -1002,7 +1003,7 @@ func _apply_right_hand_ik(ps: Dictionary, w: float, gkey: String = "grip", tkey:
 	arm_r.basis = Basis(q_idle.slerp(Quaternion(br), w))
 	fore_r.rotation.x = lerpf(float(POSE_IDLE["fr"]), frr, w)
 	if weapon != null:
-		weapon.basis = Basis(Quaternion(Basis.from_euler(GRIP_HOLD, EULER_ORDER_ZYX)).slerp(Quaternion(wb), w))
+		weapon.basis = Basis(Quaternion(Basis.from_euler(Vector3(hold_theta, 0.0, 0.0), EULER_ORDER_ZYX)).slerp(Quaternion(wb), w))
 
 
 func _apply_twohand(ps: Dictionary, w: float) -> void:
@@ -1469,7 +1470,8 @@ func _process(delta: float) -> void:
 		pelvis_yaw = cos(TAU * (u - 0.03)) * (0.06 + 0.05 * run_k) * walk_k
 		# 柴刀随步伐滞后轻晃
 		# 手腕稳定（v0.15）：走路柴刀随步轻晃，跑起来手腕收紧、柴刀不再甩（幅度随 run_k 收掉一半）
-		weapon_rot = GRIP_HOLD + Vector3(sin(TAU * (u - 0.10)) * (0.07 + 0.01 * run_k) * walk_k, 0.0, sin(TAU * (u - 0.06)) * 0.05 * (1.0 - 0.5 * run_k) * walk_k)
+		hold_theta = (0.15 + deg_to_rad(HOLD_RUN_DEG - 8.0) * run_k) * walk_k   # 站 0°、走 ~8°、跑 45°（刀尖随屈肘往前下方压）
+		weapon_rot = Vector3(hold_theta, 0.0, 0.0) + Vector3(sin(TAU * (u - 0.10)) * (0.05 + 0.01 * run_k) * walk_k, 0.0, sin(TAU * (u - 0.06)) * 0.05 * (1.0 - 0.5 * run_k) * walk_k)
 		# 蹲伏潜行：上身前俯压低；手臂相对躯干回正（抵消前俯）并屈肘收在身前，左手护身、右手持刀压低；
 		# 摆臂幅度收小、扭转减半、双腿略外分（蹲得稳）、步点轻
 		if ck > 0.001:
@@ -1487,7 +1489,7 @@ func _process(delta: float) -> void:
 			z_r = lerpf(z_r, 0.14, ck)
 			leg_l_z = lerpf(leg_l_z, -0.085, ck)
 			leg_r_z = lerpf(leg_r_z, 0.085, ck)
-			weapon_rot.x += 0.16 * ck
+			weapon_rot.x += 0.45 * ck
 		# 待机：极慢的重心左右微晃（±1.2cm，5.4s 一个来回），骨盆先偏、躯干反向回一点；起步/蹲伏里淡出
 		var idle_w := clampf(1.0 - r / 0.12, 0.0, 1.0) * (1.0 - ck)
 		root_x += sway * 0.012 * idle_w
