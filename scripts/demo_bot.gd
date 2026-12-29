@@ -74,7 +74,7 @@ func _process(delta: float) -> void:
 
 		"chop":
 			player.demo_move = Vector3.ZERO
-			player.face_pos(main.tree_demo.global_position)
+			player.look_at_pos(main.tree_demo.global_position)
 			_atk_timer -= delta
 			if _atk_timer <= 0.0:
 				player.try_attack()
@@ -97,7 +97,7 @@ func _process(delta: float) -> void:
 
 		"mine":
 			player.demo_move = Vector3.ZERO
-			player.face_pos(main.rock_demo.global_position)
+			player.look_at_pos(main.rock_demo.global_position)
 			_atk_timer -= delta
 			if _atk_timer <= 0.0:
 				player.try_attack()
@@ -118,7 +118,7 @@ func _process(delta: float) -> void:
 			player.demo_move = Vector3.ZERO
 			var n := _nearest_zombie()
 			if n != null:
-				player.face_pos(n.global_position)
+				player.look_at_pos(n.global_position)
 				var d := _flat(n.global_position - player.global_position).length()
 				if d < 7.6:
 					_go("fight")
@@ -144,14 +144,14 @@ func _process(delta: float) -> void:
 			player.demo_move = Vector3.ZERO
 			var n3 := _nearest_zombie()
 			if n3 != null:
-				player.face_pos(n3.global_position)
+				player.look_at_pos(n3.global_position)
 				var d3 := _flat(n3.global_position - player.global_position).length()
 				if d3 < 8.6:
 					_go("fight")
 
 		"outro":
 			player.demo_move = Vector3.ZERO
-			player.face_pos(player.global_position + Vector3(0.0, 0.0, 1.0))
+			player.look_at_pos(player.global_position + Vector3(0.0, 0.0, 1.0))
 			if st > 2.6:
 				_done = true
 				if "--demoquit" in OS.get_cmdline_user_args():
@@ -161,7 +161,7 @@ func _process(delta: float) -> void:
 func _engage(z: Zombie3D) -> void:
 	var to := _flat(z.global_position - player.global_position)
 	var d := to.length()
-	player.face_pos(z.global_position)
+	player.look_at_pos(z.global_position)
 	if d > 2.1:
 		player.demo_move = to.normalized()
 	else:

@@ -24,6 +24,8 @@ var weapon: Node3D
 
 var run_ratio := 0.0
 var crouch_ratio := 0.0
+var move_speed := 0.0   # 玩家当前实际移速（m/s），用于 speed-matched 动画速率
+var turn_lean := 0.0    # 转身内倾角（rad，左倾为正；由 Player3D 按转向角速度给）
 var run_phase := 0.0
 var attack_t := -1.0
 var attack_dur := 0.42
@@ -760,15 +762,19 @@ func _process(delta: float) -> void:
 
 	_t += delta
 	var r := run_ratio
-	# 步频随速度上升（玩家：走路 14 rad/s、奔跑 17.5 rad/s，跟着移速走、少打滑）
+	# 步频（v0.13）：玩家动画速率 = 当前移速 / 该步态满速（speed-matched：跑满速 1.0、走满速 0.8、蹲走满速 1.0），
+	# 起步/减速时随瞬时速度按比例降下来，脚和地面对得上、不滑步
 	var phase_speed := 8.5 + 9.5 * r
 	if kind == "player":
-		phase_speed = lerpf(14.0, 17.5, clampf((r - 0.45) / 0.55, 0.0, 1.0))
-		phase_speed = lerpf(phase_speed, 12.4, clampf(crouch_ratio, 0.0, 1.0))
+		var rk0 := clampf((r - 0.45) / 0.55, 0.0, 1.0)
+		var ck0 := clampf(crouch_ratio, 0.0, 1.0)
+		var nominal := lerpf(lerpf(3.4, 5.8, rk0), 1.8, ck0)
+		phase_speed = lerpf(lerpf(14.0, 17.5, rk0), 12.4, ck0) * clampf(move_speed / maxf(nominal, 0.1), 0.0, 1.1)
+		run_phase += delta * phase_speed
 	else:
 		phase_speed = 7.0 + 5.0 * r
-	if r > 0.03:
-		run_phase += delta * phase_speed
+		if r > 0.03:
+			run_phase += delta * phase_speed
 	var sw := sin(run_phase) * 0.82 * r
 	var ph := run_phase
 	var breathe := sin(_t * 1.9)
@@ -922,10 +928,11 @@ func _process(delta: float) -> void:
 	if weapon != null:
 		weapon.rotation = weapon_rot
 
-	# 身体起伏 + 呼吸
+	# 身体起伏 + 呼吸 + 转身内倾（不转时回正）
 	root_visual.position.y = root_y
 	root_visual.position.x = root_x
 	root_visual.rotation.x = 0.0
+	root_visual.rotation.z = turn_lean
 
 	fore_l.rotation.x = f_l
 	fore_r.rotation.x = f_r

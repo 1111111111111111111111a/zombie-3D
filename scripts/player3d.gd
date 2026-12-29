@@ -24,6 +24,12 @@ const MINE_DUR := 0.72
 const MINE_HIT_DELAY := 0.36
 const DMG := 34.0
 const ARENA_LIMIT := 40.0
+# 移动手感（v0.13）：起步 0.15s ease-in、停步 0.12s ease-out；转向限速 10 rad/s；转身时身体向内倾 3°~8°
+const ACCEL_TIME := 0.15
+const DECEL_TIME := 0.12
+const TURN_RATE := 10.0
+const TURN_LEAN_MIN_DEG := 3.0
+const TURN_LEAN_MAX_DEG := 8.0
 
 var hp := MAX_HP
 var yaw := 0.0
@@ -49,6 +55,17 @@ var demo_crouch := false
 var crouched := false
 var crouch_ratio := 0.0
 var _crouch_key_was_down := false
+
+# 移动（v0.13）：标量速度 + 加减速曲线、转身角速度与身体内倾
+var speed := 0.0
+var _ramp_mode := 0          # 0 匀速 / 1 加速 / -1 减速
+var _ramp_t := 0.0
+var _ramp_v0 := 0.0
+var _ramp_vt := 0.0
+var _turn_omega := 0.0       # 本帧实际转过的角速度（rad/s，左转为正）
+var turn_lean := 0.0         # 当前身体内倾角（rad，左倾为正）
+var _look_yaw := 0.0
+var _has_look := false
 
 
 func _ready() -> void:
@@ -104,32 +121,57 @@ func _physics_process(delta: float) -> void:
 	if want_attack:
 		try_attack()
 
-	if mv.length() > 0.05:
+	var has_input := mv.length() > 0.05
+	if has_input:
 		mv = mv.normalized()
-		# 挥砍前摇里站稳不动
-		var sp := RUN_SPEED if running else WALK_SPEED
+
+	# 目标速度：无输入 0（进减速），蹲=蹲速，Shift=跑速，否则走速；挥砍中压到 35%
+	var vt := 0.0
+	if has_input:
+		vt = RUN_SPEED if running else WALK_SPEED
 		if want_crouch:
-			sp = CROUCH_SPEED
+			vt = CROUCH_SPEED
 		if _swing_t > 0.0:
-			sp *= 0.35
-		velocity.x = mv.x * sp
-		velocity.z = mv.z * sp
-		if _swing_t <= 0.0:
-			var tyaw := atan2(-mv.x, -mv.z)
-			yaw = lerp_angle(yaw, tyaw, 1.0 - exp(-16.0 * delta))
+			vt *= 0.35
+	_update_speed(vt, delta)
+	model.move_speed = speed
+	if has_input:
 		model.run_ratio = move_toward(model.run_ratio, 1.0 if (running and not want_crouch) else 0.45, delta * 4.5)
 	else:
-		velocity.x = move_toward(velocity.x, 0.0, 30.0 * delta)
-		velocity.z = move_toward(velocity.z, 0.0, 30.0 * delta)
 		model.run_ratio = move_toward(model.run_ratio, 0.0, delta * 4.5)
 
+	# 朝向：限速 10 rad/s 朝目标方向平滑转（不再一帧到位）；挥砍/采集期间锁朝向
+	var face_yaw := yaw
+	var want_face := false
+	if has_input:
+		face_yaw = atan2(-mv.x, -mv.z)
+		want_face = true
+	elif _has_look:
+		face_yaw = _look_yaw
+		want_face = true
+	_has_look = false
+	_turn_omega = 0.0
+	if want_face and _swing_t <= 0.0:
+		var diff := wrapf(face_yaw - yaw, -PI, PI)
+		var step := clampf(diff, -TURN_RATE * delta, TURN_RATE * delta)
+		yaw = wrapf(yaw + step, -PI, PI)
+		_turn_omega = step / maxf(delta, 0.0001)
+	# 转身时身体向内侧倾斜 3°~8°（随角速度线性变化），不转时平滑回正
+	var lean_t := 0.0
+	if absf(_turn_omega) > 0.2:
+		lean_t = signf(_turn_omega) * deg_to_rad(lerpf(TURN_LEAN_MIN_DEG, TURN_LEAN_MAX_DEG, clampf(absf(_turn_omega) / TURN_RATE, 0.0, 1.0)))
+	turn_lean = lerpf(turn_lean, lean_t, 1.0 - exp(-14.0 * delta))
+	model.turn_lean = turn_lean
+
+	rotation.y = yaw
+	facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
+	velocity.x = facing.x * speed
+	velocity.z = facing.z * speed
 	velocity.y = 0.0
 	move_and_slide()
 	global_position.x = clampf(global_position.x, -ARENA_LIMIT, ARENA_LIMIT)
 	global_position.z = clampf(global_position.z, -ARENA_LIMIT, ARENA_LIMIT)
 	global_position.y = 0.0
-	rotation.y = yaw
-	facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
 
 	if _swing_t > 0.0:
 		_swing_t -= delta
@@ -138,6 +180,66 @@ func _physics_process(delta: float) -> void:
 			_do_hit()
 		if _swing_t <= 0.0:
 			_swing_t = -1.0
+
+
+# 加减速曲线：加速 v = v0 + (vt-v0)·(t/0.15)²（ease-in），减速 v = vt + (v0-vt)·(1-t/0.12)²（ease-out）
+func _update_speed(vt: float, delta: float) -> void:
+	if _ramp_mode == 0:
+		if vt > speed + 0.01:
+			_ramp_mode = 1
+			_ramp_t = 0.0
+			_ramp_v0 = speed
+			_ramp_vt = vt
+		elif vt < speed - 0.01:
+			_ramp_mode = -1
+			_ramp_t = 0.0
+			_ramp_v0 = speed
+			_ramp_vt = vt
+		else:
+			speed = vt
+			return
+	elif absf(vt - _ramp_vt) > 0.01:
+		# 曲线途中目标速度变了（走↔跑、开始/结束挥砍）：从当前速度重新起一段曲线，速度连续不跳变
+		_ramp_mode = 1 if vt > speed else -1
+		_ramp_t = 0.0
+		_ramp_v0 = speed
+		_ramp_vt = vt
+	_ramp_t += delta
+	var dur := ACCEL_TIME if _ramp_mode == 1 else DECEL_TIME
+	var q := clampf(_ramp_t / dur, 0.0, 1.0)
+	if _ramp_mode == 1:
+		speed = _ramp_v0 + (_ramp_vt - _ramp_v0) * q * q
+	else:
+		var e := 1.0 - q
+		speed = _ramp_vt + (_ramp_v0 - _ramp_vt) * e * e
+	if q >= 1.0:
+		speed = _ramp_vt
+		_ramp_mode = 0
+
+
+# 演示/传送用：把移动状态清零
+func reset_motion() -> void:
+	speed = 0.0
+	_ramp_mode = 0
+	_ramp_t = 0.0
+	_ramp_v0 = 0.0
+	_ramp_vt = 0.0
+	_turn_omega = 0.0
+	turn_lean = 0.0
+	_has_look = false
+	velocity = Vector3.ZERO
+	if model != null:
+		model.move_speed = 0.0
+		model.turn_lean = 0.0
+
+
+# 平滑朝目标看（只设目标方向，由物理帧按 10 rad/s 转过去）
+func look_at_pos(p: Vector3) -> void:
+	var to := p - global_position
+	to.y = 0.0
+	if to.length() > 0.01:
+		_look_yaw = atan2(-to.x, -to.z)
+		_has_look = true
 
 
 func is_crouching() -> bool:

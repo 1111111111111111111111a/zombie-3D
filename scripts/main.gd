@@ -532,6 +532,7 @@ func _gather_place(target_pos: Vector3, stand_dist: float) -> void:
 	player.crouch_ratio = 0.0
 	player.model.crouch_ratio = 0.0
 	player.model.run_ratio = 0.0
+	player.reset_motion()
 
 
 func _run_showcase_gather(gt: float, delta: float) -> void:
@@ -548,11 +549,11 @@ func _run_showcase_gather(gt: float, delta: float) -> void:
 		if _gather_atk <= 0.0:
 			if _gather_stage == 1 and gt < 2.30 and is_instance_valid(tree_demo):
 				_gather_atk = 0.78
-				player.face_pos(tree_demo.global_position)
+				player.look_at_pos(tree_demo.global_position)
 				player.try_attack()
 			elif _gather_stage == 2 and gt < 6.00 and is_instance_valid(rock_demo):
 				_gather_atk = 0.90
-				player.face_pos(rock_demo.global_position)
+				player.look_at_pos(rock_demo.global_position)
 				player.try_attack()
 	# 镜头：人物右前侧 3/4 侧拍（侧着看刀路最清楚），目标方向略偏到画面左边
 	var yaw := player.yaw
