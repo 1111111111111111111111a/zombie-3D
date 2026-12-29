@@ -34,6 +34,8 @@ var _topmove_t := 0.0
 var topgather_mode := false # v0.15 俯视角采集演示（--topgather）：正式镜头 + HUD，砍树 → 挖矿（中断保留 50%）→ 重采崩裂
 var topidle_mode := false   # v0.15 俯视角待机演示（--topidle）：正式镜头 + HUD，原地站 7.5s 看微动
 var _topidle_t := 0.0
+var topcrouch_mode := false  # v0.17 俯视角蹲伏演示（--topcrouch）：正式镜头 + HUD，站 → 下蹲 → 蹲姿待机 → 蹲走/蹲着转向 → 起身
+var _topcrouch_t := 0.0
 var _topg_t := 0.0
 var _topg_stage := 0
 var _sfx_pick: AudioStreamPlayer
@@ -68,6 +70,7 @@ func _ready() -> void:
 	topmove_mode = "--topmove" in OS.get_cmdline_user_args()
 	topgather_mode = "--topgather" in OS.get_cmdline_user_args()
 	topidle_mode = "--topidle" in OS.get_cmdline_user_args()
+	topcrouch_mode = "--topcrouch" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
 	_build_grass()
@@ -655,6 +658,38 @@ func _run_topidle(delta: float) -> void:
 	player.demo_crouch = false
 
 
+# 俯视角蹲伏演示（v0.17，--topcrouch）：正式游戏镜头 + HUD
+# 站 1.2s → 下蹲（0.2s 沉下去）+ 蹲姿待机 2.2s → 蹲走直行 2.6s → 蹲着斜切左 0.7s → 斜切右 0.7s → 直行 0.8s → 停步起身 1.4s
+func _run_topcrouch(delta: float) -> void:
+	_topcrouch_t += delta
+	var t := _topcrouch_t
+	var a0 := 1.7907   # 同 --topmove：沿土路往西
+	var segs := [
+		[0.0, 1.20, -1.0, false],
+		[1.20, 3.60, -1.0, true],
+		[3.60, 6.20, a0, true],
+		[6.20, 6.90, a0 + 0.8, true],
+		[6.90, 7.60, a0 - 0.8, true],
+		[7.60, 8.40, a0, true],
+		[8.40, 9.80, -1.0, false],
+	]
+	var heading := -1.0
+	var crouch_f := false
+	for sg in segs:
+		if t >= float(sg[0]) and t < float(sg[1]):
+			heading = float(sg[2])
+			crouch_f = bool(sg[3])
+			break
+	player.demo_control = true
+	player.demo_crouch = crouch_f
+	if heading < -0.5:
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+	else:
+		player.demo_move = Vector3(-sin(heading), 0.0, -cos(heading))
+		player.demo_run = false
+
+
 # 俯视角采集演示（v0.15，--topgather）：正式镜头 + HUD，完整走一遍采集框架
 # 靠近树（显示提示）→ 进入采集（双手横砍 ×3，0.8s 一刀）→ 倒树/碎裂/掉落拾取 → 走到石头（提示）→ 挖 2 下 → 走开打断（进度保留 50%）
 # → 回采到崩裂（4 下，0.6s 一下）→ 掉落拾取
@@ -804,6 +839,8 @@ func _process(delta: float) -> void:
 		_run_topgather(delta)
 	if topidle_mode and cam != null and player != null:
 		_run_topidle(delta)
+	if topcrouch_mode and cam != null and player != null:
+		_run_topcrouch(delta)
 	if hud != null and player != null and not showcase_mode:
 		hud.prompt = player.gather_prompt
 	if cam != null and player != null:
