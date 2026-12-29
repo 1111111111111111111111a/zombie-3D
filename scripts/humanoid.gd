@@ -39,6 +39,7 @@ var turn_omega := 0.0    # 当前转身角速度（rad/s，左正）——头/�
 var turn_rem := 0.0      # 离目标朝向还差多少（rad）
 const START_T := 0.12    # 起步过渡：3 个姿势帧，共约 0.12s（@60fps ≈ 7 帧，重心前压蹬地→前脚落步→接循环）
 const STOP_T := 0.12     # 停步过渡：3 个姿势帧，收脚缓冲（并脚 + 屈膝下沉 + 微微后仰刹车）
+const RUN_HEAD_DOWN := 0.16   # 跑时头往下压（rad，约 9°）：原来头靠 -lean*0.35 一直抬平，俯视角下像平着头跑
 const TOPDOWN_AMP := 1.45  # 俯视角适配：肩臂摆动 / 身体左右晃动的放大倍数（腿被上身挡住）
 const BREATHE_T := 3.2   # 待机呼吸周期（v0.15 放慢：只是站立别僵硬，不是明显表演）
 var _mstate := "idle"    # idle / start / move / stop
@@ -1205,6 +1206,7 @@ func _process(delta: float) -> void:
 	var weapon_rot := Vector3.ZERO
 	var root_x := 0.0
 	var crouch_head := 0.0
+	var run_head := 0.0     # 跑时埋头权重（v0.17：跑起来头略低、别平着头跑）
 	var pelvis_yaw := 0.0
 	var pelvis_roll := 0.0
 
@@ -1213,6 +1215,7 @@ func _process(delta: float) -> void:
 		var walk_k := clampf(r / 0.45, 0.0, 1.0)
 		var run_k := clampf((r - 0.45) / 0.55, 0.0, 1.0)
 		var ck := clampf(crouch_ratio, 0.0, 1.0)
+		run_head = run_k * walk_k
 		var u_raw := fposmod(ph / TAU, 1.0)
 		# —— 8 方向 blend space：把本地移动方向分到 8 个方向通道，取加权后的前后/左右分量 ——
 		var w8 := _dir8_weights(move_dir)
@@ -1498,7 +1501,7 @@ func _process(delta: float) -> void:
 		torso.rotation.x = lean
 		torso.rotation.y = twist
 		torso.rotation.z = torso_roll
-		head.rotation.x = -lean * 0.35 + crouch_head - sin(2.0 * ph) * 0.015 * r
+		head.rotation.x = -lean * 0.35 + crouch_head - run_head * RUN_HEAD_DOWN - sin(2.0 * ph) * 0.015 * r
 		head.rotation.y = sin(_t * 0.33) * 0.018 * (1.0 - minf(1.0, r / 0.30)) - sway * 0.016 * (1.0 - minf(1.0, r / 0.30)) - twist * 0.55
 		if kind == "player":
 			# 转向跟随（v0.14）：头先转（当前角速度 + 剩余夹角预览），肩（躯干）晚 1 帧，骨盆晚 2 帧

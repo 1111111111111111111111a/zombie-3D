@@ -30,7 +30,7 @@ xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-driver opengl3
 - `docs/player_model_v0.16.mp4`：**主角建模展示**（8.2s，`--showcase`）：0–4.2s 脸部特写慢转（v0.16 重做的四边面环线头：眼窝/眉弓/鼻/唇/耳）；`docs/player_face_v0.16_front.png`、`docs/player_face_v0.16_34.png` 为脸部近景截帧→ 4.2–8.2s 全身环绕（设定图同款装备：橄榄绿卷袖夹克、卡其背包+锈红睡袋卷、蓝灰牛仔裤、棕靴、腰包、水壶、柴刀）
 - `docs/chop_top_v0.17.mp4` + `docs/chop_cycle_v0.17.png`：**俯视角实操镜头**砍树挥斧节奏（3.4s / 截取 3 刀，正式游戏镜头 + HUD，`--topgather`）；png 是单刀 24 帧逐帧（86–109）：斧头从右侧抬起 → 在右肩上方稳住（94–97 蓄住）→ 急劈 + 月牙刃光 + 木屑（98–100）→ 抽斧回准备姿
 - `docs/cloth_top_v0.17.mp4`：**俯视角实操镜头**服装加厚后的实机录屏（14.3s，正式游戏镜头 + HUD，`--topidle`→`--topmove`→`--topgather`）：待机 2.3s → 走/跑 6s → 走到树前举斧砍树 6s
-- `docs/run_arm_full_v0.17.mp4` + `docs/run_arm_zoom_v0.17.mp4`：**俯视角实操镜头**跑步摆臂收敛后的实机录屏（5.0s，正式游戏镜头 + HUD，`--topmove` 抽两段起跑帧 146–215 / 294–372）；zoom 版是把人物区域裁出放大 3 倍便于看手臂与对侧腿的同步节奏（步频 14.8 rad/s、一拍约 13 帧，摆幅较原版收约三成）
+- `docs/run_arm_full_v0.17.mp4` + `docs/run_arm_zoom_v0.17.mp4`：**俯视角实操镜头**跑步摆臂收敛后的实机录屏（5.0s，正式游戏镜头 + HUD，`--topmove` 抽两段起跑帧 146–215 / 294–372）；zoom 版是把人物区域裁出放大 3 倍便于看手臂与对侧腿的同步节奏（步频 14.8 rad/s、一拍约 13 帧，摆幅较原版收约三成）；**跑时埋头**：原来头靠 `-lean*0.35` 把前倾的躯干一直抬平，俯视角下像平着头跑 → 加 `RUN_HEAD_DOWN = 0.16 rad`（约 9°，随 `run_k` 只在跑起来时叠加、走/站不变），跑动时下巴收一点、头顶发旋更明显
 - `docs/idle_top_v0.15.mp4`：**俯视角实操镜头**待机演示（7.7s，正式游戏镜头 + HUD，`--topidle`）：原地站立看新的「不僵硬但不明显」待机微动（呼吸 ±0.6° / 身体 ±3mm、5.4s 一次重心微晃 ±1.2cm；背包负重前倾 + 微屈膝）
 - v0.14 的 docs 视频（move_top / move / showcase / gather / demo）已被本版新文档替换，可从 git 历史里看
 
