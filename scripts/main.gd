@@ -488,13 +488,17 @@ func _run_showcase(delta: float) -> void:
 	var yaw := player.yaw
 	var move_ang := atan2(0.85 * cos(yaw) - 0.45 * sin(yaw), -0.85 * sin(yaw) - 0.45 * cos(yaw))
 	var ang := lerp_angle(orbit_ang, move_ang, move_k)
-	ang += 1.25 * smoothstep(16.3, 18.6, t)
+	var end_k := smoothstep(16.3, 18.6, t)
+	ang -= 0.28 * end_k   # 收尾保持 3/4 侧前方（正对脸看前倾会被透视压平，像站着）
 	var dist := lerpf(lerpf(4.1, 0.80, bust), 3.4, move_k)
 	dist = lerpf(dist, 3.1, crouch_k)
+	dist = lerpf(dist, 2.7, end_k)
 	var target_y := lerpf(lerpf(1.02, 1.70, bust), 0.95, move_k)
 	target_y = lerpf(target_y, 0.62, crouch_k)
+	target_y = lerpf(target_y, 0.58, end_k)
 	var cam_y := lerpf(lerpf(1.15, 0.18, bust), 0.80, move_k)
 	cam_y = lerpf(cam_y, 0.52, crouch_k)
+	cam_y = lerpf(cam_y, 0.66, end_k)
 	var target := player.global_position + Vector3(0.0, target_y, 0.0)
 	cam.global_position = target + Vector3(sin(ang) * dist, cam_y, cos(ang) * dist)
 	cam.look_at(target, Vector3.UP)

@@ -468,7 +468,9 @@ const GAIT_CROUCH := [
 	Vector4(0.88, 1.06, 1.72, 0.10),
 	Vector4(0.95, 1.14, 1.45, 0.12),
 ]
-const CROUCH_IDLE := Vector3(1.05, 1.56, 0.0)   # 原地蹲伏（与 GAIT_CROUCH 中段同高，起步不跳）
+# 原地蹲伏：错步潜行站姿（不是两腿一样弯的蹲坑）——左脚在前踩实、右脚在后脚跟微抬，上身前俯
+const CROUCH_IDLE_L := Vector3(1.16, 1.30, 0.14)
+const CROUCH_IDLE_R := Vector3(0.80, 1.85, 0.60)
 const CROUCH_DUTY := 0.56
 
 # 循环三次 Hermite 采样
@@ -615,7 +617,7 @@ func _process(delta: float) -> void:
 	var phase_speed := 8.5 + 9.5 * r
 	if kind == "player":
 		phase_speed = lerpf(14.0, 17.5, clampf((r - 0.45) / 0.55, 0.0, 1.0))
-		phase_speed = lerpf(phase_speed, 10.6, clampf(crouch_ratio, 0.0, 1.0))
+		phase_speed = lerpf(phase_speed, 12.4, clampf(crouch_ratio, 0.0, 1.0))
 	else:
 		phase_speed = 7.0 + 5.0 * r
 	if r > 0.03:
@@ -643,6 +645,7 @@ func _process(delta: float) -> void:
 	var leg_r_z := 0.0
 	var weapon_rot := Vector3.ZERO
 	var root_x := 0.0
+	var crouch_head := 0.0
 
 	if kind == "player":
 		# walk_k：0 站 → 1 走；run_k：0 走 → 1 跑；ck：0 站 → 1 蹲伏
@@ -656,8 +659,8 @@ func _process(delta: float) -> void:
 		pl = Vector3(0.035, 0.0, 0.0).lerp(pl, walk_k)
 		pr = Vector3(-0.025, 0.0, 0.0).lerp(pr, walk_k)
 		if ck > 0.001:
-			var cl := CROUCH_IDLE.lerp(_cyc(GAIT_CROUCH, u), walk_k)
-			var cr := CROUCH_IDLE.lerp(_cyc(GAIT_CROUCH, u + 0.5), walk_k)
+			var cl := CROUCH_IDLE_L.lerp(_cyc(GAIT_CROUCH, u), walk_k)
+			var cr := CROUCH_IDLE_R.lerp(_cyc(GAIT_CROUCH, u + 0.5), walk_k)
 			pl = pl.lerp(cl, ck)
 			pr = pr.lerp(cr, ck)
 		var duty := lerpf(lerpf(0.55, 0.36, run_k), CROUCH_DUTY, ck)
@@ -688,9 +691,9 @@ func _process(delta: float) -> void:
 		# 脚踝角度：支撑脚按身体高度反解（脚跟→全掌→脚尖滚；蹲伏时=脚掌贴地、胫骨前倾），摆动脚用关键帧
 		var fl_a := pl.z
 		var fr_a := pr.z
-		if stance_l and move_k > 0.5:
+		if stance_l and walk_k > 0.5:
 			fl_a = _stance_ankle(pl.x, pl.y, ul, duty, _gait_y)
-		if stance_r and move_k > 0.5:
+		if stance_r and walk_k > 0.5:
 			fr_a = _stance_ankle(pr.x, pr.y, ur, duty, _gait_y)
 		leg_l_x = pl.x
 		leg_r_x = pr.x
@@ -728,17 +731,18 @@ func _process(delta: float) -> void:
 		if ck > 0.001:
 			var s_lc := -cos(TAU * (u - 0.06)) * walk_k
 			var s_rc := cos(TAU * (u + 0.02)) * walk_k
-			run_lean -= 0.42 * ck
-			run_twist *= 1.0 - 0.45 * ck
+			run_lean -= (0.62 + 0.015 * breathe) * ck
+			crouch_head = 0.20 * ck
+			run_twist = run_twist * (1.0 - 0.45 * ck) + 0.24 * ck   # 侧身潜行：右肩（持刀侧）略向前，肩膀斜对前方
 			torso_roll *= 1.0 - 0.30 * ck
-			a_l = lerpf(a_l, 0.42 + 0.14 * s_lc, ck)
-			a_r = lerpf(a_r, 0.62 + 0.08 * s_rc, ck)
-			f_l = lerpf(f_l, 0.85 + 0.14 * s_lc, ck)
-			f_r = lerpf(f_r, 1.05 + 0.08 * s_rc, ck)
+			a_l = lerpf(a_l, 0.78 + 0.14 * s_lc, ck)
+			a_r = lerpf(a_r, 0.74 + 0.08 * s_rc, ck)
+			f_l = lerpf(f_l, 1.05 + 0.14 * s_lc, ck)
+			f_r = lerpf(f_r, 1.24 + 0.08 * s_rc, ck)
 			z_l = lerpf(z_l, -0.12, ck)
 			z_r = lerpf(z_r, 0.14, ck)
-			leg_l_z = lerpf(leg_l_z, -0.07, ck)
-			leg_r_z = lerpf(leg_r_z, 0.07, ck)
+			leg_l_z = lerpf(leg_l_z, -0.085, ck)
+			leg_r_z = lerpf(leg_r_z, 0.085, ck)
 			weapon_rot.x += 0.16 * ck
 	else:
 		# 丧尸：保持原来的僵硬摆臂 + 踮脚小碎步
@@ -807,5 +811,5 @@ func _process(delta: float) -> void:
 	torso.rotation.x = lean
 	torso.rotation.y = twist
 	torso.rotation.z = torso_roll
-	head.rotation.x = -lean * 0.35 - sin(2.0 * ph) * 0.015 * r
+	head.rotation.x = -lean * 0.35 + crouch_head - sin(2.0 * ph) * 0.015 * r
 	head.rotation.y = sin(_t * 0.55) * 0.07 * (1.0 - minf(1.0, r / 0.45)) - twist * 0.55
