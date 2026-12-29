@@ -639,18 +639,20 @@ const GAIT_WALK := [
 	Vector4(0.94, 0.52, 0.20, 0.06),
 ]
 # 奔跑：前脚掌/全掌落地 → 深屈缓冲 → 蹬地 → 后踢脚（脚跟踢向臀部）→ 前摆折腿
+# v0.17 降步频：满速步频 17.5 → 14.8 rad/s（一拍从 0.36s 放到 0.42s，跑起来手臂不再甩成风车）；
+# 为了不滑步，步幅按 5.8/(14.8/2π) = 2.46m/周期重算——支撑相 5 个髋关键帧按「脚在支撑相匀速后移」反解（滑移 7mm/周期，和原来 6mm 相当），摆动相按同比例放大
 const GAIT_RUN := [
-	Vector4(0.00, 0.50, 0.28, -0.06),
-	Vector4(0.07, 0.395, 0.44, -0.02),
+	Vector4(0.00, 0.580, 0.28, -0.06),
+	Vector4(0.07, 0.440, 0.44, -0.02),
 	Vector4(0.16, 0.130, 0.40, 0.16),
-	Vector4(0.27, -0.21, 0.30, 0.14),
-	Vector4(0.36, -0.46, 0.34, -0.16),
-	Vector4(0.46, -0.34, 1.50, 0.40),
-	Vector4(0.57, 0.08, 1.68, 0.32),
-	Vector4(0.68, 0.48, 1.22, 0.22),
-	Vector4(0.80, 0.70, 0.72, 0.10),
-	Vector4(0.90, 0.66, 0.42, 0.00),
-	Vector4(0.96, 0.56, 0.32, -0.06),
+	Vector4(0.27, -0.270, 0.30, 0.14),
+	Vector4(0.36, -0.590, 0.34, -0.16),
+	Vector4(0.46, -0.400, 1.50, 0.40),
+	Vector4(0.57, 0.090, 1.68, 0.32),
+	Vector4(0.68, 0.560, 1.22, 0.22),
+	Vector4(0.80, 0.810, 0.72, 0.10),
+	Vector4(0.90, 0.770, 0.42, 0.00),
+	Vector4(0.96, 0.650, 0.32, -0.06),
 ]
 
 # 蹲伏潜行（v0.10）：重心压低（髋高约 0.655，比站立低约 0.25m）、小碎步、脚抬得低（≤11cm）、支撑相 0.56
@@ -1162,7 +1164,7 @@ func _process(delta: float) -> void:
 		var rk0 := clampf((r - 0.45) / 0.55, 0.0, 1.0)
 		var ck0 := clampf(crouch_ratio, 0.0, 1.0)
 		var nominal := lerpf(lerpf(3.4, 5.8, rk0), 1.8, ck0)
-		phase_speed = lerpf(lerpf(14.0, 17.5, rk0), 12.4, ck0) * clampf(move_speed / maxf(nominal, 0.1), 0.0, 1.1)
+		phase_speed = lerpf(lerpf(14.0, 14.8, rk0), 12.4, ck0) * clampf(move_speed / maxf(nominal, 0.1), 0.0, 1.1)
 		if _mstate == "start":
 			# 起步过渡前段压着步频：先蹬地前压，0.12s 后接上进循环
 			phase_speed *= lerpf(0.25, 1.0, clampf(_mtrans_t / START_T, 0.0, 1.0))
@@ -1314,23 +1316,24 @@ func _process(delta: float) -> void:
 		var sr_e := s_r * fwdc
 		# —— 跑步手臂（v0.15 按口径重写）：屈肘 70–100°、矢状面大幅前后摆、前摆比后摆大（前到手到胸前/下巴、后到肘过躯干后缘）——
 		# 幅度分「前摆 A_f / 后摆 A_b」两段，用 s*(mid + dif*s) 过渡（s=1 → A_f、s=−1 → −A_b，处处连续）
-		# 左臂：走 前 0.52 / 后 0.44 → 跑 前 1.32 / 后 0.96 rad；右臂持刀略小：走 0.44 / 0.38 → 跑 1.10 / 0.82 rad
-		var af_l := lerpf(0.52, 1.32, run_k)   # 左臂前摆幅度
-		var ab_l := lerpf(0.44, 0.96, run_k)   # 左臂后摆幅度
-		var af_r := lerpf(0.44, 1.10, run_k)
-		var ab_r := lerpf(0.38, 0.82, run_k)
+		# 左臂：走 前 0.52 / 后 0.44 → 跑 前 1.02 / 后 0.74 rad；右臂持刀略小：走 0.44 / 0.38 → 跑 0.88 / 0.64 rad
+		# （v0.17 收：原来 1.32/0.96 的大幅摆臂在俯视角下甩得太急、像抽风，幅度收回约三成；同时跑步步频也降到 14.8，见 GAIT_RUN 注释）
+		var af_l := lerpf(0.52, 1.02, run_k)   # 左臂前摆幅度
+		var ab_l := lerpf(0.44, 0.74, run_k)   # 左臂后摆幅度
+		var af_r := lerpf(0.44, 0.88, run_k)
+		var ab_r := lerpf(0.38, 0.64, run_k)
 		var am_l := 0.5 * (af_l + ab_l)
 		var ad_l := 0.5 * (af_l - ab_l)
 		var am_r := 0.5 * (af_r + ab_r)
 		var ad_r := 0.5 * (af_r - ab_r)
 		a_l = lerpf(a_l, 0.02, walk_k) + sl_e * (am_l + ad_l * sl_e)
 		a_r = lerpf(a_r, 0.03, walk_k) + sr_e * (am_r + ad_r * sr_e)
-		# 屈肘：走 0.26–0.50（自然下垂微屈）→ 跑 1.22–1.70（70–97°）；右臂持刀 1.18–1.58（68–90°）
+		# 屈肘：走 0.26–0.50（自然下垂微屈）→ 跑 1.34±0.16（68–86°）；右臂持刀 1.26±0.14（64–80°）——肘的上下抽动同步收小
 		var fl_walk := 0.26 + 0.24 * (0.5 + 0.5 * s_l)
-		var fl_run := 1.46 + 0.24 * s_l
+		var fl_run := 1.34 + 0.16 * s_l
 		f_l = lerpf(f_l, lerpf(fl_walk, fl_run, run_k), walk_k)
 		var fr_walk := 0.40 + 0.16 * (0.5 + 0.5 * s_r)
-		var fr_run := 1.38 + 0.20 * s_r
+		var fr_run := 1.26 + 0.14 * s_r
 		f_r = lerpf(f_r, lerpf(fr_walk, fr_run, run_k), walk_k)
 		# 横向内收（不随脚步放大）：肘贴肋侧，前摆时整条手臂往身前中线收（拳头到胸前中线），后摆回体侧只留一点外展
 		var in_l := 0.26 + 0.18 * run_k    # 前摆内收幅度：走 0.26 rad → 跑 0.44 rad
@@ -1341,8 +1344,8 @@ func _process(delta: float) -> void:
 		z_r = lerpf(z_r, z_r_move, walk_k)
 		# 肩部参与（v0.15）：随同侧摆臂前后转 + 左右交替耸动（俯视角下肩线一动一静，别只剩小臂晃）
 		var sh_k := walk_k * (0.45 + 0.55 * run_k)
-		arm_l.position = Vector3(-0.234, 0.446 + 0.020 * sl_e * sh_k, -0.035 * sl_e * sh_k)
-		arm_r.position = Vector3(0.234, 0.446 + 0.020 * sr_e * sh_k, -0.035 * sr_e * sh_k)
+		arm_l.position = Vector3(-0.254, 0.446 + 0.014 * sl_e * sh_k, -0.026 * sl_e * sh_k)
+		arm_r.position = Vector3(0.254, 0.446 + 0.014 * sr_e * sh_k, -0.026 * sr_e * sh_k)
 		# 两腿略分开（跑步更外张）
 		leg_l_z = -(0.015 + 0.04 * run_k) * walk_k
 		leg_r_z = (0.015 + 0.04 * run_k) * walk_k
