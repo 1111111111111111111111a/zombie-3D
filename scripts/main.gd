@@ -25,6 +25,8 @@ var rock_demo: ResourceNode3D
 var kills := 0
 var demo_mode := false
 var showcase_mode := false
+var faceshot_mode := false
+var _face_t := 0.0
 var topmove_mode := false   # v0.14 俯视角移动演示（--topmove）：走正式游戏镜头 + HUD，脚本驱动走/斜切/掉头/跑/停
 var _topmove_t := 0.0
 var topgather_mode := false # v0.15 俯视角采集演示（--topgather）：正式镜头 + HUD，砍树 → 挖矿（中断保留 50%）→ 重采崩裂
@@ -53,6 +55,7 @@ func _ready() -> void:
 	rng.seed = 20261229
 	demo_mode = "--demo" in OS.get_cmdline_user_args()
 	showcase_mode = "--showcase" in OS.get_cmdline_user_args()
+	faceshot_mode = "--faceshot" in OS.get_cmdline_user_args()
 	topmove_mode = "--topmove" in OS.get_cmdline_user_args()
 	topgather_mode = "--topgather" in OS.get_cmdline_user_args()
 	topidle_mode = "--topidle" in OS.get_cmdline_user_args()
@@ -567,6 +570,15 @@ func _run_showcase(delta: float) -> void:
 			player.try_attack()
 
 
+func _run_faceshot(delta: float) -> void:
+	# 调试用：正脸 3/4 近景慢扫（看脸部几何/布线）
+	_face_t += delta
+	hud.visible = false
+	var ang := PI + lerpf(-0.85, 0.85, clampf(_face_t / 3.0, 0.0, 1.0))
+	var target := player.global_position + Vector3(0.0, 1.70, 0.0)
+	cam.global_position = target + Vector3(sin(ang) * 1.15, 0.03, cos(ang) * 1.15)
+	cam.look_at(target, Vector3.UP)
+
 # 砍树 / 挖矿段（v0.12）：站到树前横砍 3 刀砍倒 → 站到石头前竖劈 3 下砸碎，镜头固定 3/4 右前方看刀路
 # 俯视角移动演示（v0.14，--topmove）：不切展示镜头，用正式游戏镜头 + HUD 看动画状态
 # 待机呼吸 → 起步/走 → 左右斜切 → 原地掉头（侧/后步混合）→ 跑 → 停步收脚 → 站定 → 再转向/跑/停
@@ -750,6 +762,9 @@ func _process(delta: float) -> void:
 		_update_occlusion()
 	if showcase_mode and cam != null and player != null:
 		_run_showcase(delta)
+		return
+	if faceshot_mode and cam != null and player != null:
+		_run_faceshot(delta)
 		return
 	if topmove_mode and cam != null and player != null:
 		_run_topmove(delta)

@@ -1,5 +1,7 @@
 class_name Humanoid
 extends Node3D
+
+const FaceMesh = preload("res://scripts/face_mesh.gd")
 ## 程序化低模人形：用方盒拼出躯干/头/四肢，关节为 Node3D 枢轴，动作全靠代码驱动。
 ## 模型正面朝 -Z（与 Godot 的 look_at 一致）：肩膀旋转 x 为正 = 手臂向前摆。
 
@@ -197,77 +199,50 @@ func _build_player(p: Dictionary) -> void:
 		Vector4(0.0, 0.0, 0.678, 0.0),
 	], 14), p["skin"], Vector3.ZERO, 0.85)
 
-	# ———————— 头（圆润的蛋形头：颧骨略宽、下颌圆收，平滑放样）————————
+	# ———————— 头（v0.16 重做：FaceMesh 四边面网格 —— 先颅骨块面，再眼眶 3 圈 / 嘴 4 圈环线，一级 CC 细分）————————
 	head = _node(torso, Vector3(0.0, 0.605, 0.0))
-	_smooth(head, ModelKit.loft([
-		Vector4(0.0, 0.0, 0.006, -0.004),
-		Vector4(0.060, 0.068, 0.028, -0.018),
-		Vector4(0.096, 0.100, 0.070, -0.008),
-		Vector4(0.116, 0.118, 0.122, -0.002),
-		Vector4(0.123, 0.127, 0.185, 0.002),
-		Vector4(0.118, 0.123, 0.240, 0.006),
-		Vector4(0.100, 0.108, 0.288, 0.010),
-		Vector4(0.060, 0.066, 0.314, 0.010),
-		Vector4(0.0, 0.0, 0.323, 0.010),
-	], 18), p["skin"])
-	# 头发：贴合头型的一顶发壳（绕发旋轴前高后低、略偏分，露额头）+ 后脑发团 + 鬓角
-	var hair_top := _node(head, Vector3(0.0, 0.268, 0.008))
-	hair_top.rotation = Vector3(0.17, 0.0, 0.05)
-	_smooth(hair_top, ModelKit.loft([
-		Vector4(0.126, 0.134, -0.030, -0.002),
-		Vector4(0.127, 0.136, -0.002, 0.000),
-		Vector4(0.114, 0.124, 0.030, 0.002),
-		Vector4(0.078, 0.086, 0.056, 0.004),
-		Vector4(0.0, 0.0, 0.076, 0.004),
-	], 18), p["hair"], Vector3.ZERO, 0.95)
-	_smooth(head, ModelKit.loft([
-		Vector4(0.0, 0.0, 0.055, 0.088),
-		Vector4(0.074, 0.042, 0.085, 0.090),
-		Vector4(0.121, 0.066, 0.140, 0.088),
-		Vector4(0.124, 0.070, 0.195, 0.086),
-		Vector4(0.116, 0.068, 0.250, 0.082),
-		Vector4(0.086, 0.058, 0.292, 0.070),
-		Vector4(0.0, 0.0, 0.310, 0.060),
-	], 18), p["hair"], Vector3.ZERO, 0.95)
-	_smooth(head, ModelKit.ellipsoid(0.012, 0.027, 0.024, Vector3(-0.116, 0.240, -0.010), 5, 10), p["hair"], Vector3.ZERO, 0.95)
-	_smooth(head, ModelKit.ellipsoid(0.012, 0.027, 0.024, Vector3(0.116, 0.240, -0.010), 5, 10), p["hair"], Vector3.ZERO, 0.95)
-	# 刘海（v0.16 按角色设定图）：从一侧斜着扫过额头的一撮 + 发缝侧的翘发，打破原来一条直线的「锅盖」发际线
-	# 注意：椭球中心必须建在原点（Vector3.ZERO），再用 pos/rot 摆位——否则旋转会绕脖子原点甩飞
-	_smooth(head, ModelKit.ellipsoid(0.075, 0.028, 0.028, Vector3.ZERO, 6, 14), p["hair"], Vector3(-0.030, 0.270, -0.100), 0.95, 0.0, Vector3(0.20, 0.0, 0.30))
-	_smooth(head, ModelKit.ellipsoid(0.050, 0.024, 0.026, Vector3.ZERO, 6, 14), p["hair"], Vector3(-0.080, 0.252, -0.084), 0.95, 0.0, Vector3(0.15, 0.0, 0.55))
-	_smooth(head, ModelKit.ellipsoid(0.046, 0.026, 0.034, Vector3.ZERO, 6, 14), p["hair"], Vector3(0.058, 0.298, -0.072), 0.95, 0.0, Vector3(-0.30, 0.0, -0.35))
-	# 耳朵（贴在头两侧，露出耳廓）
-	_smooth(head, ModelKit.ellipsoid(0.020, 0.038, 0.028, Vector3(-0.121, 0.183, 0.008), 6, 12), p["skin"])
-	_smooth(head, ModelKit.ellipsoid(0.020, 0.038, 0.028, Vector3(0.121, 0.183, 0.008), 6, 12), p["skin"])
-	_smooth(head, ModelKit.ellipsoid(0.009, 0.022, 0.014, Vector3(-0.133, 0.182, 0.004), 4, 8), p["skin_shade"])
-	_smooth(head, ModelKit.ellipsoid(0.009, 0.022, 0.014, Vector3(0.133, 0.182, 0.004), 4, 8), p["skin_shade"])
-	# 眉毛（两段：主眉 + 外侧眉尾，偏棕、薄贴，不画成黑杠）
-	_cbox(head, Vector3(0.044, 0.011, 0.012), Vector3(-0.042, 0.2255, -0.115), p["brow"], 0.004, 0.0, 0.9, Vector3(0.0, 0.0, 0.04))
-	_cbox(head, Vector3(0.044, 0.011, 0.012), Vector3(0.042, 0.2255, -0.115), p["brow"], 0.004, 0.0, 0.9, Vector3(0.0, 0.0, -0.04))
-	_cbox(head, Vector3(0.026, 0.010, 0.010), Vector3(-0.069, 0.2220, -0.104), p["brow"], 0.004, 0.0, 0.9, Vector3(0.0, 0.0, 0.16))
-	_cbox(head, Vector3(0.026, 0.010, 0.010), Vector3(0.069, 0.2220, -0.104), p["brow"], 0.004, 0.0, 0.9, Vector3(0.0, 0.0, -0.16))
-	# 眼睛：小眼白（只在眼角露一点）+ 大棕虹膜 + 瞳孔 + 微高光；全部哑光，不再像玻璃球反光
-	_smooth(head, ModelKit.ellipsoid(0.0158, 0.0100, 0.0072, Vector3(-0.047, 0.200, -0.1135), 6, 12), p["eye_white"], Vector3.ZERO, 0.95)
-	_smooth(head, ModelKit.ellipsoid(0.0158, 0.0100, 0.0072, Vector3(0.047, 0.200, -0.1135), 6, 12), p["eye_white"], Vector3.ZERO, 0.95)
-	_smooth(head, ModelKit.ellipsoid(0.0126, 0.0104, 0.0058, Vector3(-0.0468, 0.2000, -0.1172), 5, 10), p["iris"], Vector3.ZERO, 0.92)
-	_smooth(head, ModelKit.ellipsoid(0.0126, 0.0104, 0.0058, Vector3(0.0468, 0.2000, -0.1172), 5, 10), p["iris"], Vector3.ZERO, 0.92)
-	_smooth(head, ModelKit.ellipsoid(0.0060, 0.0064, 0.0038, Vector3(-0.0468, 0.2000, -0.1192), 4, 8), p["eye"], Vector3.ZERO, 0.92)
-	_smooth(head, ModelKit.ellipsoid(0.0060, 0.0064, 0.0038, Vector3(0.0468, 0.2000, -0.1192), 4, 8), p["eye"], Vector3.ZERO, 0.92)
-	_smooth(head, ModelKit.ellipsoid(0.0018, 0.0018, 0.0014, Vector3(-0.0490, 0.2026, -0.1196), 4, 8), p["eye_white"], Vector3.ZERO, 0.92)
-	_smooth(head, ModelKit.ellipsoid(0.0018, 0.0018, 0.0014, Vector3(0.0446, 0.2026, -0.1196), 4, 8), p["eye_white"], Vector3.ZERO, 0.92)
-	# 上眼睑线（细的一条压住眼睛上缘，眼神放松不瞪）
-	_cbox(head, Vector3(0.038, 0.0056, 0.012), Vector3(-0.047, 0.2110, -0.1135), p["brow"], 0.002, 0.0, 0.9, Vector3(0.0, 0.0, -0.05))
-	_cbox(head, Vector3(0.038, 0.0056, 0.012), Vector3(0.047, 0.2110, -0.1135), p["brow"], 0.002, 0.0, 0.9, Vector3(0.0, 0.0, 0.05))
-	# 鼻子：鼻梁 + 鼻头 + 两侧鼻翼（同肤色略深，靠光照出立体，不再有一块发白的圆球）
-	_smooth(head, ModelKit.ellipsoid(0.0125, 0.032, 0.018, Vector3(0.0, 0.180, -0.116), 6, 10), p["skin_shade"])
-	_smooth(head, ModelKit.ellipsoid(0.0155, 0.0135, 0.015, Vector3(0.0, 0.151, -0.121), 6, 12), p["skin_shade"])
-	_smooth(head, ModelKit.ellipsoid(0.0085, 0.0080, 0.010, Vector3(-0.0135, 0.145, -0.118), 4, 8), p["skin_shade"])
-	_smooth(head, ModelKit.ellipsoid(0.0085, 0.0080, 0.010, Vector3(0.0135, 0.145, -0.118), 4, 8), p["skin_shade"])
-	# 嘴：上唇 + 唇线 + 下唇（贴近肤色，只留一点唇形）
-	_smooth(head, ModelKit.ellipsoid(0.025, 0.0056, 0.007, Vector3(0.0, 0.107, -0.1045), 5, 12), p["lip"])
-	_smooth(head, ModelKit.ellipsoid(0.026, 0.0024, 0.006, Vector3(0.0, 0.1025, -0.1075), 4, 12), p["mouth"])
-	_smooth(head, ModelKit.ellipsoid(0.021, 0.0058, 0.007, Vector3(0.0, 0.0955, -0.104), 5, 12), p["lip_light"])
-
+	var fh: Dictionary = FaceMesh.build_head()
+	_smooth(head, fh["skin"], p["skin"], Vector3.ZERO, 0.85)
+	_smooth(head, fh["mouth"], p["mouth"], Vector3.ZERO, 0.9)
+	var _bald := OS.get_cmdline_user_args().has("--bald")
+	if not _bald:
+			# 头发：贴头皮的顶发壳（前高后低、露额头）+ 后脑发团 + 鬓角 + 斜扫额头的一整片刘海 + 发缝侧翘发
+			var hair_top := _node(head, Vector3(0.0, 0.264, 0.006))
+			hair_top.rotation = Vector3(0.17, 0.0, 0.04)
+			_smooth(hair_top, ModelKit.loft([
+				Vector4(0.128, 0.136, -0.026, -0.002),
+				Vector4(0.129, 0.138, 0.000, 0.000),
+				Vector4(0.115, 0.125, 0.032, 0.002),
+				Vector4(0.078, 0.086, 0.058, 0.004),
+				Vector4(0.0, 0.0, 0.078, 0.004),
+			], 20), p["hair"], Vector3.ZERO, 0.95)
+			_smooth(head, ModelKit.loft([
+				Vector4(0.0, 0.0, 0.050, 0.088),
+				Vector4(0.074, 0.042, 0.080, 0.090),
+				Vector4(0.121, 0.066, 0.135, 0.088),
+				Vector4(0.124, 0.070, 0.192, 0.086),
+				Vector4(0.116, 0.068, 0.248, 0.082),
+				Vector4(0.086, 0.058, 0.290, 0.070),
+				Vector4(0.0, 0.0, 0.308, 0.060),
+			], 18), p["hair"], Vector3.ZERO, 0.95)
+			_smooth(head, ModelKit.ellipsoid(0.012, 0.026, 0.024, Vector3.ZERO, 5, 10), p["hair"], Vector3(-0.116, 0.238, -0.008), 0.95)
+			_smooth(head, ModelKit.ellipsoid(0.012, 0.026, 0.024, Vector3.ZERO, 5, 10), p["hair"], Vector3(0.116, 0.238, -0.008), 0.95)
+			_smooth(head, ModelKit.ellipsoid(0.092, 0.030, 0.028, Vector3.ZERO, 8, 16), p["hair"], Vector3(-0.022, 0.262, -0.094), 0.95, 0.0, Vector3(0.22, 0.0, 0.26))
+			_smooth(head, ModelKit.ellipsoid(0.044, 0.028, 0.030, Vector3.ZERO, 7, 14), p["hair"], Vector3(0.068, 0.292, -0.072), 0.95, 0.0, Vector3(-0.25, 0.0, -0.40))
+	# 耳朵（对齐眉毛—鼻底：y 0.184、高 0.084，贴在头两侧）
+	_smooth(head, ModelKit.ellipsoid(0.017, 0.042, 0.026, Vector3.ZERO, 6, 12), p["skin"], Vector3(-0.122, 0.184, 0.006))
+	_smooth(head, ModelKit.ellipsoid(0.017, 0.042, 0.026, Vector3.ZERO, 6, 12), p["skin"], Vector3(0.122, 0.184, 0.006))
+	_smooth(head, ModelKit.ellipsoid(0.008, 0.024, 0.013, Vector3.ZERO, 4, 8), p["skin_shade"], Vector3(-0.133, 0.184, 0.002))
+	_smooth(head, ModelKit.ellipsoid(0.008, 0.024, 0.013, Vector3.ZERO, 4, 8), p["skin_shade"], Vector3(0.133, 0.184, 0.002))
+	# 眉毛（棕色细眉，贴在眉弓上）
+	_cbox(head, Vector3(0.050, 0.0082, 0.011), Vector3(-0.043, 0.2185, -0.1075), p["brow"], 0.004, 0.0, 0.9, Vector3(0.0, 0.0, 0.09))
+	_cbox(head, Vector3(0.050, 0.0082, 0.011), Vector3(0.043, 0.2185, -0.1075), p["brow"], 0.004, 0.0, 0.9, Vector3(0.0, 0.0, -0.09))
+	# 眼球坐在眼窝里（眼睑环线盖住眼圈）：哑光眼白 + 大棕虹膜 + 瞳孔 + 一点高光
+	for sx in [-1.0, 1.0]:
+		_smooth(head, ModelKit.ellipsoid(0.0160, 0.0115, 0.0110, Vector3.ZERO, 8, 14), p["eye_white"], Vector3(0.0512 * sx, 0.1935, -0.0875), 0.95)
+		_smooth(head, ModelKit.ellipsoid(0.0126, 0.0126, 0.0082, Vector3.ZERO, 7, 14), p["iris"], Vector3(0.0508 * sx, 0.1935, -0.0918), 0.92)
+		_smooth(head, ModelKit.ellipsoid(0.0048, 0.0050, 0.0062, Vector3.ZERO, 5, 10), p["eye"], Vector3(0.0508 * sx, 0.1935, -0.0940), 0.92)
+		_smooth(head, ModelKit.ellipsoid(0.0020, 0.0020, 0.0020, Vector3.ZERO, 4, 8), p["eye_white"], Vector3(0.0508 * sx - 0.0038, 0.1972, -0.0985), 0.92)
 	# ———————— 左臂（肩球 + 圆头袖管 + 肘球 + 卷袖口 + 前臂 + 手 + 拇指）————————
 	arm_l = _node(torso, Vector3(-0.234, 0.446, 0.0))
 	_smooth(arm_l, ModelKit.ellipsoid(0.062, 0.058, 0.070, Vector3(0.0, -0.002, 0.0)), p["shirt"])
@@ -425,8 +400,8 @@ func _build_player(p: Dictionary) -> void:
 func _palette(k: String) -> Dictionary:
 	if k == "player":
 		return {
-			"skin": Color(0.84, 0.66, 0.49), "skin_dark": Color(0.66, 0.50, 0.36), "skin_shade": Color(0.75, 0.57, 0.42), "skin_mid": Color(0.80, 0.62, 0.46),
-			"hair": Color(0.17, 0.13, 0.10),
+			"skin": Color(0.87, 0.70, 0.54), "skin_dark": Color(0.68, 0.52, 0.38), "skin_shade": Color(0.79, 0.61, 0.46), "skin_mid": Color(0.83, 0.66, 0.50),
+			"hair": Color(0.20, 0.15, 0.115),
 			"shirt": Color(0.32, 0.40, 0.25), "shirt_light": Color(0.42, 0.49, 0.32), "shirt_dark": Color(0.22, 0.28, 0.18),
 			"sleeve": Color(0.31, 0.385, 0.245), "sleeve_light": Color(0.40, 0.47, 0.31),
 			"belt": Color(0.20, 0.15, 0.10), "pants": Color(0.30, 0.35, 0.44), "pants_dark": Color(0.21, 0.25, 0.33),
@@ -435,8 +410,8 @@ func _palette(k: String) -> Dictionary:
 			"wrap": Color(0.42, 0.36, 0.27), "metal": Color(0.62, 0.60, 0.54),
 			"grip": Color(0.24, 0.16, 0.10), "blade": Color(0.80, 0.82, 0.86),
 			"eye": Color(0.07, 0.06, 0.05), "eye_white": Color(0.79, 0.74, 0.66), "iris": Color(0.33, 0.22, 0.13),
-			"brow": Color(0.28, 0.21, 0.15), "lip": Color(0.76, 0.55, 0.43), "lip_light": Color(0.80, 0.60, 0.47),
-			"mouth": Color(0.47, 0.30, 0.24), "blood": Color(0.30, 0.06, 0.05),
+			"brow": Color(0.24, 0.17, 0.12), "lip": Color(0.80, 0.60, 0.49), "lip_light": Color(0.83, 0.64, 0.52),
+			"mouth": Color(0.52, 0.34, 0.28), "blood": Color(0.30, 0.06, 0.05),
 		}
 	if k == "brute":
 		return {
