@@ -91,35 +91,81 @@ func _mat(col: Color, rough: float = 0.95, vcol: bool = false) -> StandardMateri
 	return m
 
 
+func _part(parent: Node3D, mesh: Mesh, col: Color, pos: Vector3 = Vector3.ZERO, rot: Vector3 = Vector3.ZERO, scale_: Vector3 = Vector3.ONE, rough: float = 0.96) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = _mat(col, rough)
+	mi.position = pos
+	mi.rotation = rot
+	mi.scale = scale_
+	parent.add_child(mi)
+	return mi
+
+
 func _build_tree() -> void:
-	# 树干
+	# —— 树干：根部外扩 + 干身微斜的平滑放样（砍痕位置 y≈1.24~1.5 处半径仍≈0.24）——
+	var bark := Color(0.29, 0.22, 0.15)
+	var bark_dk := Color(0.22, 0.16, 0.11)
+	var bark_lt := Color(0.36, 0.28, 0.19)
 	_trunk = MeshInstance3D.new()
-	var tm := CylinderMesh.new()
-	tm.top_radius = 0.15
-	tm.bottom_radius = 0.28
-	tm.height = 2.4
-	tm.radial_segments = 6
-	tm.rings = 1
-	_trunk.mesh = tm
-	_trunk.material_override = _mat(Color(0.27, 0.20, 0.14), 0.95)
-	_trunk.position = Vector3(0.0, 1.2, 0.0)
+	_trunk.mesh = ModelKit.loft([
+		Vector4(0.0, 0.0, -0.02, 0.0),
+		Vector4(0.37, 0.35, 0.0, 0.0),
+		Vector4(0.305, 0.295, 0.20, 0.0),
+		Vector4(0.262, 0.252, 0.58, 0.0),
+		Vector4(0.242, 0.236, 1.18, 0.0),
+		Vector4(0.234, 0.228, 1.72, 0.0),
+		Vector4(0.205, 0.200, 2.26, 0.0),
+		Vector4(0.0, 0.0, 2.66, 0.0),
+	], 12)
+	_trunk.material_override = _mat(bark, 0.97)
+	_trunk.rotation = Vector3(_rng.randf_range(-0.035, 0.035), 0.0, _rng.randf_range(-0.035, 0.035))
 	_pivot.add_child(_trunk)
 
-	# 树冠：三层多面体，逐层偏小偏亮
+	# 板状根（5 条，贴地向外撑开）
+	for i in 5:
+		var a := TAU * float(i) / 5.0 + _rng.randf_range(-0.22, 0.22)
+		_part(_pivot, ModelKit.bone(0.095, 0.020, _rng.randf_range(0.52, 0.70), 8, false, false), bark_dk,
+			Vector3(sin(a) * 0.20, 0.25, cos(a) * 0.20), Vector3(-1.18 - _rng.randf_range(0.0, 0.12), a, 0.0),
+			Vector3(1.0, 1.0, 0.72), 0.98)
+
+	# 斜伸出去托树冠的 3 根大枝
+	for i in 3:
+		var a2 := TAU * float(i) / 3.0 + _rng.randf_range(-0.35, 0.35) + 0.4
+		_part(_pivot, ModelKit.bone(0.095, 0.048, _rng.randf_range(0.85, 1.05), 8, false, false), bark,
+			Vector3(sin(a2) * 0.10, 2.16 - float(i) * 0.10, cos(a2) * 0.10), Vector3(-2.32 - _rng.randf_range(0.0, 0.22), a2, 0.0),
+			Vector3.ONE, 0.97)
+	# 树干疤节
+	_part(_pivot, FX3D.faceted_sphere(0.12, 5, 3, 0.2), bark_dk, Vector3(0.20, 1.02, 0.08), Vector3(0.4, 1.2, 0.0), Vector3(0.7, 1.25, 0.8), 0.98)
+	_part(_pivot, FX3D.faceted_sphere(0.09, 5, 3, 0.2), bark_dk, Vector3(-0.14, 1.66, -0.17), Vector3(0.2, 2.0, 0.4), Vector3(0.8, 1.15, 0.7), 0.98)
+
+	# —— 树冠：6 团大小不一的簇叠在一起（外层亮、内层暗），每团随机压扁/偏转 ——
 	var g := _rng.randf_range(-0.03, 0.03)
 	var cols := [
-		Color(0.14 + g, 0.27 + g, 0.13 + g),
-		Color(0.17 + g, 0.32 + g, 0.15 + g),
-		Color(0.21 + g, 0.37 + g, 0.17 + g),
+		Color(0.13 + g, 0.26 + g, 0.12 + g),
+		Color(0.17 + g, 0.31 + g, 0.14 + g),
+		Color(0.215 + g, 0.365 + g, 0.16 + g),
+		Color(0.255 + g, 0.415 + g, 0.19 + g),
 	]
-	var layers := [[2.45, 1.05], [3.15, 0.82], [3.72, 0.56]]
-	for i in layers.size():
+	var puffs := [
+		[Vector3(0.0, 2.80, 0.0), 1.38, 1, 0.86],
+		[Vector3(0.80, 2.56, 0.34), 1.00, 1, 0.80],
+		[Vector3(-0.84, 2.66, -0.28), 1.02, 2, 0.82],
+		[Vector3(0.12, 2.96, -0.82), 0.92, 2, 0.80],
+		[Vector3(-0.34, 2.46, 0.84), 0.92, 1, 0.78],
+		[Vector3(0.38, 3.48, 0.12), 0.80, 3, 0.84],
+		[Vector3(-0.62, 3.24, 0.42), 0.62, 3, 0.82],
+	]
+	for i in puffs.size():
+		var pf: Array = puffs[i]
 		var mi := MeshInstance3D.new()
-		mi.mesh = FX3D.faceted_sphere(float(layers[i][1]), 7, 4, 0.22)
-		mi.material_override = _mat(cols[i], 0.95, true)
-		mi.position = Vector3(_rng.randf_range(-0.14, 0.14), float(layers[i][0]), _rng.randf_range(-0.14, 0.14))
-		mi.scale = Vector3(1.0, 0.82, 1.0)
-		mi.rotation.y = _rng.randf_range(0.0, TAU)
+		mi.mesh = FX3D.faceted_sphere(float(pf[1]), 7, 4, 0.24)
+		mi.material_override = _mat(cols[int(pf[2])], 0.95)
+		var base_p: Vector3 = pf[0]
+		mi.position = Vector3(base_p.x + _rng.randf_range(-0.08, 0.08), base_p.y + _rng.randf_range(-0.08, 0.08), base_p.z + _rng.randf_range(-0.08, 0.08))
+		var sc: float = float(pf[3]) * _rng.randf_range(0.94, 1.06)
+		mi.scale = Vector3(1.0, sc, _rng.randf_range(0.92, 1.06))
+		mi.rotation = Vector3(_rng.randf_range(-0.18, 0.18), _rng.randf_range(0.0, TAU), _rng.randf_range(-0.18, 0.18))
 		_pivot.add_child(mi)
 		_canopy.append(mi)
 
@@ -159,24 +205,32 @@ func _build_tree() -> void:
 
 
 func _build_rock() -> void:
+	# —— 岩石：一块主石 + 靠着的副石 + 脚下碎石堆 + 苔藓顶（主石尺寸与旧版一致，保证裂纹位置对得上）——
 	var gr := _rng.randf_range(-0.03, 0.03)
-	var main := MeshInstance3D.new()
-	main.mesh = FX3D.faceted_sphere(0.86, 6, 3, 0.26)
-	main.material_override = _mat(Color(0.40 + gr, 0.40 + gr, 0.385 + gr), 0.98, true)
-	main.scale = Vector3(1.12, 0.74, 1.0)
-	main.position = Vector3(0.0, 0.40, 0.0)
-	main.rotation.y = _rng.randf_range(0.0, TAU)
-	_pivot.add_child(main)
-	# 旁边两块小石头
-	var offs := [Vector3(0.62, 0.16, 0.28), Vector3(-0.52, 0.13, -0.34)]
-	for o in offs:
+	var c_lt := Color(0.40 + gr, 0.395 + gr, 0.375 + gr)
+	var c_md := Color(0.33 + gr, 0.33 + gr, 0.315 + gr)
+	var c_dk := Color(0.255 + gr, 0.255 + gr, 0.25 + gr)
+	var moss := Color(0.22 + gr, 0.31 + gr, 0.165 + gr)
+	var specs := [
+		[Vector3(0.0, 0.40, 0.0), 0.86, Vector3(1.12, 0.74, 1.0), c_md, 7, 4],
+		[Vector3(-0.68, 0.26, 0.26), 0.58, Vector3(0.92, 0.66, 0.84), c_lt, 6, 3],
+		[Vector3(0.60, 0.18, -0.32), 0.40, Vector3(0.95, 0.60, 0.86), c_md, 6, 3],
+		[Vector3(0.30, 0.11, 0.62), 0.28, Vector3(0.95, 0.55, 0.85), c_dk, 5, 3],
+		[Vector3(-0.28, 0.09, -0.58), 0.24, Vector3(0.95, 0.55, 0.85), c_dk, 5, 3],
+		[Vector3(0.16, 0.06, 0.28), 0.16, Vector3(1.1, 0.5, 0.9), c_lt, 5, 2],
+	]
+	for sp in specs:
 		var mi := MeshInstance3D.new()
-		mi.mesh = FX3D.faceted_sphere(0.32, 5, 3, 0.26)
-		mi.material_override = _mat(Color(0.36 + gr, 0.36 + gr, 0.345 + gr), 0.98, true)
-		mi.position = o
-		mi.rotation.y = _rng.randf_range(0.0, TAU)
-		mi.scale = Vector3(1.0, 0.7, 0.9)
+		var r: float = sp[1]
+		mi.mesh = FX3D.faceted_sphere(r, int(sp[4]), int(sp[5]), 0.27)
+		mi.material_override = _mat(sp[3], 0.98)
+		mi.position = sp[0]
+		mi.scale = sp[2]
+		mi.rotation = Vector3(_rng.randf_range(-0.25, 0.25), _rng.randf_range(0.0, TAU), _rng.randf_range(-0.25, 0.25))
 		_pivot.add_child(mi)
+	# 苔藓（主石顶 + 副石顶各一片贴伏的绿斑）
+	_part(_pivot, FX3D.faceted_sphere(0.42, 6, 2, 0.22), moss, Vector3(0.06, 0.90, 0.02), Vector3(0.0, 0.5, 0.0), Vector3(1.1, 0.22, 1.0), 1.0)
+	_part(_pivot, FX3D.faceted_sphere(0.22, 5, 2, 0.22), moss, Vector3(-0.70, 0.60, 0.26), Vector3(0.0, 1.4, 0.0), Vector3(1.0, 0.25, 0.9), 1.0)
 
 	var sph := SphereShape3D.new()
 	sph.radius = 0.72

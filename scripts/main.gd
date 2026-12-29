@@ -39,6 +39,8 @@ var _topcrouch_t := 0.0
 var topslash_mode := false    # v0.17 俯视角挥砍演示（--topslash）：正式镜头 + HUD，原地朝左前下方连挥 3 刀，看战斗挥砍的动作与刀光
 var _topslash_t := 0.0
 var _topslash_swung := 0
+var mapdemo_mode := false   # v0.20 地图场景建模展示（--mapdemo）：无 HUD，镜头依次扫破屋/栅栏/树石
+var _mapdemo_t := 0.0
 var zomdemo_mode := false   # v0.19 怪物建模展示（--zomdemo）：无 HUD，镜头绕走尸/冲撞者近景扫一圈 + 挥抓动作
 var _zomdemo_t := 0.0
 var _zom_w: Zombie3D = null
@@ -86,6 +88,7 @@ func _ready() -> void:
 	topslash_mode = "--topslash" in OS.get_cmdline_user_args()
 	topkick_mode = "--topkick" in OS.get_cmdline_user_args()
 	zomdemo_mode = "--zomdemo" in OS.get_cmdline_user_args()
+	mapdemo_mode = "--mapdemo" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
 	_build_grass()
@@ -95,6 +98,11 @@ func _ready() -> void:
 	if topkick_mode:
 		# 沿土路往西 4.6m 处放一只普通游荡丧尸（不强制追击，玩家跑过去它才察觉）
 		_topkick_z = spawn_zombie("walker", Vector3(-4.49, 0.0, -1.01), false)
+	if mapdemo_mode:
+		player.demo_control = true
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+		player.global_position = Vector3(44.0, 0.0, 44.0)
 	if zomdemo_mode:
 		player.demo_control = true
 		player.demo_move = Vector3.ZERO
@@ -116,7 +124,7 @@ func _ready() -> void:
 				_zom_b._bar.visible = false
 	_build_camera()
 	_build_hud()
-	if zomdemo_mode:
+	if zomdemo_mode or mapdemo_mode:
 		hud.visible = false
 	if not showcase_mode:
 		_sfx_pick = AudioStreamPlayer.new()
@@ -295,47 +303,303 @@ func _add_box(center: Vector3, size: Vector3, col: Color, collide: bool = true, 
 	return mi
 
 
-func _build_props() -> void:
-	var wood := Color(0.36, 0.27, 0.18)
-	var wood_dark := Color(0.27, 0.20, 0.14)
-	var wood_light := Color(0.44, 0.34, 0.23)
-	# —— 破屋：中心约 (-11.5, -11)，7×5 大小 ——
-	# 南墙（朝镜头）：左段完整、右段塌了一截（留门洞 -12.7 ~ -10.9）
-	_add_box(Vector3(-13.85, 1.25, -8.5), Vector3(2.3, 2.5, 0.22), wood)
-	_add_box(Vector3(-9.45, 0.78, -8.5), Vector3(2.9, 1.56, 0.22), wood)
-	# 北墙
-	_add_box(Vector3(-13.3, 1.25, -13.5), Vector3(3.6, 2.5, 0.22), wood_dark)
-	_add_box(Vector3(-10.6, 0.65, -13.5), Vector3(1.4, 1.3, 0.22), wood_dark)
-	# 西墙 / 东墙
-	_add_box(Vector3(-15.0, 1.25, -11.0), Vector3(0.22, 2.5, 5.0), wood_dark)
-	_add_box(Vector3(-8.0, 1.05, -11.0), Vector3(0.22, 2.1, 5.0), wood)
-	# 屋顶：只剩左半边三块歪木板
-	_add_box(Vector3(-14.35, 2.72, -11.0), Vector3(1.55, 0.10, 5.6), wood_light, false, Vector3(0.0, 0.0, -0.14))
-	_add_box(Vector3(-12.85, 2.80, -11.0), Vector3(1.55, 0.10, 5.3), wood_light, false, Vector3(0.02, 0.0, -0.10))
-	_add_box(Vector3(-11.45, 2.66, -11.2), Vector3(1.4, 0.10, 4.4), wood, false, Vector3(-0.05, 0.06, 0.20))
-	# 屋里：木箱 + 木桶
-	_add_box(Vector3(-13.6, 0.45, -11.6), Vector3(0.95, 0.9, 0.95), wood_light, true, Vector3(0.0, 0.3, 0.0))
-	var barrel := MeshInstance3D.new()
-	var cym := CylinderMesh.new()
-	cym.top_radius = 0.36
-	cym.bottom_radius = 0.38
-	cym.height = 1.0
-	cym.radial_segments = 10
-	barrel.mesh = cym
-	var bmat := StandardMaterial3D.new()
-	bmat.albedo_color = Color(0.32, 0.24, 0.16)
-	bmat.roughness = 0.95
-	barrel.material_override = bmat
-	barrel.position = Vector3(-12.2, 0.5, -12.4)
-	add_child(barrel)
+var _prop_mats := {}
 
-	# —— 栅栏：右侧一排（x=10.5，z 从 -12 到 -3）——
+
+func _pmat(col: Color, rough: float = 0.95, metallic: float = 0.0) -> StandardMaterial3D:
+	var key := "%s|%s|%s" % [col.to_html(false), rough, metallic]
+	if not _prop_mats.has(key):
+		var m := StandardMaterial3D.new()
+		m.albedo_color = col
+		m.roughness = rough
+		m.metallic = metallic
+		_prop_mats[key] = m
+	return _prop_mats[key]
+
+
+func _pmesh(parent: Node3D, mesh: Mesh, col: Color, pos: Vector3 = Vector3.ZERO, rot: Vector3 = Vector3.ZERO, scale_: Vector3 = Vector3.ONE, rough: float = 0.95, shadow: bool = true) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = _pmat(col, rough)
+	mi.position = pos
+	mi.rotation = rot
+	mi.scale = scale_
+	if not shadow:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
+
+func _pbox(parent: Node3D, size: Vector3, col: Color, pos: Vector3, rot: Vector3 = Vector3.ZERO, bevel: float = 0.0, rough: float = 0.95) -> MeshInstance3D:
+	if bevel > 0.0:
+		return _pmesh(parent, ModelKit.chamfer_box(size, bevel), col, pos, rot, Vector3.ONE, rough)
+	var bm := BoxMesh.new()
+	bm.size = size
+	return _pmesh(parent, bm, col, pos, rot, Vector3.ONE, rough)
+
+
+func _psolid(center: Vector3, size: Vector3, rot: Vector3 = Vector3.ZERO) -> StaticBody3D:
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = size
+	cs.shape = bs
+	body.add_child(cs)
+	body.position = center
+	body.rotation = rot
+	add_child(body)
+	return body
+
+
+# 木板墙：沿 axis 铺横向木板（每层高约 0.27，板厚 0.07，明暗交替、接缝错落），外加竖向立柱与顶梁
+func _plank_wall(root: Node3D, along_x: bool, fixed: float, a0: float, a1: float, h: float, pal: Array, rp: RandomNumberGenerator, studs: bool = true) -> void:
+	var length := a1 - a0
+	var mid := (a0 + a1) * 0.5
+	var rows := int(ceil(h / 0.27))
+	var rh := h / float(rows)
+	# 内芯（暗色背板，挡住板缝漏光）
+	var core_size := Vector3(length, h - 0.04, 0.035) if along_x else Vector3(0.035, h - 0.04, length)
+	var core_pos := Vector3(mid, h * 0.5, fixed) if along_x else Vector3(fixed, h * 0.5, mid)
+	_pbox(root, core_size, Color(0.15, 0.11, 0.08), core_pos, Vector3.ZERO, 0.0, 1.0)
+	for r in rows:
+		var y := rh * (float(r) + 0.5)
+		var split := rp.randf_range(0.35, 0.65)
+		var segs := [[a0, a1]] if length < 1.5 else [[a0, lerpf(a0, a1, split)], [lerpf(a0, a1, split) + 0.02, a1]]
+		for sg in segs:
+			var sg0: float = sg[0]
+			var sg1: float = sg[1]
+			var sl := sg1 - sg0
+			var col: Color = pal[rp.randi() % pal.size()]
+			var th := rh - rp.randf_range(0.012, 0.03)
+			var off := rp.randf_range(-0.016, 0.016)
+			var tilt := rp.randf_range(-0.012, 0.012)
+			var size := Vector3(sl, th, 0.085) if along_x else Vector3(0.085, th, sl)
+			var pos := Vector3((sg0 + sg1) * 0.5, y + rp.randf_range(-0.01, 0.01), fixed + off) if along_x else Vector3(fixed + off, y + rp.randf_range(-0.01, 0.01), (sg0 + sg1) * 0.5)
+			var rot := Vector3(0.0, 0.0, tilt) if along_x else Vector3(tilt, 0.0, 0.0)
+			_pbox(root, size, col, pos, rot, 0.012)
+	if studs:
+		var n: int = maxi(2, int(round(length / 1.05)) + 1)
+		for i in n:
+			var t := float(i) / float(n - 1)
+			var ap: float = clampf(lerpf(a0, a1, t), a0 + 0.06, a1 - 0.06)
+			var sz := Vector3(0.13, h + 0.04, 0.15) if along_x else Vector3(0.15, h + 0.04, 0.13)
+			var pp := Vector3(ap, h * 0.5 + 0.02, fixed) if along_x else Vector3(fixed, h * 0.5 + 0.02, ap)
+			_pbox(root, sz, pal[1], pp, Vector3(0.0, 0.0, rp.randf_range(-0.01, 0.01)), 0.02)
+	# 顶梁
+	var cap_sz := Vector3(length + 0.16, 0.10, 0.18) if along_x else Vector3(0.18, 0.10, length + 0.16)
+	var cap_pos := Vector3(mid, h + 0.03, fixed) if along_x else Vector3(fixed, h + 0.03, mid)
+	_pbox(root, cap_sz, pal[1], cap_pos, Vector3.ZERO, 0.022)
+
+
+
+func _build_props() -> void:
+	var root := Node3D.new()
+	root.name = "Props"
+	add_child(root)
+	var wood := Color(0.38, 0.29, 0.20)
+	var wood_dk := Color(0.28, 0.21, 0.15)
+	var wood_lt := Color(0.47, 0.37, 0.26)
+	var wood_gy := Color(0.34, 0.31, 0.27)
+	var rust := Color(0.35, 0.21, 0.15)
+	var stone_c := Color(0.42, 0.41, 0.39)
+	var rp := RandomNumberGenerator.new()
+	rp.seed = 4242
+	var pal := [wood, wood_dk.lerp(wood, 0.5), wood_lt, wood_gy]
+
+	# ———————————— 破屋：中心 (-11.5, -11)，7×5 ————————————
+	# 南墙（朝镜头，z=-8.5）：左段完整（-15.0~-12.7），右段塌了剩 1.45 高（-10.9~-8.0），门洞留 -12.7~-10.9
+	_plank_wall(root, true, -8.5, -15.0, -12.75, 2.5, pal, rp)
+	_plank_wall(root, true, -8.5, -10.85, -8.0, 1.45, pal, rp)
+	_psolid(Vector3(-13.85, 1.25, -8.5), Vector3(2.3, 2.5, 0.22))
+	_psolid(Vector3(-9.45, 0.725, -8.5), Vector3(2.9, 1.45, 0.22))
+	# 门框柱 + 歪靠的门板（半掩，斜倚南墙内侧，不挡路）
+	for dx in [-12.62, -10.98]:
+		_pbox(root, Vector3(0.16, 2.62, 0.20), wood_dk, Vector3(dx, 1.31, -8.5), Vector3(0.0, 0.0, rp.randf_range(-0.03, 0.03)), 0.025)
+	_pbox(root, Vector3(1.74, 0.16, 0.22), wood_dk, Vector3(-11.8, 2.66, -8.5), Vector3.ZERO, 0.025)
+	_pbox(root, Vector3(0.78, 1.95, 0.06), wood_lt, Vector3(-13.02, 0.98, -8.92), Vector3(0.06, 0.0, 0.06), 0.018)
+	_pbox(root, Vector3(0.06, 1.3, 0.06), wood_dk, Vector3(-12.95, 1.0, -8.86), Vector3(0.06, 0.0, 0.06), 0.014)
+	# 塌掉的南墙右段：顶口断口参差（两块斜断板）
+	_pbox(root, Vector3(0.55, 0.07, 0.10), wood_lt, Vector3(-9.05, 1.56, -8.5), Vector3(0.0, 0.05, 0.42), 0.016)
+	_pbox(root, Vector3(0.42, 0.07, 0.10), wood, Vector3(-8.42, 1.50, -8.5), Vector3(0.0, -0.04, -0.30), 0.016)
+
+	# 北墙（z=-13.5）：-15.0~-11.3 完整、-11.3~-9.9 剩矮墙、-9.9~-8.0 塌空（留出可穿行的缺口，与旧碰撞一致）
+	_plank_wall(root, true, -13.5, -15.0, -11.3, 2.5, pal, rp)
+	_plank_wall(root, true, -13.5, -11.3, -9.9, 1.3, pal, rp)
+	_psolid(Vector3(-13.3, 1.25, -13.5), Vector3(3.6, 2.5, 0.22))
+	_pbox(root, Vector3(0.5, 0.07, 0.10), wood_lt, Vector3(-9.72, 1.40, -13.5), Vector3(0.0, 0.03, -0.38), 0.016)
+	_pbox(root, Vector3(0.36, 0.07, 0.10), wood, Vector3(-9.98, 1.36, -13.5), Vector3(0.0, -0.04, 0.30), 0.016)
+	_psolid(Vector3(-10.6, 0.65, -13.5), Vector3(1.4, 1.3, 0.22))
+
+	# 西墙（x=-15.0，z -13.5~-8.5）完整；墙上留一扇钉死的小窗
+	_plank_wall(root, false, -15.0, -13.5, -8.5, 2.5, pal, rp)
+	_psolid(Vector3(-15.0, 1.25, -11.0), Vector3(0.22, 2.5, 5.0))
+	_window_unit(root, Vector3(-15.07, 1.55, -11.0), 0.86, 0.80, false, wood_dk, wood_gy, rust)
+	# 东墙（x=-8.0，z -13.5~-8.5）高 2.1，破了一扇窗洞（塞了块歪木板）
+	_plank_wall(root, false, -8.0, -13.5, -8.5, 2.1, pal, rp)
+	_psolid(Vector3(-8.0, 1.05, -11.0), Vector3(0.22, 2.1, 5.0))
+	_window_unit(root, Vector3(-7.93, 1.35, -11.0), 0.95, 0.78, true, wood_dk, Color(0.07, 0.07, 0.06), rust)
+
+	# 四角立柱（略高出墙顶）
+	for cx in [-15.0, -8.0]:
+		for cz in [-13.5, -8.5]:
+			var hh := 2.72 if cx < -12.0 else 2.38
+			_pbox(root, Vector3(0.19, hh, 0.19), wood_dk, Vector3(cx, hh * 0.5, cz), Vector3.ZERO, 0.032)
+
+	# 屋顶：脊檩 + 斜椽 + 西坡剩余屋面板（东半已塌，只剩一截挂在脊上的断板和几根光椽）
+	_pbox(root, Vector3(0.14, 0.15, 5.4), wood_dk, Vector3(-11.1, 2.98, -11.0), Vector3.ZERO, 0.028)
+	for i in 4:
+		var rz := -13.1 + float(i) * 1.4
+		# 西坡椽
+		_pbox(root, Vector3(4.3, 0.10, 0.13), wood_dk, Vector3(-13.15, 2.64, rz), Vector3(0.0, 0.0, 0.27), 0.022)
+		# 东坡残椽（只到一半就断掉）
+		_pbox(root, Vector3(2.1, 0.10, 0.13), wood, Vector3(-10.0, 2.72, rz), Vector3(0.0, 0.0, -0.28 + rp.randf_range(-0.05, 0.05)), 0.022)
+	# 西坡屋面板（4 排木板，略微歪斜、带错缝）
+	var roof_pal := [wood_lt, wood, wood_gy, wood_lt.lightened(0.05)]
+	for i in 4:
+		var ry2 := -13.15 + float(i) * 1.10
+		for j in 3:
+			var rx := -14.55 + float(j) * 1.12
+			var rcol: Color = roof_pal[(i + j) % roof_pal.size()]
+			if i == 3 and j == 2:
+				continue   # 缺一块，透光能看到里面
+			_pbox(root, Vector3(1.12, 0.07, 1.08), rcol, Vector3(rx, 2.62 + (rx + 15.0) * 0.265, ry2 + rp.randf_range(-0.02, 0.02)),
+				Vector3(0.0, rp.randf_range(-0.02, 0.02), 0.265 + rp.randf_range(-0.02, 0.02)), 0.016)
+	# 东坡挂在脊上的两截断屋面板 + 一块滑落在屋外的
+	_pbox(root, Vector3(1.25, 0.07, 0.9), wood_lt, Vector3(-10.45, 2.78, -12.55), Vector3(0.04, 0.06, -0.34), 0.016)
+	_pbox(root, Vector3(0.95, 0.07, 0.75), wood, Vector3(-9.85, 2.62, -10.15), Vector3(-0.05, -0.12, -0.52), 0.016)
+	_pbox(root, Vector3(1.3, 0.07, 0.85), wood_gy, Vector3(-7.05, 0.10, -9.3), Vector3(0.02, 0.55, 0.03), 0.016)
+
+	# 屋里：木箱 + 木桶 + 靠西墙的木架 + 倒扣的桶
+	_crate(root, Vector3(-13.55, 0.0, -11.55), 0.92, 0.3, wood_lt, wood_dk)
+	_barrel(root, Vector3(-12.25, 0.0, -12.45), 0.37, 1.0, wood, wood_dk, rust)
+	_barrel(root, Vector3(-14.25, 0.0, -12.35), 0.33, 0.86, wood_gy, wood_dk, rust)
+	# 木架（西墙内侧，两层板 + 两个斜撑）
+	_pbox(root, Vector3(0.46, 0.05, 1.5), wood_lt, Vector3(-14.55, 1.35, -10.7), Vector3.ZERO, 0.014)
+	_pbox(root, Vector3(0.44, 0.05, 1.5), wood_gy, Vector3(-14.56, 0.82, -10.7), Vector3.ZERO, 0.014)
+	for sz in [-11.35, -10.05]:
+		_pbox(root, Vector3(0.06, 1.45, 0.10), wood_dk, Vector3(-14.72, 0.72, sz), Vector3.ZERO, 0.016)
+		_pbox(root, Vector3(0.38, 0.06, 0.06), wood_dk, Vector3(-14.58, 0.44, sz), Vector3(0.0, 0.0, -0.78), 0.012)
+	# 架上的小罐
+	_pbox(root, Vector3(0.2, 0.24, 0.2), Color(0.30, 0.33, 0.34), Vector3(-14.56, 1.50, -10.35), Vector3(0.0, 0.3, 0.0), 0.03)
+	_pbox(root, Vector3(0.24, 0.5, 0.3), Color(0.42, 0.32, 0.20), Vector3(-14.56, 0.57, -11.05), Vector3(0.0, -0.15, 0.0), 0.03)
+
+	# 屋外瓦砾：北面塌口/东南角散落的石块与碎木板
+	var rubble := [
+		[Vector3(-9.4, 0.10, -13.9), 0.24], [Vector3(-8.9, 0.08, -13.2), 0.20], [Vector3(-9.75, 0.07, -12.9), 0.17],
+		[Vector3(-7.55, 0.10, -8.95), 0.22], [Vector3(-8.05, 0.06, -7.7), 0.16], [Vector3(-7.7, 0.05, -8.2), 0.13],
+		[Vector3(-15.45, 0.06, -9.4), 0.15],
+	]
+	for rb in rubble:
+		_pmesh(root, FX3D.faceted_sphere(float(rb[1]), 5, 3, 0.28), stone_c, rb[0], Vector3(rp.randf_range(0.0, 3.0), rp.randf_range(0.0, TAU), rp.randf_range(0.0, 3.0)), Vector3(1.0, 0.7, 0.9), 0.98)
+	_pbox(root, Vector3(0.9, 0.06, 0.16), wood_lt, Vector3(-8.3, 0.06, -7.75), Vector3(0.03, 0.5, 0.05), 0.014)
+	_pbox(root, Vector3(0.7, 0.06, 0.14), wood, Vector3(-9.1, 0.09, -14.2), Vector3(0.02, -0.4, 0.12), 0.014)
+
+	# ———————————— 木栅栏：右侧一排（x=10.5，z 从 -12 到 -3）————————————
 	var fx := 10.5
 	for k in 7:
-		var fz := -12.0 + k * 1.5
-		_add_box(Vector3(fx, 0.6, fz), Vector3(0.14, 1.2, 0.14), wood_dark)
-	_add_box(Vector3(fx, 0.88, -7.5), Vector3(0.08, 0.11, 9.2), wood, true)
-	_add_box(Vector3(fx, 0.46, -7.5), Vector3(0.08, 0.11, 9.2), wood, true)
+		var fz := -12.0 + float(k) * 1.5
+		var tilt := Vector3(rp.randf_range(-0.05, 0.05), rp.randf_range(0.0, 0.6), rp.randf_range(-0.05, 0.05))
+		var ph := 1.22 + rp.randf_range(-0.06, 0.08)
+		_fence_post(root, Vector3(fx, 0.0, fz), ph, tilt, wood_dk, wood_gy, stone_c, rp)
+	# 两道横杆：按柱距分段，带轻微下坠/歪斜；其中一段上杆断落斜挂
+	for k in 6:
+		var z0 := -12.0 + float(k) * 1.5
+		var zc := z0 + 0.75
+		if k == 4:
+			# 断掉的上杆：右端垂到地上
+			_pbox(root, Vector3(0.06, 0.11, 1.52), wood, Vector3(fx + 0.02, 0.66, zc), Vector3(0.62, 0.0, 0.0), 0.018)
+		else:
+			_pbox(root, Vector3(0.06, 0.11, 1.54), pal[k % 2 + 1], Vector3(fx, 0.88 + rp.randf_range(-0.02, 0.02), zc), Vector3(rp.randf_range(-0.012, 0.012), 0.0, 0.0), 0.018)
+		_pbox(root, Vector3(0.06, 0.11, 1.54), pal[(k + 1) % 2 + 1], Vector3(fx, 0.46 + rp.randf_range(-0.015, 0.015), zc), Vector3(rp.randf_range(-0.012, 0.012), 0.0, 0.0), 0.018)
+	_psolid(Vector3(fx, 0.88, -7.5), Vector3(0.10, 0.14, 9.2))
+	_psolid(Vector3(fx, 0.46, -7.5), Vector3(0.10, 0.14, 9.2))
+
+
+# 小窗：外框 4 根 + 十字窗棂 + 深色窗洞（broken=true 时木板斜钉封窗）
+func _window_unit(root: Node3D, pos: Vector3, w: float, h: float, along_x: bool, frame_c: Color, inner_c: Color, nail_c: Color) -> void:
+	var size_x := Vector3(w + 0.24, h + 0.24, 0.08) if along_x else Vector3(0.08, h + 0.24, w + 0.24)
+	_pbox(root, size_x, inner_c, pos, Vector3.ZERO, 0.0, 1.0)
+	var sides := [
+		[Vector3(w + 0.26, 0.09, 0.13), Vector3(0.0, h * 0.5 + 0.075, 0.0)],
+		[Vector3(w + 0.26, 0.09, 0.13), Vector3(0.0, -h * 0.5 - 0.075, 0.0)],
+		[Vector3(0.10, h + 0.26, 0.13), Vector3(-w * 0.5 - 0.06, 0.0, 0.0)],
+		[Vector3(0.10, h + 0.26, 0.13), Vector3(w * 0.5 + 0.06, 0.0, 0.0)],
+	]
+	for sd in sides:
+		var sz: Vector3 = sd[0]
+		if not along_x:
+			sz = Vector3(sz.z, sz.y, sz.x)
+		_pbox(root, sz, frame_c, pos + sd[1], Vector3.ZERO, 0.02)
+	# 十字窗棂
+	if along_x:
+		_pbox(root, Vector3(0.05, h, 0.06), frame_c, pos + Vector3(0.0, 0.0, 0.03), Vector3.ZERO, 0.012)
+		_pbox(root, Vector3(w, 0.05, 0.06), frame_c, pos + Vector3(0.0, 0.0, 0.03), Vector3.ZERO, 0.012)
+	else:
+		_pbox(root, Vector3(0.06, h, 0.05), frame_c, pos + Vector3(0.03 if along_x else -0.03, 0.0, 0.0), Vector3.ZERO, 0.012)
+		_pbox(root, Vector3(0.06, 0.05, w), frame_c, pos, Vector3.ZERO, 0.012)
+	# 封窗斜木板 + 两颗钉
+	_pbox(root, Vector3(0.09, 0.07, w * 1.05) if along_x else Vector3(w * 1.05, 0.07, 0.09), nail_c.lerp(Color(0.5, 0.4, 0.28), 0.6),
+		pos + (Vector3(0.0, 0.08, 0.07) if along_x else Vector3(-0.07, 0.08, 0.0)), Vector3(0.0, 0.0, 0.24) if along_x else Vector3(0.24, 0.0, 0.0), 0.016)
+
+
+# 木箱：倒角箱体 + 四角包边 + 上下横档
+func _crate(root: Node3D, base: Vector3, s: float, yaw: float, col: Color, edge: Color) -> void:
+	var c := base + Vector3(0.0, s * 0.5, 0.0)
+	_pbox(root, Vector3(s, s, s), col, c, Vector3(0.0, yaw, 0.0), 0.035)
+	_pbox(root, Vector3(s + 0.04, 0.10, s + 0.04), edge, c + Vector3(0.0, s * 0.42, 0.0), Vector3(0.0, yaw, 0.0), 0.02)
+	_pbox(root, Vector3(s + 0.04, 0.10, s + 0.04), edge, c + Vector3(0.0, -s * 0.42, 0.0), Vector3(0.0, yaw, 0.0), 0.02)
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			var lx: float = sx * s * 0.5
+			var lz: float = sz * s * 0.5
+			var rp2: float = lx * cos(yaw) + lz * sin(yaw)
+			var rz2: float = -lx * sin(yaw) + lz * cos(yaw)
+			_pbox(root, Vector3(0.08, s + 0.02, 0.08), edge, c + Vector3(rp2 * 1.0, 0.0, rz2 * 1.0), Vector3(0.0, yaw, 0.0), 0.016)
+	_psolid(c, Vector3(s, s, s), Vector3(0.0, yaw, 0.0))
+
+
+# 木桶：中间鼓两头的放样桶身 + 两道铁箍
+func _barrel(root: Node3D, base: Vector3, r: float, h: float, col: Color, col_dk: Color, hoop_c: Color) -> void:
+	var body := _pmesh(root, ModelKit.loft([
+		Vector4(0.0, 0.0, 0.0, 0.0),
+		Vector4(r * 0.86, r * 0.86, 0.0, 0.0),
+		Vector4(r * 0.96, r * 0.96, h * 0.16, 0.0),
+		Vector4(r * 1.06, r * 1.06, h * 0.50, 0.0),
+		Vector4(r * 0.96, r * 0.96, h * 0.84, 0.0),
+		Vector4(r * 0.84, r * 0.84, h, 0.0),
+		Vector4(0.0, 0.0, h, 0.0),
+	], 14), col, base, Vector3.ZERO, Vector3.ONE, 0.96)
+	_pmesh(root, ModelKit.loft([
+		Vector4(0.0, 0.0, 0.0, 0.0),
+		Vector4(r * 1.0, r * 1.0, 0.0, 0.0),
+		Vector4(r * 1.0, r * 1.0, 0.05, 0.0),
+		Vector4(0.0, 0.0, 0.05, 0.0),
+	], 14), col_dk, base + Vector3(0.0, h, 0.0), Vector3.ZERO, Vector3.ONE, 1.0)
+	for hy in [0.20, 0.80]:
+		var rr := r * (1.01 + 0.05 * sin(float(hy)))
+		_pmesh(root, ModelKit.loft([
+			Vector4(0.0, 0.0, 0.0, 0.0),
+			Vector4(rr + 0.012, rr + 0.012, 0.0, 0.0),
+			Vector4(rr + 0.012, rr + 0.012, 0.055, 0.0),
+			Vector4(0.0, 0.0, 0.055, 0.0),
+		], 14), hoop_c, base + Vector3(0.0, h * float(hy) - 0.027, 0.0), Vector3.ZERO, Vector3.ONE, 0.7)
+
+
+# 栅栏柱：下粗上细、顶部削成斜尖的放样木桩 + 底部碎石围一圈
+func _fence_post(root: Node3D, base: Vector3, h: float, tilt: Vector3, col: Color, col_lt: Color, stone_c: Color, rp: RandomNumberGenerator) -> void:
+	_pmesh(root, ModelKit.loft([
+		Vector4(0.0, 0.0, 0.0, 0.0),
+		Vector4(0.105, 0.105, 0.0, 0.0),
+		Vector4(0.095, 0.095, 0.16, 0.0),
+		Vector4(0.085, 0.085, h - 0.10, 0.0),
+		Vector4(0.075, 0.075, h, 0.0),
+		Vector4(0.0, 0.0, h + 0.07, 0.0),
+	], 9), col, base, tilt, Vector3.ONE, 0.97)
+	# 木纹竖条（浅色一侧，让柱子不是光溜溜一根）
+	_pmesh(root, ModelKit.chamfer_box(Vector3(0.035, h * 0.62, 0.02), 0.008), col_lt, base + Vector3(0.075, h * 0.42, 0.04), tilt, Vector3.ONE, 0.95)
+	for i in 3:
+		var a := float(i) * 2.1 + rp.randf_range(0.0, 1.0)
+		_pmesh(root, FX3D.faceted_sphere(0.075, 5, 2, 0.25), stone_c, base + Vector3(cos(a) * 0.13, 0.04, sin(a) * 0.13), Vector3(0.0, a, 0.0), Vector3(1.1, 0.7, 0.9), 0.98)
 
 
 # —————————————————— 树 / 石 散布 ——————————————————
@@ -622,6 +886,37 @@ func _run_showcase(delta: float) -> void:
 
 
 # v0.19 怪物建模展示（--zomdemo）：0–4.5s 绕走尸近景 3/4 正面扫到侧面（中途挥抓一下）→ 4.5–9.0s 绕冲撞者仰拍式环绕
+# v0.20 地图场景建模展示（--mapdemo）：镜头关键帧插值
+# 0–4.2 破屋外景（东南侧绕到正面）→ 4.2–6.8 门口/屋内近景 → 6.8–9.6 右侧木栅栏 → 9.6–12.6 树与石头
+func _run_mapdemo(delta: float) -> void:
+	_mapdemo_t += delta
+	var t := _mapdemo_t
+	var keys := [
+		[0.0, Vector3(-11.4, 1.25, -11.2), 0.55, 9.6, 4.4],
+		[4.2, Vector3(-11.4, 1.25, -10.8), -0.45, 7.4, 3.2],
+		[6.4, Vector3(-11.7, 1.15, -10.4), 0.30, 4.3, 1.7],
+		[8.3, Vector3(-2.0, 1.2, -8.0), 0.62, 6.8, 5.6],
+		[9.8, Vector3(10.5, 0.80, -7.5), 0.75, 5.6, 2.3],
+		[11.6, Vector3(10.5, 0.80, -7.5), 0.35, 5.9, 2.5],
+		[13.2, Vector3(-2.0, 1.2, -7.0), 0.20, 7.2, 5.2],
+		[14.8, Vector3(3.8, 1.55, -6.4), 0.60, 6.6, 2.6],
+		[17.8, Vector3(3.8, 1.55, -6.4), -0.50, 6.4, 2.5],
+	]
+	var i := 0
+	while i < keys.size() - 2 and t > float(keys[i + 1][0]):
+		i += 1
+	var k0: Array = keys[i]
+	var k1: Array = keys[i + 1]
+	var u := clampf((t - float(k0[0])) / (float(k1[0]) - float(k0[0])), 0.0, 1.0)
+	u = u * u * (3.0 - 2.0 * u)
+	var target: Vector3 = (k0[1] as Vector3).lerp(k1[1], u)
+	var ang := lerpf(float(k0[2]), float(k1[2]), u)
+	var dist := lerpf(float(k0[3]), float(k1[3]), u)
+	var hh := lerpf(float(k0[4]), float(k1[4]), u)
+	cam.global_position = target + Vector3(sin(ang) * dist, hh, cos(ang) * dist)
+	cam.look_at(target, Vector3.UP)
+
+
 func _run_zomdemo(delta: float) -> void:
 	_zomdemo_t += delta
 	var t := _zomdemo_t
@@ -953,6 +1248,9 @@ func _process(delta: float) -> void:
 		return
 	if zomdemo_mode and cam != null and _zom_w != null:
 		_run_zomdemo(delta)
+		return
+	if mapdemo_mode and cam != null:
+		_run_mapdemo(delta)
 		return
 	if topmove_mode and cam != null and player != null:
 		_run_topmove(delta)
