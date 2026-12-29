@@ -36,6 +36,9 @@ var topidle_mode := false   # v0.15 俯视角待机演示（--topidle）：正�
 var _topidle_t := 0.0
 var topcrouch_mode := false  # v0.17 俯视角蹲伏演示（--topcrouch）：正式镜头 + HUD，站 → 下蹲 → 蹲姿待机 → 蹲走/蹲着转向 → 起身
 var _topcrouch_t := 0.0
+var topslash_mode := false    # v0.17 俯视角挥砍演示（--topslash）：正式镜头 + HUD，原地朝左前下方连挥 3 刀，看战斗挥砍的动作与刀光
+var _topslash_t := 0.0
+var _topslash_swung := 0
 var _topg_t := 0.0
 var _topg_stage := 0
 var _sfx_pick: AudioStreamPlayer
@@ -71,6 +74,7 @@ func _ready() -> void:
 	topgather_mode = "--topgather" in OS.get_cmdline_user_args()
 	topidle_mode = "--topidle" in OS.get_cmdline_user_args()
 	topcrouch_mode = "--topcrouch" in OS.get_cmdline_user_args()
+	topslash_mode = "--topslash" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
 	_build_grass()
@@ -658,6 +662,22 @@ func _run_topidle(delta: float) -> void:
 	player.demo_crouch = false
 
 
+# 俯视角挥砍演示（v0.17，--topslash）：正式游戏镜头 + HUD
+# 朝左前下方站定 0.8s → 每 0.70s 挥一刀（战斗挥砍 0.42s 一刀）共 3 刀 → 收尾站 0.5s
+func _run_topslash(delta: float) -> void:
+	_topslash_t += delta
+	player.demo_control = true
+	player.demo_crouch = false
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	# 面向屏幕左前下方（3/4 正面朝镜头，右臂拉弓/劈出的轮廓最清楚）
+	player.face_pos(player.global_position + Vector3(-0.62, 0.0, 0.78))
+	var t := _topslash_t
+	if _topslash_swung < 3 and t >= 0.8 + _topslash_swung * 0.70:
+		player.try_attack()
+		_topslash_swung += 1
+
+
 # 俯视角蹲伏演示（v0.17，--topcrouch）：正式游戏镜头 + HUD
 # 站 1.2s → 下蹲（0.2s 沉下去）+ 蹲姿待机 2.2s → 蹲走直行 2.6s → 蹲着斜切左 0.7s → 斜切右 0.7s → 直行 0.8s → 停步起身 1.4s
 func _run_topcrouch(delta: float) -> void:
@@ -841,6 +861,8 @@ func _process(delta: float) -> void:
 		_run_topidle(delta)
 	if topcrouch_mode and cam != null and player != null:
 		_run_topcrouch(delta)
+	if topslash_mode and cam != null and player != null:
+		_run_topslash(delta)
 	if hud != null and player != null and not showcase_mode:
 		hud.prompt = player.gather_prompt
 	if cam != null and player != null:

@@ -14,7 +14,7 @@ const CROUCH_SENSE_MUL := 0.60   # 蹲着时丧尸的察觉半径打六折
 const MAX_HP := 100.0
 const ATTACK_RANGE := 2.45
 const ATTACK_HALF_ARC := 1.15
-const ATTACK_DUR := 0.42
+const ATTACK_DUR := 0.46      # v0.17：挥砍恢复段多留 0.04s（命中延迟不变 0.16s）
 const ATTACK_HIT_DELAY := 0.16
 const ATTACK_RECOVER := 0.10
 # 采集节奏（v0.15）：砍树 每 0.8s 挥一次（重、慢，0.40s 命中）；挖矿 每 0.6s 挥一次（脆、快，0.30s 命中）
@@ -413,7 +413,9 @@ func _do_hit() -> void:
 		# 过肩竖劈：正对俯视角相机的月牙弧光，落在身前树干上
 		FX3D.spawn_chop_arc(get_parent(), global_position + facing * 0.60 + Vector3(0.0, 1.42, 0.0), yaw, 0.82)
 	else:
-		FX3D.spawn_slash(get_parent(), global_position + Vector3(0.0, 1.0, 0.0), yaw, ATTACK_RANGE + 0.35, 130.0)
+		# 战斗挥砍：贴屏幕平面的细月牙刃光，落在身前胸腰之间（v0.17 重做，替掉脚边大扇形）
+		var leftv := Vector3(facing.z, 0.0, -facing.x)
+		FX3D.spawn_slash_arc(get_parent(), global_position + facing * 0.24 + leftv * 0.50 + Vector3(0.0, 0.98, 0.0), yaw, 1.0)
 
 	var hit_any := false
 	var hit_pos := global_position + facing * 1.5 + Vector3(0.0, 1.2, 0.0)

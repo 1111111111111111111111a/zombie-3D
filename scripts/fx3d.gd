@@ -181,6 +181,42 @@ static func spawn_chop_arc(parent: Node3D, pos: Vector3, yaw: float, radius: flo
 	tw.chain().tween_callback(mi.queue_free)
 
 
+# —— 战斗挥砍刃光（v0.17）：和砍树月牙同一套「贴屏幕平面的细月牙」，但更斜更长，模拟从右上往左下的横向斜劈；
+# 旧的 spawn_slash 是脚边一块半径 2.8m 的大扇形，人物才 1.7m 高，俯视角看像地上铺了一大块白饼，已不再用于战斗挥砍
+static func spawn_slash_arc(parent: Node3D, pos: Vector3, yaw: float, radius: float = 1.05) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	var mi := MeshInstance3D.new()
+	mi.mesh = _arc_mesh(radius * 0.70, radius, deg_to_rad(56.0), 22)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_color = Color(0.94, 0.98, 1.0, 0.92)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.disable_receive_shadows = true
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	mi.global_position = pos
+	var cam := mi.get_viewport().get_camera_3d() if mi.is_inside_tree() else null
+	if cam != null:
+		var cb := cam.global_transform.basis
+		mi.global_transform = Transform3D(Basis(-cb.x, cb.z, cb.y), pos)
+		# 绕屏幕法线转：月牙鼓出方向从正下转向右下（刀往角色左前方扫出去），再稍微歪一点带斜劈的倾斜感
+		mi.rotate_object_local(Vector3(0.0, 1.0, 0.0), 0.66)
+		mi.rotate_object_local(Vector3(0.0, 0.0, 1.0), 0.22)
+	else:
+		mi.rotation = Vector3(-PI * 0.5 - 0.30, yaw, 0.20)
+	mi.scale = Vector3(0.78, 0.86, 1.0)
+	var tw := mi.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(mi, "scale", Vector3(1.08, 1.06, 1.0), 0.11)
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.12)
+	tw.chain().tween_callback(mi.queue_free)
+
+
 static func _arc_mesh(r_in: float, r_out: float, half_arc: float, segs: int) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)

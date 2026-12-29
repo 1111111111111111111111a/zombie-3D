@@ -803,6 +803,76 @@ const MINE_KEYS := [
 	[1.00, POSE_IDLE_2H, "s"],
 ]
 
+# 战斗挥砍（v0.17 重做，右手单手柴刀，与砍树同一套「后拉/蓄 → 急劈 → 咬住 → 收势」节奏，但走横向斜劈）：
+# 旧版是右手笔直举过头顶再直直落下，斧/刀从头顶劈到身前一条竖线，俯视角下只看见刀立起来一次、落下就没了；
+# 刀光还是脚边一块半径 2.8m 的巨大白色扇形铺在地上，和人物完全不成比例。
+#   p=0.00 准备：左脚在前、双膝微屈、上身前倾，刀斜在右身前，左手抬在身前做护
+#   p=0.17 后拉蓄势：身子右拧后仰、重心压后腿，右臂拉到右后方抬起（刀举到右肩外侧后上方），左臂前伸指人
+#   p=0.25 蓄住：再多拧一点、多抬一点，停住攒劲（顶部停顿约 0.03s）
+#   p=0.305 中段（急加速）：身子回转、右臂从右上抡到身前
+#   p=0.348 命中（= ATTACK_HIT_DELAY 0.16s / ATTACK_DUR 0.46s）：腰向左拧、上身前压、前膝沉，右臂斜劈到左前下方，左臂甩到身后配重
+#   p=0.47 咬住：刀顺势再往左下压一点、停一拍
+#   p=0.72 起势收回 → 1.00 回准备位；总时长 0.46s（命中时刻仍是 0.16s，出手不变慢，只把收势多留 0.04s 看得清）
+const SLASH_READY := {
+	"rgrip": Vector3(0.30, 0.16, -0.22), "rtip": Vector3(0.28, -0.30, -0.91), "rflat": Vector3(0.95, 0.20, 0.22),
+	"al": Vector3(0.45, 0.0, -0.28), "fl": 0.80,
+	"twist": -0.10, "lean": -0.14, "roll": 0.0,
+	"ll": 0.46, "sl": -0.62, "lr": -0.26, "sr": -0.42,
+	"rx": 0.0, "ftl": 0.0, "ftr": -0.18, "hx": 0.0,
+}
+const SLASH_KEYS := [
+	[0.00, SLASH_READY, "s"],
+	[0.17, {
+		# 后拉蓄势：身子右拧后仰、重心压右后腿，右手拉到右肩外侧后上方（刀尖朝右上后、刀面朝向镜头），左臂前伸指人
+		"rgrip": Vector3(0.50, 0.60, 0.04), "rtip": Vector3(0.50, 0.72, -0.46), "rflat": Vector3(0.25, -0.10, 0.95),
+		"al": Vector3(0.80, 0.0, -0.34), "fl": 0.95,
+		"twist": -0.50, "lean": 0.08, "roll": 0.04,
+		"ll": 0.36, "sl": -0.52, "lr": -0.34, "sr": -0.52,
+		"rx": 0.035, "ftl": 0.0, "ftr": -0.28, "hx": -0.06,
+	}, "out"],
+	[0.25, {
+		# 蓄住：再多拧一点、手再多拉一点，停住攒劲（顶部停顿约 0.03s）
+		"rgrip": Vector3(0.52, 0.645, 0.05), "rtip": Vector3(0.46, 0.74, -0.48), "rflat": Vector3(0.22, -0.12, 0.96),
+		"al": Vector3(0.84, 0.0, -0.35), "fl": 1.0,
+		"twist": -0.60, "lean": 0.12, "roll": 0.045,
+		"ll": 0.34, "sl": -0.50, "lr": -0.35, "sr": -0.53,
+		"rx": 0.045, "ftl": 0.0, "ftr": -0.30, "hx": -0.06,
+	}, "s"],
+	[0.305, {
+		# 中段（急加速）：身子回转，右臂从右上抡到身前上方，刀尖朝前
+		"rgrip": Vector3(0.14, 0.56, -0.34), "rtip": Vector3(0.05, 0.10, -0.99), "rflat": Vector3(0.75, 0.55, 0.36),
+		"al": Vector3(0.20, 0.0, -0.30), "fl": 0.60,
+		"twist": -0.10, "lean": -0.08, "roll": 0.0,
+		"ll": 0.50, "sl": -0.66, "lr": -0.28, "sr": -0.44,
+		"rx": 0.0, "ftl": 0.0, "ftr": -0.26, "hx": -0.08,
+	}, "in"],
+	[0.348, {
+		# 命中（p=0.348 = ATTACK_HIT_DELAY 0.16s / ATTACK_DUR 0.46s）：腰向左拧、上身前压、前膝沉，右手斜劈到左前下方（刀尖指左前下），左臂甩到身后配重
+		"rgrip": Vector3(-0.12, 0.24, -0.36), "rtip": Vector3(-0.72, -0.42, -0.55), "rflat": Vector3(0.10, 0.75, 0.65),
+		"al": Vector3(-0.55, 0.0, -0.30), "fl": 0.45,
+		"twist": 0.55, "lean": -0.28, "roll": -0.03,
+		"ll": 0.62, "sl": -0.80, "lr": -0.20, "sr": -0.36,
+		"rx": -0.035, "ftl": 0.0, "ftr": -0.28, "hx": -0.10,
+	}, "in"],
+	[0.47, {
+		# 咬住：刀顺势再往左下压一点、停一拍
+		"rgrip": Vector3(-0.20, 0.14, -0.28), "rtip": Vector3(-0.82, -0.42, -0.38), "rflat": Vector3(0.10, 0.78, 0.62),
+		"al": Vector3(-0.62, 0.0, -0.28), "fl": 0.35,
+		"twist": 0.70, "lean": -0.32, "roll": -0.03,
+		"ll": 0.64, "sl": -0.82, "lr": -0.19, "sr": -0.35,
+		"rx": -0.04, "ftl": 0.0, "ftr": -0.30, "hx": -0.10,
+	}, "out"],
+	[0.72, {
+		# 起势收回（半路）
+		"rgrip": Vector3(0.12, 0.26, -0.30), "rtip": Vector3(0.18, -0.35, -0.92), "rflat": Vector3(0.85, 0.10, 0.50),
+		"al": Vector3(0.10, 0.0, -0.30), "fl": 0.60,
+		"twist": 0.18, "lean": -0.20, "roll": 0.0,
+		"ll": 0.56, "sl": -0.72, "lr": -0.22, "sr": -0.38,
+		"rx": -0.02, "ftl": 0.0, "ftr": -0.24, "hx": -0.05,
+	}, "s"],
+	[1.00, SLASH_READY, "s"],
+]
+
 # 按时间取关键帧姿势（分段平滑插值；"in" = 加速砸下，"out" = 减速收势）
 func _sample_keys(keys: Array, p: float) -> Dictionary:
 	var n := keys.size()
@@ -845,6 +915,12 @@ func _apply_action_pose(ps: Dictionary, two_w: float = 0.0) -> void:
 	var sr: float = lerpf(-IDLE_KNEE_R, float(ps["sr"]), bw)
 	if ps.has("grip"):
 		_apply_twohand(ps, two_w)
+	elif ps.has("rgrip"):
+		# 右手单手 IK（战斗挥砍）：只给右手握点 + 刀尖朝向 + 刀面法线，左臂仍按欧拉角摆
+		_apply_right_hand_ik(ps, two_w, "rgrip", "rtip", "rflat")
+		var ql_idle := Quaternion.from_euler(POSE_IDLE["al"])
+		arm_l.basis = Basis(ql_idle.slerp(Quaternion.from_euler(ps["al"]), bw))
+		fore_l.rotation.x = lerpf(float(POSE_IDLE["fl"]), float(ps["fl"]), bw)
 	else:
 		arm_r.rotation = ps["ar"]
 		fore_r.rotation.x = ps["fr"]
@@ -899,10 +975,11 @@ func _twohand_ik(shoulder: Vector3, target: Vector3, side: float) -> Array:
 	var psi := atan2(e0p.cross(dp).dot(w), e0p.dot(dp))
 	return [Basis(Quaternion(w, psi) * q0), fr]
 
-func _apply_twohand(ps: Dictionary, w: float) -> void:
-	var g: Vector3 = ps["grip"]
-	var tip: Vector3 = (ps["tip"] as Vector3).normalized()
-	var flat: Vector3 = ps["flat"]
+# 右臂单手 IK：按「右手握点 grip + 刀尖朝向 tip + 刀面法线 flat」（torso 局部）反解右臂并把刀身摆到该朝向，和待机姿势按 w 混合
+func _apply_right_hand_ik(ps: Dictionary, w: float, gkey: String = "grip", tkey: String = "tip", fkey: String = "flat") -> void:
+	var g: Vector3 = ps[gkey]
+	var tip: Vector3 = (ps[tkey] as Vector3).normalized()
+	var flat: Vector3 = ps[fkey]
 	# 右臂：先解到右手握点
 	var rr := _twohand_ik(arm_r.position, g, 1.0)
 	var br: Basis = rr[0]
@@ -917,7 +994,12 @@ func _apply_twohand(ps: Dictionary, w: float) -> void:
 	var q_idle := Quaternion.from_euler(POSE_IDLE["ar"])
 	arm_r.basis = Basis(q_idle.slerp(Quaternion(br), w))
 	fore_r.rotation.x = lerpf(float(POSE_IDLE["fr"]), frr, w)
-	weapon.basis = Basis(Quaternion.IDENTITY.slerp(Quaternion(wb), w))
+	if weapon != null:
+		weapon.basis = Basis(Quaternion.IDENTITY.slerp(Quaternion(wb), w))
+
+
+func _apply_twohand(ps: Dictionary, w: float) -> void:
+	_apply_right_hand_ik(ps, w)
 	# 左手：贴到刀柄上（按当前实际（混合后）的右臂+刀算握点，再反解左臂）
 	var grip_torso := arm_r.position + arm_r.basis * (Vector3(0.0, -0.27, 0.0) + Basis(Vector3(1, 0, 0), fore_r.rotation.x) * (Vector3(0.0, -0.262, 0.0) + weapon.basis * Vector3(0.0, GRIP_L, 0.0)))
 	var rl := _twohand_ik(arm_l.position, grip_torso, -1.0)
@@ -1475,17 +1557,24 @@ func _process(delta: float) -> void:
 			posed = true
 		else:
 			_act_w = move_toward(_act_w, 0.0, delta / 0.10)
-			if p < 0.34:
-				var q := smoothstep(0.0, 0.34, p)
-				arm_r.rotation = Vector3(a_r, 0.0, z_r).lerp(Vector3(-2.15, -0.25, -0.30), q)
-				fore_r.rotation.x = lerpf(f_r, -0.55, q)
-				twist = lerpf(0.0, 0.38, q)
+			if kind != "player":
+				# 丧尸等无武器角色：沿用旧的「抬手 → 落下」挥抓，不受主角挥砍重做影响
+				if p < 0.34:
+					var q := smoothstep(0.0, 0.34, p)
+					arm_r.rotation = Vector3(a_r, 0.0, z_r).lerp(Vector3(-2.15, -0.25, -0.30), q)
+					fore_r.rotation.x = lerpf(f_r, -0.55, q)
+					twist = lerpf(0.0, 0.38, q)
+				else:
+					var q2 := smoothstep(0.34, 0.62, p)
+					arm_r.rotation = Vector3(-2.15, -0.25, -0.30).lerp(Vector3(0.95, 0.25, 0.20), q2)
+					fore_r.rotation.x = lerpf(-0.55, 0.15, q2)
+					twist = lerpf(0.38, -0.55, q2)
+				lean -= 0.16 * sin(p * PI)
 			else:
-				var q2 := smoothstep(0.34, 0.62, p)
-				arm_r.rotation = Vector3(-2.15, -0.25, -0.30).lerp(Vector3(0.95, 0.25, 0.20), q2)
-				fore_r.rotation.x = lerpf(-0.55, 0.15, q2)
-				twist = lerpf(0.38, -0.55, q2)
-			lean -= 0.16 * sin(p * PI)
+				# 战斗挥砍（v0.17 重做）：主角用关键帧姿势（SLASH_KEYS），首尾用权重淡入淡出回待机/走路姿态
+				var wsl := smoothstep(0.0, 0.10, p) * (1.0 - smoothstep(0.72, 0.995, p))
+				_apply_action_pose(_sample_keys(SLASH_KEYS, p), wsl)
+				posed = true
 	elif chop_loop and attack_mode == "chop":
 		# 采集中两刀之间的空帧：保持屈膝前倾的准备站姿，绝不停回笔直待机
 		_act_w = move_toward(_act_w, 1.0, delta / 0.14)
