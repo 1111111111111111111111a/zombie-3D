@@ -2,6 +2,7 @@ class_name Humanoid
 extends Node3D
 
 const FaceMesh = preload("res://scripts/face_mesh.gd")
+const HairMesh = preload("res://scripts/hair_mesh.gd")
 ## 程序化低模人形：用方盒拼出躯干/头/四肢，关节为 Node3D 枢轴，动作全靠代码驱动。
 ## 模型正面朝 -Z（与 Godot 的 look_at 一致）：肩膀旋转 x 为正 = 手臂向前摆。
 
@@ -23,6 +24,9 @@ var foot_l: Node3D
 var foot_r: Node3D
 var _gait_y := 0.0
 var weapon: Node3D
+var hair_locks: Array = []   # v0.17 发束/发片枢轴（发尾滞后摆动用）
+var _hair_lag := 0.0
+var _hair_lag_z := 0.0
 
 var run_ratio := 0.0
 var crouch_ratio := 0.0
@@ -204,31 +208,8 @@ func _build_player(p: Dictionary) -> void:
 	var fh: Dictionary = FaceMesh.build_head()
 	_smooth(head, fh["skin"], p["skin"], Vector3.ZERO, 0.85)
 	_smooth(head, fh["mouth"], p["mouth"], Vector3.ZERO, 0.9)
-	var _bald := OS.get_cmdline_user_args().has("--bald")
-	if not _bald:
-			# 头发：贴头皮的顶发壳（前高后低、露额头）+ 后脑发团 + 鬓角 + 斜扫额头的一整片刘海 + 发缝侧翘发
-			var hair_top := _node(head, Vector3(0.0, 0.264, 0.006))
-			hair_top.rotation = Vector3(0.17, 0.0, 0.04)
-			_smooth(hair_top, ModelKit.loft([
-				Vector4(0.128, 0.136, -0.026, -0.002),
-				Vector4(0.129, 0.138, 0.000, 0.000),
-				Vector4(0.115, 0.125, 0.032, 0.002),
-				Vector4(0.078, 0.086, 0.058, 0.004),
-				Vector4(0.0, 0.0, 0.078, 0.004),
-			], 20), p["hair"], Vector3.ZERO, 0.95)
-			_smooth(head, ModelKit.loft([
-				Vector4(0.0, 0.0, 0.050, 0.088),
-				Vector4(0.074, 0.042, 0.080, 0.090),
-				Vector4(0.121, 0.066, 0.135, 0.088),
-				Vector4(0.124, 0.070, 0.192, 0.086),
-				Vector4(0.116, 0.068, 0.248, 0.082),
-				Vector4(0.086, 0.058, 0.290, 0.070),
-				Vector4(0.0, 0.0, 0.308, 0.060),
-			], 18), p["hair"], Vector3.ZERO, 0.95)
-			_smooth(head, ModelKit.ellipsoid(0.012, 0.026, 0.024, Vector3.ZERO, 5, 10), p["hair"], Vector3(-0.116, 0.238, -0.008), 0.95)
-			_smooth(head, ModelKit.ellipsoid(0.012, 0.026, 0.024, Vector3.ZERO, 5, 10), p["hair"], Vector3(0.116, 0.238, -0.008), 0.95)
-			_smooth(head, ModelKit.ellipsoid(0.092, 0.030, 0.028, Vector3.ZERO, 8, 16), p["hair"], Vector3(-0.022, 0.262, -0.094), 0.95, 0.0, Vector3(0.22, 0.0, 0.26))
-			_smooth(head, ModelKit.ellipsoid(0.044, 0.028, 0.030, Vector3.ZERO, 7, 14), p["hair"], Vector3(0.068, 0.292, -0.072), 0.95, 0.0, Vector3(-0.25, 0.0, -0.40))
+	if not OS.get_cmdline_user_args().has("--bald"):
+		_build_hair(head, p)
 	# 耳朵（对齐眉毛—鼻底：y 0.184、高 0.084，贴在头两侧）
 	_smooth(head, ModelKit.ellipsoid(0.017, 0.042, 0.026, Vector3.ZERO, 6, 12), p["skin"], Vector3(-0.122, 0.184, 0.006))
 	_smooth(head, ModelKit.ellipsoid(0.017, 0.042, 0.026, Vector3.ZERO, 6, 12), p["skin"], Vector3(0.122, 0.184, 0.006))
@@ -395,6 +376,203 @@ func _build_player(p: Dictionary) -> void:
 	canteen.position = Vector3(0.228, 0.12, 0.205)
 	torso.add_child(canteen)
 	_cbox(torso, Vector3(0.04, 0.035, 0.04), Vector3(0.228, 0.205, 0.205), p["pack_dark"], 0.012)
+
+
+# —————————————————— v0.17 头发（发旋 → 大块体积 → 发束/发片交错 → 小发梢参差）——————————————————
+## 分三层：① 内层暗底发贴头皮（不露头皮，是发根层）② 外层闭合发束体（大 14 / 中 8 / 小 6，共 28 束）
+## ③ 发片 12 张（alpha clip 贴图，放在最外沿补轮廓参差）。所有发束起点都是同一个发旋（头顶偏他右前）。
+## 每束挂在根部枢轴 Node3D 上，_process 里按移动/转身/步频做发尾滞后摆动。
+func _build_hair(head: Node3D, p: Dictionary) -> void:
+	hair_locks.clear()
+	_hair_lag = 0.0
+	_hair_lag_z = 0.0
+	var hair_root := _node(head, Vector3.ZERO)
+	# ① 内层：暗色底发（旧贴头壳 + 后脑贴发，压暗当发根层，缝隙里看到的是暗发不是头皮）
+	var hc: Color = p["hair"]
+	var hair_dark := Color(hc.r * 0.84, hc.g * 0.84, hc.b * 0.88)
+	# 内层暗底：贴着穹顶内侧的顶盖（psi 1.15→0）+ 后脑贴发（都在穹顶里面，只负责挡头皮缝隙）
+	if not OS.get_cmdline_user_args().has("--nohaircap") and not OS.get_cmdline_user_args().has("--hairtest") and not OS.get_cmdline_user_args().has("--hairnocap"):
+		# 基底发壳：贴穹顶的整片（顶+两鬓+后脑），正面按发际线开窗露额头；永远在发束/发片内侧
+		var shell_mat := StandardMaterial3D.new()
+		shell_mat.albedo_color = Color(0.30, 0.230, 0.176)
+		shell_mat.emission_enabled = true
+		shell_mat.emission = Color(0.085, 0.063, 0.047)
+		shell_mat.roughness = 0.72
+		shell_mat.metallic_specular = 0.25
+		mats.append(shell_mat)
+		var smi := MeshInstance3D.new()
+		smi.mesh = HairMesh.shell(28, 9, Color(0.225, 0.172, 0.132))
+		smi.material_override = shell_mat
+		smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		head.add_child(smi)
+
+	# 发束材质：顶点色（发根暗 → 发梢亮）+ 各向异性高光沿发束切线（不是球形高光）
+	var vol_mat := StandardMaterial3D.new()
+	vol_mat.vertex_color_use_as_albedo = true
+	vol_mat.emission_enabled = true
+	vol_mat.emission = Color(0.07, 0.052, 0.038)
+	vol_mat.roughness = 0.60
+	vol_mat.metallic_specular = 0.42
+	mats.append(vol_mat)
+	# 发片材质：alpha clip 贴图（发根暗发梢亮 + 高光沿发丝），双面
+	var card_mat := StandardMaterial3D.new()
+	card_mat.albedo_texture = load("res://assets/tex/hair_card.png")
+	card_mat.albedo_color = Color(0.66, 0.60, 0.54)
+	if not OS.get_cmdline_user_args().has("--hairplain"):
+		card_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
+		card_mat.alpha_scissor_threshold = 0.45
+		card_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	card_mat.roughness = 0.5
+	card_mat.metallic_specular = 0.6
+	mats.append(card_mat)
+
+	var root_c := Color(0.185, 0.14, 0.107)
+	var tip_c := Color(0.365, 0.278, 0.205)
+	# 发束表：[th1, psi1, swirl, 半宽, 厚, lift, tip_lift, hang, shade]
+	# 大束（外层大块体积）：头顶左右大束 / 斜扫刘海 3 束 / 鬓侧 2 束 / 后脑 5 束
+	var big := [
+		[-1.25, 1.55, 0.26, 0.028, 0.024, 0.009, 0.014, 0.0, 1.00],      # 头顶→他左侧大束
+		[1.35, 1.50, -0.24, 0.027, 0.023, 0.008, 0.014, 0.0, 0.94],      # 头顶→他右侧大束
+		[-0.36, 1.02, -0.30, 0.026, 0.021, 0.014, 0.012, 0.0, 1.06],     # 刘海 A：扫向他左，露额
+		[-0.64, 1.14, -0.44, 0.023, 0.019, 0.013, 0.014, 0.0, 0.92],     # 刘海 B：更靠左鬓、压更低
+		[0.18, 0.95, 0.22, 0.018, 0.015, 0.015, 0.012, 0.0, 1.10],       # 刘海 C：右额短束（不对称）
+		[-1.16, 2.02, -0.16, 0.021, 0.017, 0.008, 0.010, 0.030, 0.95],   # 左侧鬓发（耳前，留长）
+		[1.26, 1.92, 0.14, 0.019, 0.016, 0.007, 0.009, 0.014, 0.88],     # 右侧鬓发（耳前，剪短）
+		[3.14, 2.18, 0.10, 0.030, 0.022, 0.010, 0.009, 0.016, 1.02],     # 后发·正中
+		[2.55, 2.12, -0.16, 0.026, 0.020, 0.011, 0.010, 0.022, 0.95],    # 后发·左一
+		[3.66, 2.10, 0.18, 0.025, 0.020, 0.011, 0.010, 0.016, 0.98],     # 后发·右一
+		[2.24, 1.98, -0.06, 0.022, 0.018, 0.013, 0.013, 0.036, 1.05],    # 后发·左外（长梢）
+		[3.96, 1.95, 0.06, 0.021, 0.018, 0.014, 0.012, 0.022, 1.00],     # 后发·右外（短梢）
+		[4.30, 2.06, 0.16, 0.026, 0.021, 0.010, 0.012, 0.026, 1.00],     # 后发·左后侧（补 4.0~4.6 方位）
+		# 刘海层（斜扫向他左，短而参差，压在发际线上沿，整体露额）
+		[0.30, 0.98, 0.24, 0.024, 0.019, 0.016, 0.014, 0.0, 1.02],
+		[0.02, 1.03, -0.20, 0.025, 0.019, 0.015, 0.014, 0.0, 0.96],
+		[-0.24, 1.07, -0.28, 0.025, 0.019, 0.014, 0.015, 0.0, 1.05],
+		[-0.50, 1.10, -0.34, 0.023, 0.018, 0.014, 0.014, 0.0, 0.94],
+		[-0.74, 1.13, -0.36, 0.022, 0.018, 0.013, 0.014, 0.0, 1.00],
+	]
+	# 中束：交错压在大束接缝与发根上（比大束高一层 lift，粗细减半、长短错开）
+	var mid := [
+		[-0.58, 1.38, -0.20, 0.015, 0.013, 0.022, 0.016, 0.0, 1.12],
+		[0.74, 1.24, 0.16, 0.015, 0.013, 0.022, 0.015, 0.0, 1.06],
+		[-1.62, 1.86, 0.10, 0.013, 0.011, 0.021, 0.015, 0.016, 1.00],
+		[1.80, 1.82, -0.12, 0.013, 0.011, 0.021, 0.014, 0.010, 0.94],
+		[2.86, 2.06, 0.14, 0.017, 0.013, 0.021, 0.012, 0.020, 1.10],
+		[3.42, 2.03, -0.12, 0.016, 0.013, 0.020, 0.012, 0.026, 1.04],
+		[2.36, 2.20, -0.22, 0.012, 0.010, 0.021, 0.010, 0.050, 1.02],    # 后颈细长束（左）
+		[3.86, 2.18, 0.26, 0.012, 0.010, 0.022, 0.010, 0.058, 0.99],     # 后颈细长束（右）
+		# 顶区填充：贴着头皮把前额/两鬓上方的头顶盖住（压在扬起的刘海束和顶区大束下面，不露底）
+		[-0.22, 1.12, 0.12, 0.020, 0.017, 0.004, 0.006, 0.010, 0.92],
+		[-0.92, 1.24, -0.10, 0.020, 0.017, 0.004, 0.006, 0.010, 0.92],
+		[0.50, 1.08, 0.14, 0.020, 0.017, 0.004, 0.006, 0.010, 0.92],
+		# 两鬓/耳上侧发（盖住太阳穴到耳上的头皮，侧面看不能露白）
+		[-1.46, 1.86, -0.12, 0.022, 0.020, 0.006, 0.008, 0.016, 0.96],
+		[-1.86, 1.74, 0.08, 0.020, 0.018, 0.007, 0.008, 0.020, 0.90],
+		[1.56, 1.84, 0.10, 0.022, 0.020, 0.006, 0.008, 0.010, 0.94],
+		[1.94, 1.72, -0.08, 0.020, 0.018, 0.007, 0.008, 0.012, 0.90],
+	]
+	# 小束：最外一层只做轮廓参差 / 翘起，位置刻意不对称（都贴着头皮往外扫，不朝天竖）
+	var small := [
+		[1.04, 1.08, 0.32, 0.010, 0.009, 0.025, 0.024, 0.0, 1.12],       # 右前外翘（侧上轮廓）
+		[-0.44, 0.94, -0.20, 0.009, 0.008, 0.025, 0.020, 0.0, 1.04],     # 顶中细束
+		[-2.16, 1.72, 0.12, 0.009, 0.008, 0.024, 0.026, 0.0, 1.08],      # 左后侧外翘
+		[2.06, 1.66, -0.12, 0.009, 0.008, 0.024, 0.026, 0.0, 1.00],      # 右后侧外翘
+		[2.14, 2.03, 0.08, 0.010, 0.008, 0.025, 0.032, 0.036, 1.06],     # 后颈左翘梢
+		[4.06, 2.00, -0.10, 0.009, 0.008, 0.024, 0.028, 0.044, 0.96],    # 后颈右翘梢
+	]
+	var layer_i := 0
+	var _htest := OS.get_cmdline_user_args().has("--hairtest")
+	var _hmax := 999
+	for _a in OS.get_cmdline_user_args():
+		if _a.begins_with("--hairn="):
+			_hmax = int(_a.split("=")[1])
+	for layer in [big, mid, small]:
+		if layer_i >= _hmax:
+			break
+		if _htest and layer != big:
+			continue
+		for lk in layer:
+			if layer_i >= _hmax:
+				break
+			if _htest and layer_i > 2:
+				continue
+			var th1: float = lk[0]
+			# 发束长度统一收到 0.86（不全部扫到发际线/外沿，露出基底壳外圈 + 梢端自由翘起，避免每束都像花瓣直铺到边）
+			var psi1: float = lerpf(0.55, lk[1], 0.86) if lk[1] > 0.55 else lk[1]
+			var psi0: float = HairMesh.WHORL_PSI + 0.035 * sin(float(layer_i) * 2.3)
+			var path: Array = HairMesh.flow(HairMesh.WHORL_TH, th1, psi1, lk[2], lk[5], lk[6], lk[7], 9, psi0)
+			var shade: float = lk[8]
+			var mesh: ArrayMesh = HairMesh.tress(path, lk[3] * 0.60, lk[4] * 0.68, root_c * shade, tip_c * shade, (0.25 if layer_i % 3 == 0 else -0.2))
+			_add_hair_piece(hair_root, path, mesh, vol_mat, psi1, lk[3])
+			layer_i += 1
+
+	# 发片（alpha clip 贴图）：沿最外沿补发丝轮廓，放在大/中束之上
+	# 发片表：[th1, psi1, swirl, 半宽, lift, tip_lift, hang, roll, shade]
+	var cards := [
+		[-0.78, 1.16, -0.38, 0.024, 0.015, 0.012, 0.0, 0.25, 1.05],      # 刘海片 1：斜扫他左
+		[-0.14, 1.08, -0.26, 0.021, 0.016, 0.012, 0.0, -0.20, 1.00],     # 刘海片 2：中偏左
+		[0.56, 1.02, 0.20, 0.018, 0.016, 0.012, 0.0, 0.30, 0.96],        # 刘海片 3：右额短
+		[-1.04, 1.22, -0.36, 0.018, 0.014, 0.014, 0.0, -0.25, 1.02],     # 刘海片 4：左鬓长梢
+		[-1.30, 1.98, -0.10, 0.016, 0.010, 0.010, 0.022, 0.20, 0.94],    # 左鬓片
+		[1.40, 1.95, 0.10, 0.015, 0.010, 0.010, 0.016, -0.20, 0.90],     # 右鬓片
+		[1.04, 0.95, 0.22, 0.015, 0.013, 0.016, 0.0, 0.35, 1.08],        # 顶片·右
+		[-0.76, 0.86, -0.24, 0.015, 0.013, 0.016, 0.0, -0.30, 1.04],     # 顶片·左
+		[3.04, 2.22, 0.12, 0.019, 0.012, 0.008, 0.060, 0.15, 1.00],      # 后颈片·中
+		[2.58, 2.20, -0.14, 0.015, 0.012, 0.006, 0.050, -0.18, 0.96],    # 后颈片·左
+		[3.58, 2.20, 0.16, 0.015, 0.012, 0.006, 0.046, 0.18, 0.98],      # 后颈片·右
+		[2.00, 1.80, -0.08, 0.013, 0.011, 0.016, 0.010, -0.25, 1.04],    # 左后侧外沿片
+	]
+
+	var _hcards := not OS.get_cmdline_user_args().has("--hairnocards")
+	var _hci := -1
+	for _a in OS.get_cmdline_user_args():
+		if _a.begins_with("--hairci="):
+			_hci = int(_a.split("=")[1])
+	var _cdi := 0
+	for cd in cards:
+		if _htest or not _hcards or (_hci >= 0 and _cdi != _hci):
+			_cdi += 1
+			continue
+		_cdi += 1
+		var path: Array = HairMesh.flow(HairMesh.WHORL_TH, cd[0], cd[1], cd[2], cd[4], cd[5], cd[6])
+		var mesh: ArrayMesh = HairMesh.card(path, cd[3], cd[7])
+		if OS.get_cmdline_user_args().has("--hairboxcard"):
+			mesh = ModelKit.chamfer_box(Vector3(0.06, 0.06, 0.06), 0.01)
+		_add_hair_piece(hair_root, path, mesh, card_mat, cd[1], cd[3])
+
+
+func _add_hair_piece(hair_root: Node3D, path: Array, mesh: ArrayMesh, mat: Material, psi1: float, w: float) -> void:
+	var pivot := _node(hair_root, path[0])
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pivot.add_child(mi)
+	if OS.get_cmdline_user_args().has("--hairdbg"):
+		print("HAIRPIECE mesh=", mesh.get_aabb(), " pivot=", pivot.position, " mat=", mat.resource_name, " tex=", mat.albedo_texture)
+	var wa := clampf((psi1 - 0.55) / 1.3, 0.22, 1.2) * clampf(0.6 + w * 14.0, 0.7, 1.25)
+	hair_locks.append({"n": pivot, "wx": wa, "wz": wa * (0.8 + 0.4 * absf(sin(float(hair_locks.size()) * 2.1))),
+		"ph": float(hair_locks.size()) * 1.31})
+
+
+func _update_hair(delta: float) -> void:
+	if hair_locks.is_empty():
+		return
+	var sp := clampf(move_speed / 5.8, 0.0, 1.25)
+	# 目标滞后角：前进时发梢往后贴（绕 x 负），转身时往后甩（绕 z，随 turn_omega）
+	var tgt_x := -(0.085 * sp + 0.045 * run_ratio)
+	var tgt_z := clampf(-turn_omega * 0.045, -0.16, 0.16)
+	_hair_lag = lerpf(_hair_lag, tgt_x, 1.0 - exp(-6.5 * delta))
+	_hair_lag_z = lerpf(_hair_lag_z, tgt_z, 1.0 - exp(-5.0 * delta))
+	var bounce := absf(sin(run_phase)) * 0.040 * run_ratio
+	for h in hair_locks:
+		var n: Node3D = h["n"]
+		var ph: float = h["ph"]
+		var wx: float = h["wx"]
+		var wz: float = h["wz"]
+		var osc := sin(run_phase + ph) * (0.016 + 0.030 * run_ratio)
+		var idle := sin(_t * 1.6 + ph) * 0.006
+		n.rotation = Vector3((_hair_lag + bounce) * wx + osc, 0.0, _hair_lag_z * wz + osc * 0.35 + idle)
 
 
 func _palette(k: String) -> Dictionary:
@@ -1225,6 +1403,7 @@ func _process(delta: float) -> void:
 	if weapon != null:
 		weapon.rotation = weapon_rot
 
+	_update_hair(delta)
 	# 身体起伏 + 呼吸 + 转身内倾（不转时回正）
 	root_visual.position.y = root_y
 	root_visual.position.x = root_x

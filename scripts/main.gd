@@ -26,6 +26,8 @@ var kills := 0
 var demo_mode := false
 var showcase_mode := false
 var faceshot_mode := false
+var hairshot_mode := false
+var _hair_t := 0.0
 var _face_t := 0.0
 var topmove_mode := false   # v0.14 俯视角移动演示（--topmove）：走正式游戏镜头 + HUD，脚本驱动走/斜切/掉头/跑/停
 var _topmove_t := 0.0
@@ -56,6 +58,13 @@ func _ready() -> void:
 	demo_mode = "--demo" in OS.get_cmdline_user_args()
 	showcase_mode = "--showcase" in OS.get_cmdline_user_args()
 	faceshot_mode = "--faceshot" in OS.get_cmdline_user_args()
+	hairshot_mode = "--hairshot" in OS.get_cmdline_user_args()
+	if "--hairshot2" in OS.get_cmdline_user_args():
+		hairshot_mode = true
+		_hair_t = 1.999
+	if "--hairshot3" in OS.get_cmdline_user_args():
+		hairshot_mode = true
+		_hair_t = 3.999
 	topmove_mode = "--topmove" in OS.get_cmdline_user_args()
 	topgather_mode = "--topgather" in OS.get_cmdline_user_args()
 	topidle_mode = "--topidle" in OS.get_cmdline_user_args()
@@ -579,6 +588,26 @@ func _run_faceshot(delta: float) -> void:
 	cam.global_position = target + Vector3(sin(ang) * 1.15, 0.03, cos(ang) * 1.15)
 	cam.look_at(target, Vector3.UP)
 
+func _run_hairshot(delta: float) -> void:
+	# 调试用：头发三段镜头 —— 0-2.0s 俯视角看外轮廓参差 → 2.0-4.0s 侧后方看层次 → 4.0-6.0s 正脸 3/4 看刘海
+	_hair_t += delta
+	hud.visible = false
+	var target := player.global_position + Vector3(0.0, 1.745, 0.0)
+	var t := _hair_t
+	if t < 2.0:
+		var a := lerpf(-0.7, 0.7, clampf(t / 2.0, 0.0, 1.0))
+		cam.global_position = target + Vector3(sin(a) * 0.14, 0.95, cos(a) * 0.14)
+	elif t < 4.0:
+		var k := clampf((t - 2.0) / 2.0, 0.0, 1.0)
+		var ang := PI * 0.72 + lerpf(-0.55, 0.55, k)
+		cam.global_position = target + Vector3(sin(ang) * 0.95, 0.20, cos(ang) * 0.95)
+	else:
+		var k := clampf((t - 4.0) / 2.0, 0.0, 1.0)
+		var ang := PI + lerpf(-0.75, 0.75, k)
+		cam.global_position = target + Vector3(sin(ang) * 1.02, 0.04, cos(ang) * 1.02)
+	cam.look_at(target, Vector3.UP)
+
+
 # 砍树 / 挖矿段（v0.12）：站到树前横砍 3 刀砍倒 → 站到石头前竖劈 3 下砸碎，镜头固定 3/4 右前方看刀路
 # 俯视角移动演示（v0.14，--topmove）：不切展示镜头，用正式游戏镜头 + HUD 看动画状态
 # 待机呼吸 → 起步/走 → 左右斜切 → 原地掉头（侧/后步混合）→ 跑 → 停步收脚 → 站定 → 再转向/跑/停
@@ -765,6 +794,9 @@ func _process(delta: float) -> void:
 		return
 	if faceshot_mode and cam != null and player != null:
 		_run_faceshot(delta)
+		return
+	if hairshot_mode and cam != null and player != null:
+		_run_hairshot(delta)
 		return
 	if topmove_mode and cam != null and player != null:
 		_run_topmove(delta)
