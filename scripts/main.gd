@@ -23,6 +23,9 @@ var demo_mode := false
 var showcase_mode := false
 var _showcase_t := 0.0
 var _showcase_atk := 1.0
+const GATHER_T := 18.9   # 砍树/挖矿段起点
+var _gather_stage := 0
+var _gather_atk := 0.0
 var _cam_pos := Vector3.ZERO
 var _shake := 0.0
 var _time := 0.0
@@ -49,6 +52,8 @@ func _ready() -> void:
 			_showcase_t = 8.0   # 预览用：直接跳到走/跑跟拍段
 		if "--crouch" in OS.get_cmdline_user_args():
 			_showcase_t = 12.0  # 预览用：直接跳到蹲伏段落
+		if "--gather" in OS.get_cmdline_user_args():
+			_showcase_t = 18.85  # 预览用：直接跳到砍树/挖矿段落
 	if demo_mode:
 		hud.title_alpha = 1.0
 		var tw := create_tween()
@@ -464,6 +469,9 @@ func _run_showcase(delta: float) -> void:
 	# → 12.4s 缓步蹲下蹲走 → 16.3s 蹲定环绕收尾
 	_showcase_t += delta
 	var t := _showcase_t
+	if t >= GATHER_T:
+		_run_showcase_gather(t - GATHER_T, delta)
+		return
 	var bust := 1.0 - smoothstep(3.5, 4.2, t)
 	var move_k := smoothstep(8.3, 8.9, t)
 	var run_k := smoothstep(10.2, 10.5, t)
@@ -507,6 +515,58 @@ func _run_showcase(delta: float) -> void:
 		if _showcase_atk <= 0.0:
 			_showcase_atk = 1.75
 			player.try_attack()
+
+
+# 砍树 / 挖矿段（v0.12）：站到树前横砍 3 刀砍倒 → 站到石头前竖劈 3 下砸碎，镜头固定 3/4 右前方看刀路
+func _gather_place(target_pos: Vector3, stand_dist: float) -> void:
+	player.global_position = Vector3(target_pos.x, 0.0, target_pos.z + stand_dist)
+	player.velocity = Vector3.ZERO
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.facing = Vector3(0.0, 0.0, -1.0)
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.demo_crouch = false
+	player.crouched = false
+	player.crouch_ratio = 0.0
+	player.model.crouch_ratio = 0.0
+	player.model.run_ratio = 0.0
+
+
+func _run_showcase_gather(gt: float, delta: float) -> void:
+	if _gather_stage == 0:
+		_gather_stage = 1
+		_gather_place(tree_demo.global_position, 1.15)
+		_gather_atk = 0.20
+	if _gather_stage == 1 and gt >= 3.40 and is_instance_valid(rock_demo):
+		_gather_stage = 2
+		_gather_place(rock_demo.global_position, 1.55)
+		_gather_atk = 0.20
+	if gt >= 0.0:
+		_gather_atk -= delta
+		if _gather_atk <= 0.0:
+			if _gather_stage == 1 and gt < 2.30 and is_instance_valid(tree_demo):
+				_gather_atk = 0.78
+				player.face_pos(tree_demo.global_position)
+				player.try_attack()
+			elif _gather_stage == 2 and gt < 6.00 and is_instance_valid(rock_demo):
+				_gather_atk = 0.90
+				player.face_pos(rock_demo.global_position)
+				player.try_attack()
+	# 镜头：人物右前侧 3/4 侧拍（侧着看刀路最清楚），目标方向略偏到画面左边
+	var yaw := player.yaw
+	var ang := atan2(0.90 * cos(yaw) - 0.42 * sin(yaw), -0.90 * sin(yaw) - 0.42 * cos(yaw))
+	var is_tree := _gather_stage == 1
+	var fwd := Vector3(-sin(yaw), 0.0, -cos(yaw))
+	var target := player.global_position + fwd * (0.46 if is_tree else 0.64) + Vector3(0.0, 0.95 if is_tree else 0.84, 0.0)
+	var dist := 3.15 if is_tree else 3.40
+	var cam_y := 0.80 if is_tree else 1.00
+	cam.global_position = target + Vector3(sin(ang) * dist, cam_y, cos(ang) * dist)
+	cam.look_at(target, Vector3.UP)
+	# 展示段不让树变半透明（侧拍时树挡不住人，留着实心看得清）
+	if is_instance_valid(tree_demo) and not tree_demo.dead:
+		tree_demo.set_opacity(1.0)
 func _process(delta: float) -> void:
 	_time += delta
 	if player != null:

@@ -17,6 +17,11 @@ const ATTACK_HALF_ARC := 1.15
 const ATTACK_DUR := 0.42
 const ATTACK_HIT_DELAY := 0.16
 const ATTACK_RECOVER := 0.10
+# 采集动作（v0.12）：砍树横砍 0.60s（0.30s 命中）、挖矿竖劈 0.72s（0.36s 命中）
+const CHOP_DUR := 0.60
+const CHOP_HIT_DELAY := 0.30
+const MINE_DUR := 0.72
+const MINE_HIT_DELAY := 0.36
 const DMG := 34.0
 const ARENA_LIMIT := 40.0
 
@@ -25,6 +30,9 @@ var yaw := 0.0
 var facing := Vector3(0.0, 0.0, -1.0)
 var attack_cd := 0.0
 var _swing_t := -1.0
+var _swing_dur := ATTACK_DUR
+var _swing_delay := ATTACK_HIT_DELAY
+var _swing_mode := "slash"
 var _hit_done := true
 var _hurt_cd := 0.0
 
@@ -125,7 +133,7 @@ func _physics_process(delta: float) -> void:
 
 	if _swing_t > 0.0:
 		_swing_t -= delta
-		if not _hit_done and _swing_t <= ATTACK_DUR - ATTACK_HIT_DELAY:
+		if not _hit_done and _swing_t <= _swing_dur - _swing_delay:
 			_hit_done = true
 			_do_hit()
 		if _swing_t <= 0.0:
@@ -143,13 +151,53 @@ func face_pos(p: Vector3) -> void:
 		yaw = atan2(-to.x, -to.z)
 
 
+# 这次出手该用哪套动作：身边有丧尸 → 战斗挥砍；面前是树 → 横砍；面前是石头 → 竖挖
+func _scan_action() -> String:
+	var tree := get_tree()
+	if tree == null:
+		return "slash"
+	for z in tree.get_nodes_in_group("zombies"):
+		if z.dead:
+			continue
+		var to: Vector3 = z.global_position - global_position
+		to.y = 0.0
+		if to.length() < 3.6:
+			return "slash"
+	var best_kind := "slash"
+	var best_d := 2.45
+	for r in tree.get_nodes_in_group("resources"):
+		if r.dead:
+			continue
+		var to: Vector3 = r.global_position - global_position
+		to.y = 0.0
+		var d := to.length()
+		if d <= 2.45:
+			var ang := facing.angle_to(to.normalized()) if d > 0.05 else 0.0
+			if ang <= 1.2 and d < best_d:
+				best_d = d
+				best_kind = "chop" if r.kind == "tree" else "mine"
+	return best_kind
+
+
 func try_attack() -> void:
 	if attack_cd > 0.0:
 		return
-	attack_cd = ATTACK_DUR + ATTACK_RECOVER
-	_swing_t = ATTACK_DUR
+	var mode := _scan_action()
+	var dur := ATTACK_DUR
+	var delay := ATTACK_HIT_DELAY
+	if mode == "chop":
+		dur = CHOP_DUR
+		delay = CHOP_HIT_DELAY
+	elif mode == "mine":
+		dur = MINE_DUR
+		delay = MINE_HIT_DELAY
+	_swing_mode = mode
+	_swing_dur = dur
+	_swing_delay = delay
+	attack_cd = dur + ATTACK_RECOVER
+	_swing_t = dur
 	_hit_done = false
-	model.play_attack(ATTACK_DUR)
+	model.play_attack(dur, mode)
 
 
 func _do_hit() -> void:
@@ -174,7 +222,14 @@ func _do_hit() -> void:
 		rotation.y = yaw
 		facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
 
-	FX3D.spawn_slash(get_parent(), global_position + Vector3(0.0, 1.0, 0.0), yaw, ATTACK_RANGE + 0.35, 130.0)
+	if _swing_mode == "mine":
+		# 竖劈：竖直面的弧形刀光（从上往下砸向石面）
+		FX3D.spawn_smash(get_parent(), global_position + Vector3(0.0, 0.95, 0.0), yaw, 1.75)
+	elif _swing_mode == "chop":
+		# 横砍：水平弧形刀光，半径按刀身够得到的距离收窄
+		FX3D.spawn_slash(get_parent(), global_position + Vector3(0.0, 1.10, 0.0), yaw, 1.75, 115.0)
+	else:
+		FX3D.spawn_slash(get_parent(), global_position + Vector3(0.0, 1.0, 0.0), yaw, ATTACK_RANGE + 0.35, 130.0)
 
 	var hit_any := false
 	var hit_pos := global_position + facing * 1.5 + Vector3(0.0, 1.2, 0.0)

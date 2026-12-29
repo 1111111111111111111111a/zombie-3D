@@ -116,6 +116,34 @@ static func spawn_slash(parent: Node3D, pos: Vector3, yaw: float, radius: float 
 	tw.chain().tween_callback(mi.queue_free)
 
 
+# —— 竖劈弧光（挖矿）：竖直立起来的扇形，从头顶前方向下扫到面前，朝角色正面（-Z）——
+static func spawn_smash(parent: Node3D, pos: Vector3, yaw: float, radius: float = 1.75) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	var mi := MeshInstance3D.new()
+	mi.mesh = _arc_mesh(radius * 0.52, radius, deg_to_rad(48.0), 16)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_color = Color(1.0, 1.0, 1.0, 0.70)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.disable_receive_shadows = true
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	mi.global_position = pos
+	# 绕 Z 转 90° 把水平扇面立到 YZ 平面，再按朝向 yaw 转、略向前倾
+	mi.rotation = Vector3(-0.18, yaw, PI * 0.5)
+	mi.scale = Vector3(1.05, 0.88, 1.0)
+	var tw := mi.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(mi, "scale", Vector3(1.08, 1.05, 1.0), 0.15)
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.17)
+	tw.chain().tween_callback(mi.queue_free)
+
+
 static func _arc_mesh(r_in: float, r_out: float, half_arc: float, segs: int) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)

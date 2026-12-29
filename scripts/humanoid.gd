@@ -27,6 +27,7 @@ var crouch_ratio := 0.0
 var run_phase := 0.0
 var attack_t := -1.0
 var attack_dur := 0.42
+var attack_mode := "slash"   # slash 战斗挥砍 / chop 横砍树 / mine 竖挖矿
 var hit_t := -1.0
 var dead := false
 var _dead_t := 0.0
@@ -272,6 +273,8 @@ func _build_player(p: Dictionary) -> void:
 	_smooth(fore_r, ModelKit.ellipsoid(0.020, 0.032, 0.024, Vector3(-0.042, -0.245, -0.030), 5, 8), p["skin"])
 	var hand_r := _node(fore_r, Vector3(0.0, -0.262, 0.0))
 	weapon = _node(hand_r, Vector3(0.0, -0.05, 0.0))
+	# ZYX：先绕刀身长轴(pitch/y)把刀面转平，再在水平面内偏转刀尖(z)——横砍时刀身能斜着切进树干
+	weapon.rotation_order = EULER_ORDER_ZYX
 	_cbox(weapon, Vector3(0.054, 0.055, 0.078), Vector3(0.0, 0.135, 0.0), p["grip"], 0.015)
 	_cbox(weapon, Vector3(0.05, 0.21, 0.058), Vector3(0.0, 0.025, 0.0), p["grip"], 0.018)
 	for gy in [-0.03, 0.03, 0.09]:
@@ -473,6 +476,149 @@ const CROUCH_IDLE_L := Vector3(1.16, 1.30, 0.14)
 const CROUCH_IDLE_R := Vector3(0.80, 1.85, 0.60)
 const CROUCH_DUTY := 0.56
 
+# ———————— 采集动作（v0.12）：砍树 = 横着砍、挖矿 = 竖着挖 ————————
+# 每个关键帧 = [时间(0~1), 姿势字典, 缓动]；姿势字段：
+#   ar / al：右上臂 / 左上臂 rotation；fr / fl：右 / 左前臂 rotation.x
+#   twist / lean / roll：躯干拧转 / 前俯 / 侧倾；ll·sl·lr·sr：左·右 大腿·小腿
+#   wp：柴刀局部旋转；rx：重心左右横移；ftl / ftr：脚掌额外俯仰（0=平踩，负=脚跟抬起踮脚）；hx：头部附加俯仰
+const POSE_IDLE := {
+	"ar": Vector3(0.10, 0.0, 0.12), "fr": 0.40,
+	"al": Vector3(0.05, 0.0, -0.10), "fl": 0.26,
+	"twist": 0.0, "lean": 0.0, "roll": 0.0,
+	"ll": 0.035, "sl": 0.0, "lr": -0.025, "sr": 0.0,
+	"wp": Vector3.ZERO, "rx": 0.0, "ftl": 0.0, "ftr": 0.0, "hx": 0.0,
+}
+# 砍树：侧身把柴刀收到右后（刀面转平）→ 拧腰带动右臂横扫过身前，在 p=0.50 砍进树干 → 向左收势 → 回位
+const CHOP_KEYS := [
+	[0.00, POSE_IDLE, "s"],
+	[0.34, {
+		# 蓄势：身子向右拧（右肩在后）、重心压到右后腿、柴刀收到右肩侧放平（刀尖朝右后、刀面水平）
+		"ar": Vector3(1.35, -1.15, 0.10), "fr": 0.60,
+		"al": Vector3(0.85, 0.15, -0.35), "fl": 0.75,
+		"twist": -0.38, "lean": 0.03, "roll": 0.03,
+		"ll": 0.22, "sl": -0.26, "lr": -0.06, "sr": -0.20,
+		"wp": Vector3(0.0, 1.45, -0.15), "rx": 0.045, "ftl": 0.0, "ftr": -0.22, "hx": 0.0,
+	}, "s"],
+	[0.43, {
+		# 出刀中段：拧腰把刀从右侧甩到身前（刀尖斜着带前）
+		"ar": Vector3(1.45, -0.78, 0.08), "fr": 0.50,
+		"al": Vector3(0.55, 0.10, -0.40), "fl": 0.70,
+		"twist": 0.05, "lean": -0.10, "roll": 0.0,
+		"ll": 0.27, "sl": -0.29, "lr": -0.08, "sr": -0.22,
+		"wp": Vector3(0.0, 1.45, -0.35), "rx": 0.0, "ftl": 0.0, "ftr": -0.25, "hx": 0.0,
+	}, "in"],
+	[0.50, {
+		# 命中：拧腰把右肩送到前、右臂微屈横在身前，刀面放平、刀尖斜着切进身前的树干
+		"ar": Vector3(1.42, -0.52, 0.02), "fr": 0.32,
+		"al": Vector3(0.28, 0.05, -0.50), "fl": 0.85,
+		"twist": 0.55, "lean": -0.20, "roll": 0.0,
+		"ll": 0.30, "sl": -0.30, "lr": -0.10, "sr": -0.24,
+		"wp": Vector3(0.0, 1.45, -0.50), "rx": -0.03, "ftl": 0.0, "ftr": -0.28, "hx": 0.0,
+	}, "in"],
+	[0.64, {
+		# 收势：刀继续扫到左前方，左臂往左后收住
+		"ar": Vector3(1.25, 0.15, 0.0), "fr": 0.70,
+		"al": Vector3(0.10, 0.0, -0.55), "fl": 1.00,
+		"twist": 0.72, "lean": -0.16, "roll": 0.0,
+		"ll": 0.30, "sl": -0.30, "lr": -0.10, "sr": -0.24,
+		"wp": Vector3(0.0, 1.45, 0.15), "rx": -0.04, "ftl": 0.0, "ftr": -0.28, "hx": 0.0,
+	}, "out"],
+	[1.00, POSE_IDLE, "s"],
+]
+# 挖矿：正对石头把柴刀举过头顶（略靠后）→ 上身前俯、屈膝、右臂直着向下劈到石头上（p=0.50）→ 顿一下 → 回位
+const MINE_KEYS := [
+	[0.00, POSE_IDLE, "s"],
+	[0.32, {
+		# 高举：刀举到头顶偏后，身子略后仰，左手前伸对石头
+		"ar": Vector3(3.05, -0.05, 0.20), "fr": 0.50,
+		"al": Vector3(0.95, 0.15, -0.30), "fl": 0.80,
+		"twist": -0.18, "lean": 0.16, "roll": 0.0,
+		"ll": 0.20, "sl": -0.14, "lr": -0.08, "sr": -0.10,
+		"wp": Vector3.ZERO, "rx": 0.02, "ftl": 0.0, "ftr": -0.12, "hx": -0.10,
+	}, "s"],
+	[0.42, {
+		# 下劈中段
+		"ar": Vector3(2.05, -0.05, 0.12), "fr": 0.30,
+		"al": Vector3(0.80, 0.05, -0.30), "fl": 0.70,
+		"twist": -0.05, "lean": -0.18, "roll": 0.0,
+		"ll": 0.28, "sl": -0.26, "lr": -0.07, "sr": -0.18,
+		"wp": Vector3.ZERO, "rx": 0.0, "ftl": 0.0, "ftr": -0.22, "hx": -0.12,
+	}, "in"],
+	[0.50, {
+		# 命中：腰往前折、双膝下压，右臂几乎伸直向下砸到石面
+		"ar": Vector3(1.18, -0.12, 0.04), "fr": 0.16,
+		"al": Vector3(-0.25, 0.0, -0.45), "fl": 0.70,
+		"twist": -0.05, "lean": -0.52, "roll": 0.0,
+		"ll": 0.36, "sl": -0.40, "lr": -0.06, "sr": -0.26,
+		"wp": Vector3.ZERO, "rx": -0.02, "ftl": 0.0, "ftr": -0.32, "hx": -0.12,
+	}, "in"],
+	[0.60, {
+		# 砸实后的下沉：再压一点、手随惯性压低一点
+		"ar": Vector3(1.08, -0.12, 0.04), "fr": 0.22,
+		"al": Vector3(-0.35, 0.0, -0.45), "fl": 0.75,
+		"twist": -0.05, "lean": -0.60, "roll": 0.0,
+		"ll": 0.40, "sl": -0.48, "lr": -0.04, "sr": -0.30,
+		"wp": Vector3.ZERO, "rx": -0.02, "ftl": 0.0, "ftr": -0.36, "hx": -0.14,
+	}, "out"],
+	[1.00, POSE_IDLE, "s"],
+]
+
+# 按时间取关键帧姿势（分段平滑插值；"in" = 加速砸下，"out" = 减速收势）
+func _sample_keys(keys: Array, p: float) -> Dictionary:
+	var n := keys.size()
+	var i := 0
+	while i < n - 2 and p >= float(keys[i + 1][0]):
+		i += 1
+	var t0: float = keys[i][0]
+	var t1: float = keys[i + 1][0]
+	var q := clampf((p - t0) / maxf(0.0001, t1 - t0), 0.0, 1.0)
+	var es: String = keys[i + 1][2] if keys[i + 1].size() > 2 else "s"
+	if es == "in":
+		q = q * q
+	elif es == "out":
+		q = 1.0 - (1.0 - q) * (1.0 - q)
+	elif es == "l":
+		pass
+	else:
+		q = q * q * (3.0 - 2.0 * q)
+	return _lerp_pose(keys[i][1], keys[i + 1][1], q)
+
+func _lerp_pose(a: Dictionary, b: Dictionary, t: float) -> Dictionary:
+	var r := {}
+	for k in a:
+		var va = a[k]
+		var vb = b.get(k, va)
+		if va is Vector3:
+			r[k] = (va as Vector3).lerp(vb as Vector3, t)
+		else:
+			r[k] = lerpf(float(va), float(vb), t)
+	return r
+
+# 把采集姿势套到骨架：身体高度按“腿够地”自动反解（屈膝就自然压低，脚不悬空），脚掌自动摆平（后脚按 ftr 踮起）
+func _apply_action_pose(ps: Dictionary) -> void:
+	var ll: float = ps["ll"]; var sl: float = ps["sl"]
+	var lr: float = ps["lr"]; var sr: float = ps["sr"]
+	arm_r.rotation = ps["ar"]
+	fore_r.rotation.x = ps["fr"]
+	arm_l.rotation = ps["al"]
+	fore_l.rotation.x = ps["fl"]
+	torso.rotation = Vector3(float(ps["lean"]) - hunch, float(ps["twist"]), float(ps["roll"]))
+	leg_l.rotation.x = ll
+	leg_r.rotation.x = lr
+	shin_l.rotation.x = sl
+	shin_r.rotation.x = sr
+	if foot_l != null:
+		foot_l.rotation.x = -(ll + sl) + float(ps["ftl"])
+		foot_r.rotation.x = -(lr + sr) + float(ps["ftr"])
+	if weapon != null:
+		weapon.rotation = ps["wp"]
+	var dl := 0.40 * cos(ll) + 0.405 * cos(ll + sl) + 0.102
+	var dr := 0.40 * cos(lr) + 0.405 * cos(lr + sr) + 0.102
+	root_visual.position.y = maxf(dl, dr) - 0.907
+	root_visual.position.x = float(ps["rx"])
+	head.rotation.x = -float(ps["lean"]) * 0.35 + float(ps["hx"])
+	head.rotation.y = -float(ps["twist"]) * 0.55
+
 # 循环三次 Hermite 采样
 func _cyc(keys: Array, u: float) -> Vector3:
 	var n := keys.size()
@@ -573,7 +719,8 @@ func _box(parent: Node3D, size: Vector3, pos: Vector3, col: Color, metallic: flo
 	return mi
 
 
-func play_attack(dur: float = 0.42) -> void:
+func play_attack(dur: float = 0.42, mode: String = "slash") -> void:
+	attack_mode = mode
 	attack_t = dur
 	attack_dur = dur
 
@@ -790,26 +937,35 @@ func _process(delta: float) -> void:
 		hit_t -= delta
 		lean += 0.22 * sin(clampf(hit_t / 0.20, 0.0, 1.0) * PI)
 
+	var posed := false
 	if attack_t > 0.0:
 		attack_t -= delta
 		var p := 1.0 - clampf(attack_t / attack_dur, 0.0, 1.0)
-		if p < 0.34:
-			var q := smoothstep(0.0, 0.34, p)
-			arm_r.rotation = Vector3(a_r, 0.0, z_r).lerp(Vector3(-2.15, -0.25, -0.30), q)
-			fore_r.rotation.x = lerpf(f_r, -0.55, q)
-			twist = lerpf(0.0, 0.38, q)
+		if attack_mode == "chop":
+			_apply_action_pose(_sample_keys(CHOP_KEYS, p))
+			posed = true
+		elif attack_mode == "mine":
+			_apply_action_pose(_sample_keys(MINE_KEYS, p))
+			posed = true
 		else:
-			var q2 := smoothstep(0.34, 0.62, p)
-			arm_r.rotation = Vector3(-2.15, -0.25, -0.30).lerp(Vector3(0.95, 0.25, 0.20), q2)
-			fore_r.rotation.x = lerpf(-0.55, 0.15, q2)
-			twist = lerpf(0.38, -0.55, q2)
-		lean -= 0.16 * sin(p * PI)
-	arm_l.rotation = Vector3(a_l, 0.0, z_l)
-	if attack_t <= 0.0:
-		arm_r.rotation = Vector3(a_r, 0.0, z_r)
+			if p < 0.34:
+				var q := smoothstep(0.0, 0.34, p)
+				arm_r.rotation = Vector3(a_r, 0.0, z_r).lerp(Vector3(-2.15, -0.25, -0.30), q)
+				fore_r.rotation.x = lerpf(f_r, -0.55, q)
+				twist = lerpf(0.0, 0.38, q)
+			else:
+				var q2 := smoothstep(0.34, 0.62, p)
+				arm_r.rotation = Vector3(-2.15, -0.25, -0.30).lerp(Vector3(0.95, 0.25, 0.20), q2)
+				fore_r.rotation.x = lerpf(-0.55, 0.15, q2)
+				twist = lerpf(0.38, -0.55, q2)
+			lean -= 0.16 * sin(p * PI)
+	if not posed:
+		arm_l.rotation = Vector3(a_l, 0.0, z_l)
+		if attack_t <= 0.0:
+			arm_r.rotation = Vector3(a_r, 0.0, z_r)
 
-	torso.rotation.x = lean
-	torso.rotation.y = twist
-	torso.rotation.z = torso_roll
-	head.rotation.x = -lean * 0.35 + crouch_head - sin(2.0 * ph) * 0.015 * r
-	head.rotation.y = sin(_t * 0.55) * 0.07 * (1.0 - minf(1.0, r / 0.45)) - twist * 0.55
+		torso.rotation.x = lean
+		torso.rotation.y = twist
+		torso.rotation.z = torso_roll
+		head.rotation.x = -lean * 0.35 + crouch_head - sin(2.0 * ph) * 0.015 * r
+		head.rotation.y = sin(_t * 0.55) * 0.07 * (1.0 - minf(1.0, r / 0.45)) - twist * 0.55

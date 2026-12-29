@@ -68,7 +68,7 @@ func _process(delta: float) -> void:
 			if main.tree_demo == null or not is_instance_valid(main.tree_demo):
 				_go("to_rock")
 				return
-			if _walk_to(main.tree_demo.global_position, 2.05):
+			if _walk_to(main.tree_demo.global_position, 1.20):
 				_go("chop")
 				_atk_timer = 0.0
 
@@ -78,7 +78,7 @@ func _process(delta: float) -> void:
 			_atk_timer -= delta
 			if _atk_timer <= 0.0:
 				player.try_attack()
-				_atk_timer = 0.58
+				_atk_timer = 0.78
 			if main.tree_demo.dead:
 				_go("after_chop")
 
@@ -91,7 +91,7 @@ func _process(delta: float) -> void:
 			if main.rock_demo == null or not is_instance_valid(main.rock_demo):
 				_go("after_mine")
 				return
-			if _walk_to(main.rock_demo.global_position, 2.2):
+			if _walk_to(main.rock_demo.global_position, 1.35):
 				_go("mine")
 				_atk_timer = 0.0
 
@@ -101,7 +101,7 @@ func _process(delta: float) -> void:
 			_atk_timer -= delta
 			if _atk_timer <= 0.0:
 				player.try_attack()
-				_atk_timer = 0.58
+				_atk_timer = 0.90
 			if main.rock_demo.dead:
 				_go("after_mine")
 
