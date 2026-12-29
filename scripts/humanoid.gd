@@ -694,7 +694,7 @@ const IDLE_KNEE_R := 0.16
 # 武器原点在拳心 → 四指握住刀柄、握在护手/柄根处（护手贴着拳底、柄尾从拳后露出）；
 # 站立时手腕不动、刀顺着前臂自然垂下（hold_theta=0）；走/跑时手腕前压（hold_theta 跑=45°），刀尖相对前臂往前下方压，像正常握刀跑动。
 const GRIP_HOLD := Vector3.ZERO   # 站立自然握：刀和前臂同轴（刀尖垂下）
-const HOLD_RUN_DEG := 45.0       # 跑动时刀和前臂（手腕）的夹角：刀尖往前下方压 45°
+const HOLD_RUN_DEG := 30.0       # 跑动时刀和前臂（手腕）的夹角：刀尖往前下方压 30°（45°太塌，抬起一点）
 const POSE_IDLE := {
 	"ar": Vector3(0.10, 0.0, 0.12), "fr": 0.40,
 	"al": Vector3(0.05, 0.0, -0.10), "fl": 0.26,
@@ -1470,7 +1470,7 @@ func _process(delta: float) -> void:
 		pelvis_yaw = cos(TAU * (u - 0.03)) * (0.06 + 0.05 * run_k) * walk_k
 		# 柴刀随步伐滞后轻晃
 		# 手腕稳定（v0.15）：走路柴刀随步轻晃，跑起来手腕收紧、柴刀不再甩（幅度随 run_k 收掉一半）
-		hold_theta = (0.15 + deg_to_rad(HOLD_RUN_DEG - 8.0) * run_k) * walk_k   # 站 0°、走 ~8°、跑 45°（刀尖随屈肘往前下方压）
+		hold_theta = (0.15 + deg_to_rad(HOLD_RUN_DEG - 8.0) * run_k) * walk_k   # 站 0°、走 ~8°、跑 30°（刀尖随屈肘往前下方压）
 		weapon_rot = Vector3(hold_theta, 0.0, 0.0) + Vector3(sin(TAU * (u - 0.10)) * (0.05 + 0.01 * run_k) * walk_k, 0.0, sin(TAU * (u - 0.06)) * 0.05 * (1.0 - 0.5 * run_k) * walk_k)
 		# 蹲伏潜行：上身前俯压低；手臂相对躯干回正（抵消前俯）并屈肘收在身前，左手护身、右手持刀压低；
 		# 摆臂幅度收小、扭转减半、双腿略外分（蹲得稳）、步点轻
