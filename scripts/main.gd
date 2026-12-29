@@ -28,6 +28,8 @@ var showcase_mode := false
 var topmove_mode := false   # v0.14 俯视角移动演示（--topmove）：走正式游戏镜头 + HUD，脚本驱动走/斜切/掉头/跑/停
 var _topmove_t := 0.0
 var topgather_mode := false # v0.15 俯视角采集演示（--topgather）：正式镜头 + HUD，砍树 → 挖矿（中断保留 50%）→ 重采崩裂
+var topidle_mode := false   # v0.15 俯视角待机演示（--topidle）：正式镜头 + HUD，原地站 7.5s 看微动
+var _topidle_t := 0.0
 var _topg_t := 0.0
 var _topg_stage := 0
 var _sfx_pick: AudioStreamPlayer
@@ -53,6 +55,7 @@ func _ready() -> void:
 	showcase_mode = "--showcase" in OS.get_cmdline_user_args()
 	topmove_mode = "--topmove" in OS.get_cmdline_user_args()
 	topgather_mode = "--topgather" in OS.get_cmdline_user_args()
+	topidle_mode = "--topidle" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
 	_build_grass()
@@ -602,6 +605,15 @@ func _run_topmove(delta: float) -> void:
 		player.demo_run = run_f
 
 
+# 俯视角待机演示（v0.15，--topidle）：正式游戏镜头 + HUD，原地站 7.5s（> 一个 5.4s 重心微晃周期 + 2 个呼吸周期）
+func _run_topidle(delta: float) -> void:
+	_topidle_t += delta
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.demo_crouch = false
+
+
 # 俯视角采集演示（v0.15，--topgather）：正式镜头 + HUD，完整走一遍采集框架
 # 靠近树（显示提示）→ 进入采集（双手横砍 ×3，0.8s 一刀）→ 倒树/碎裂/掉落拾取 → 走到石头（提示）→ 挖 2 下 → 走开打断（进度保留 50%）
 # → 回采到崩裂（4 下，0.6s 一下）→ 掉落拾取
@@ -743,6 +755,8 @@ func _process(delta: float) -> void:
 		_run_topmove(delta)
 	if topgather_mode and cam != null and player != null:
 		_run_topgather(delta)
+	if topidle_mode and cam != null and player != null:
+		_run_topidle(delta)
 	if hud != null and player != null and not showcase_mode:
 		hud.prompt = player.gather_prompt
 	if cam != null and player != null:

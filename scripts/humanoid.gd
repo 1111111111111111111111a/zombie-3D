@@ -34,7 +34,7 @@ var turn_rem := 0.0      # 离目标朝向还差多少（rad）
 const START_T := 0.12    # 起步过渡：3 个姿势帧，共约 0.12s（@60fps ≈ 7 帧，重心前压蹬地→前脚落步→接循环）
 const STOP_T := 0.12     # 停步过渡：3 个姿势帧，收脚缓冲（并脚 + 屈膝下沉 + 微微后仰刹车）
 const TOPDOWN_AMP := 1.45  # 俯视角适配：肩臂摆动 / 身体左右晃动的放大倍数（腿被上身挡住）
-const BREATHE_T := 2.6   # 待机呼吸周期（2~3 秒一个周期）
+const BREATHE_T := 3.2   # 待机呼吸周期（v0.15 放慢：只是站立别僵硬，不是明显表演）
 var _mstate := "idle"    # idle / start / move / stop
 var _mtrans_t := 0.0
 var _prev_u := 0.0
@@ -987,21 +987,24 @@ func _process(delta: float) -> void:
 			run_phase += delta * phase_speed
 	var sw := sin(run_phase) * 0.82 * r
 	var ph := run_phase
-	# 待机/呼吸微动：2.6s 一个周期（v0.14）
+	# 待机微动（v0.15 收敛：用户口径「待机不需要很明显，只要站立别这么僵硬」）——
+	# 3.2s 呼吸（手臂 ±0.6°）、5.4s 一次极慢的重心左右微晃；左右臂呼吸错开 0.45 rad，避免两臂一起动的机械感
 	var breathe := sin(_t * TAU / BREATHE_T)
+	var breathe_l := sin(_t * TAU / BREATHE_T + 0.45)
+	var sway := sin(_t * TAU / 5.4)
 
 	# 手臂基础角（肘只能向前弯：前臂 rotation.x 为正 = 前臂向前）
-	var a_l := 0.05 + breathe * 0.02
-	var a_r := 0.10 + breathe * 0.02
-	var f_l := 0.26
-	var f_r := 0.40
-	var z_l := -0.10
-	var z_r := 0.12
+	var a_l := 0.05 + breathe_l * 0.010
+	var a_r := 0.10 + breathe * 0.010
+	var f_l := 0.26 + breathe_l * 0.014
+	var f_r := 0.40 - breathe * 0.012
+	var z_l := -0.10 - breathe_l * 0.012
+	var z_r := 0.12 + breathe * 0.010
 	var leg_l_x := 0.0
 	var leg_r_x := 0.0
 	var shin_l_x := 0.0
 	var shin_r_x := 0.0
-	var root_y := breathe * 0.008
+	var root_y := breathe * 0.003
 	var run_twist := 0.0
 	var run_lean := 0.0
 	var torso_roll := 0.0
@@ -1067,7 +1070,7 @@ func _process(delta: float) -> void:
 		# 身体高度：让支撑腿“腿长刚好够到地面”决定（蹲伏时自然压到约 0.655），脚跟/脚尖滚动时自然起伏；双脚腾空时抛物线弹起
 		var drop_l := 0.40 * cos(pl.x) + 0.405 * cos(pl.x - pl.y) + 0.102
 		var drop_r := 0.40 * cos(pr.x) + 0.405 * cos(pr.x - pr.y) + 0.102
-		var target_y := breathe * 0.008
+		var target_y := breathe * 0.003
 		if move_k > 0.001 or _mstate != "idle":
 			var ty := -10.0
 			if stance_l:
@@ -1083,7 +1086,7 @@ func _process(delta: float) -> void:
 			target_y = lerpf(breathe * 0.008, ty, maxf(move_k, stop_ws))
 		else:
 			# 待机：两脚都踩地，微屈膝就自然压低一点（和走路同一套腿长反解）
-			target_y = maxf(drop_l, drop_r) - 0.907 + breathe * 0.008
+			target_y = maxf(drop_l, drop_r) - 0.907 + breathe * 0.003   # 待机呼吸只有 ±3mm，几乎看不出，只是不僵
 		_gait_y += (target_y - _gait_y) * (1.0 - exp(-18.0 * delta))
 		root_y = _gait_y
 		# 脚踝角度：支撑脚按身体高度反解（脚跟→全掌→脚尖滚；蹲伏时=脚掌贴地、胫骨前倾），摆动脚用关键帧
@@ -1130,22 +1133,22 @@ func _process(delta: float) -> void:
 		var ad_l := 0.5 * (af_l - ab_l)
 		var am_r := 0.5 * (af_r + ab_r)
 		var ad_r := 0.5 * (af_r - ab_r)
-		a_l = lerpf(0.05, 0.02, walk_k) + sl_e * (am_l + ad_l * sl_e)
-		a_r = lerpf(0.10, 0.03, walk_k) + sr_e * (am_r + ad_r * sr_e)
+		a_l = lerpf(a_l, 0.02, walk_k) + sl_e * (am_l + ad_l * sl_e)
+		a_r = lerpf(a_r, 0.03, walk_k) + sr_e * (am_r + ad_r * sr_e)
 		# 屈肘：走 0.26–0.50（自然下垂微屈）→ 跑 1.22–1.70（70–97°）；右臂持刀 1.18–1.58（68–90°）
 		var fl_walk := 0.26 + 0.24 * (0.5 + 0.5 * s_l)
 		var fl_run := 1.46 + 0.24 * s_l
-		f_l = lerpf(0.26, lerpf(fl_walk, fl_run, run_k), walk_k)
+		f_l = lerpf(f_l, lerpf(fl_walk, fl_run, run_k), walk_k)
 		var fr_walk := 0.40 + 0.16 * (0.5 + 0.5 * s_r)
 		var fr_run := 1.38 + 0.20 * s_r
-		f_r = lerpf(0.40, lerpf(fr_walk, fr_run, run_k), walk_k)
+		f_r = lerpf(f_r, lerpf(fr_walk, fr_run, run_k), walk_k)
 		# 横向内收（不随脚步放大）：肘贴肋侧，前摆时整条手臂往身前中线收（拳头到胸前中线），后摆回体侧只留一点外展
 		var in_l := 0.26 + 0.18 * run_k    # 前摆内收幅度：走 0.26 rad → 跑 0.44 rad
 		var in_r := 0.20 + 0.14 * run_k    # 右手持刀，幅度略小
 		var z_l_move := -0.05 + 0.02 * run_k + in_l * maxf(0.0, sl_e) + 0.015 * maxf(0.0, -sl_e)
 		var z_r_move := 0.06 - 0.02 * run_k - in_r * maxf(0.0, sr_e) - 0.015 * maxf(0.0, -sr_e)
-		z_l = lerpf(-0.10, z_l_move, walk_k)
-		z_r = lerpf(0.12, z_r_move, walk_k)
+		z_l = lerpf(z_l, z_l_move, walk_k)
+		z_r = lerpf(z_r, z_r_move, walk_k)
 		# 肩部参与（v0.15）：随同侧摆臂前后转 + 左右交替耸动（俯视角下肩线一动一静，别只剩小臂晃）
 		var sh_k := walk_k * (0.45 + 0.55 * run_k)
 		arm_l.position = Vector3(-0.234, 0.446 + 0.020 * sl_e * sh_k, -0.035 * sl_e * sh_k)
@@ -1200,12 +1203,17 @@ func _process(delta: float) -> void:
 			leg_l_z = lerpf(leg_l_z, -0.085, ck)
 			leg_r_z = lerpf(leg_r_z, 0.085, ck)
 			weapon_rot.x += 0.16 * ck
+		# 待机：极慢的重心左右微晃（±1.2cm，5.4s 一个来回），骨盆先偏、躯干反向回一点；起步/蹲伏里淡出
+		var idle_w := clampf(1.0 - r / 0.12, 0.0, 1.0) * (1.0 - ck)
+		root_x += sway * 0.012 * idle_w
+		torso_roll += sway * 0.014 * idle_w
+		pelvis_roll += sway * 0.030 * idle_w
 		# 接触阴影随步伐轻微变化（v0.14）：支撑相略大略实、换步/腾空略小略虚；跟着重心左右挪
 		var pulse := sin(2.0 * TAU * u)
 		_sh_x = root_x * 0.85
 		_sh_z = -sin(TAU * u) * 0.03 * walk_k
 		_sh_scale = (1.0 + 0.08 * pulse * move_k) * (1.0 - 0.05 * run_k * move_k) * (1.0 + 0.03 * ck)
-		_sh_strength = 0.52 + 0.08 * pulse * move_k + 0.015 * breathe * (1.0 - move_k)
+		_sh_strength = 0.52 + 0.08 * pulse * move_k + 0.008 * breathe * (1.0 - move_k)
 	else:
 		# 丧尸：保持原来的僵硬摆臂 + 踮脚小碎步
 		a_l = 1.15
@@ -1297,7 +1305,7 @@ func _process(delta: float) -> void:
 		torso.rotation.y = twist
 		torso.rotation.z = torso_roll
 		head.rotation.x = -lean * 0.35 + crouch_head - sin(2.0 * ph) * 0.015 * r
-		head.rotation.y = sin(_t * 0.55) * 0.07 * (1.0 - minf(1.0, r / 0.45)) - twist * 0.55
+		head.rotation.y = sin(_t * 0.33) * 0.018 * (1.0 - minf(1.0, r / 0.30)) - sway * 0.016 * (1.0 - minf(1.0, r / 0.30)) - twist * 0.55
 		if kind == "player":
 			# 转向跟随（v0.14）：头先转（当前角速度 + 剩余夹角预览），肩（躯干）晚 1 帧，骨盆晚 2 帧
 			head.rotation.y += clampf(turn_rem, -0.6, 0.6) * 0.32 + turn_omega * 0.05
