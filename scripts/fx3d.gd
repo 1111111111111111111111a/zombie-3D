@@ -1,0 +1,171 @@
+class_name FX3D
+extends RefCounted
+## 3D 原型的轻量特效：粒子迸溅、挥砍弧光、飘字、低模多面体网格。
+
+static var _rng := RandomNumberGenerator.new()
+
+
+# —— 低模多面体球（平直着色，做树冠 / 石头）——
+static func faceted_sphere(radius: float, segs: int = 7, rings: int = 4, jitter: float = 0.14) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var grid: Array = []
+	for r in rings + 1:
+		var theta := float(r) / float(rings) * PI
+		var row: Array = []
+		for s in segs + 1:
+			var phi := float(s) / float(segs) * TAU
+			row.append(Vector3(sin(theta) * cos(phi), cos(theta), sin(theta) * sin(phi)) * radius)
+		grid.append(row)
+	for r in rings:
+		for s in segs:
+			var a: Vector3 = grid[r][s]
+			var b: Vector3 = grid[r][s + 1]
+			var c: Vector3 = grid[r + 1][s]
+			var d: Vector3 = grid[r + 1][s + 1]
+			if r > 0:
+				_tri(st, a, b, c, jitter)
+			if r < rings - 1:
+				_tri(st, b, d, c, jitter)
+	return st.commit()
+
+
+static func _tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, jitter: float) -> void:
+	var n := (b - a).cross(c - a)
+	if n.length_squared() < 1e-10:
+		return
+	n = n.normalized()
+	# Godot 正面法线 = -(B-A)×(C-A)。叉积朝外 → 交换绕序让叉积朝内（正面朝外），法线不变；
+	# 叉积朝内 → 绕序已对，法线取反朝外。
+	if n.dot(a + b + c) > 0.0:
+		var t := b
+		b = c
+		c = t
+	else:
+		n = -n
+	var j := 1.0 - jitter * 0.5 + _rng.randf() * jitter
+	for v in [a, b, c]:
+		st.set_normal(n)
+		st.set_color(Color(j, j, j, 1.0))
+		st.add_vertex(v)
+
+
+# —— 粒子迸溅（血雾 / 木屑 / 石屑 / 尘土）——
+static func burst(parent: Node3D, pos: Vector3, col: Color, count: int = 14, speed: float = 5.0, size: float = 0.07,
+		life: float = 0.45, grav: float = -12.0, dir: Vector3 = Vector3.UP, spread: float = 85.0) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	var p := CPUParticles3D.new()
+	p.one_shot = true
+	p.emitting = false
+	p.amount = maxi(1, count)
+	p.lifetime = life
+	p.explosiveness = 0.95
+	p.randomness = 0.45
+	p.direction = dir
+	p.spread = spread
+	p.gravity = Vector3(0.0, grav, 0.0)
+	p.initial_velocity_min = speed * 0.45
+	p.initial_velocity_max = speed
+	p.damping_min = 1.0
+	p.damping_max = 3.0
+	p.scale_amount_min = 0.6
+	p.scale_amount_max = 1.3
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var bm := BoxMesh.new()
+	bm.size = Vector3(size, size, size)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = col
+	mat.roughness = 0.9
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	bm.material = mat
+	p.mesh = bm
+	parent.add_child(p)
+	p.global_position = pos
+	p.emitting = true
+	var tree := parent.get_tree()
+	if tree != null:
+		tree.create_timer(life + 0.35).timeout.connect(p.queue_free)
+
+
+# —— 挥砍弧光：在角色脚边水平铺一段扇形，朝角色正面（-Z）扇形展开 ——
+static func spawn_slash(parent: Node3D, pos: Vector3, yaw: float, radius: float = 2.7, arc_deg: float = 130.0) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	var mi := MeshInstance3D.new()
+	mi.mesh = _arc_mesh(radius * 0.60, radius, deg_to_rad(arc_deg) * 0.5, 18)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_color = Color(1.0, 1.0, 1.0, 0.82)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.disable_receive_shadows = true
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	mi.global_position = pos
+	mi.rotation.y = yaw
+	mi.rotation.x = -0.16
+	mi.scale = Vector3(0.9, 1.0, 0.9)
+	var tw := mi.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(mi, "scale", Vector3(1.06, 1.0, 1.06), 0.17)
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.19)
+	tw.chain().tween_callback(mi.queue_free)
+
+
+static func _arc_mesh(r_in: float, r_out: float, half_arc: float, segs: int) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var c_in := Color(1.0, 0.95, 0.80, 0.90)
+	var c_mid := Color(1.0, 0.90, 0.68, 0.32)
+	var c_out := Color(1.0, 0.85, 0.60, 0.0)
+	var r_mid := lerpf(r_in, r_out, 0.55)
+	for i in segs:
+		var a0 := -half_arc + 2.0 * half_arc * float(i) / float(segs)
+		var a1 := -half_arc + 2.0 * half_arc * float(i + 1) / float(segs)
+		var d0 := Vector3(sin(a0), 0.0, -cos(a0))
+		var d1 := Vector3(sin(a1), 0.0, -cos(a1))
+		# 内圈 → 中圈
+		_arc_tri(st, d0 * r_in, d1 * r_in, d0 * r_mid, c_in, c_in, c_mid)
+		_arc_tri(st, d1 * r_in, d1 * r_mid, d0 * r_mid, c_in, c_mid, c_mid)
+		# 中圈 → 外圈（淡出）
+		_arc_tri(st, d0 * r_mid, d1 * r_mid, d0 * r_out, c_mid, c_mid, c_out)
+		_arc_tri(st, d1 * r_mid, d1 * r_out, d0 * r_out, c_mid, c_out, c_out)
+	st.generate_normals()
+	return st.commit()
+
+
+static func _arc_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, ca: Color, cb: Color, cc: Color) -> void:
+	st.set_color(ca); st.add_vertex(a)
+	st.set_color(cb); st.add_vertex(b)
+	st.set_color(cc); st.add_vertex(c)
+
+
+# —— 3D 飘字（伤害数字 / 拾取提示）——
+static func spawn_number(parent: Node3D, pos: Vector3, text: String, col: Color = Color(1.0, 0.93, 0.55), font: Font = null, fsize: int = 64) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	var l := Label3D.new()
+	l.text = text
+	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	l.font_size = fsize
+	l.pixel_size = 0.0055
+	l.modulate = col
+	l.outline_size = 14
+	l.outline_modulate = Color(0.0, 0.0, 0.0, 0.9)
+	l.no_depth_test = true
+	l.shaded = false
+	l.double_sided = true
+	if font != null:
+		l.font = font
+	parent.add_child(l)
+	l.global_position = pos
+	var tw := l.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(l, "global_position", pos + Vector3(0.0, 1.15, 0.0), 0.75).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	tw.tween_property(l, "modulate:a", 0.0, 0.35).set_delay(0.45)
+	tw.tween_property(l, "outline_modulate:a", 0.0, 0.35).set_delay(0.45)
+	tw.chain().tween_callback(l.queue_free)

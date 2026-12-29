@@ -1,0 +1,467 @@
+extends Node3D
+## 《废土孤影》3D 原型 · 第一章试验场
+## 俯视 3D 镜头，程序化低模角色与场景。加 `-- --demo` 走自动演示（配 --write-movie 录屏）。
+
+const WORLD_SIZE := 96.0
+const CAM_OFFSET := Vector3(0.0, 9.8, 8.0)
+const CAM_LOOK_Y := 1.1
+
+const ROAD_PTS := [
+	Vector2(-48, 9), Vector2(-34, 6), Vector2(-22, 3.5), Vector2(-11, 2.2), Vector2(-3, 1.0), Vector2(4, -0.8),
+	Vector2(9, -5), Vector2(13, -11), Vector2(20, -19), Vector2(30, -27), Vector2(48, -36),
+]
+
+var rng := RandomNumberGenerator.new()
+var player: Player3D
+var cam: Camera3D
+var hud: Hud3D
+var demo: DemoBot
+var tree_demo: ResourceNode3D
+var rock_demo: ResourceNode3D
+var kills := 0
+var demo_mode := false
+var _cam_pos := Vector3.ZERO
+var _shake := 0.0
+var _time := 0.0
+var _tree_positions: Array = []
+var _rock_positions: Array = []
+var _trees: Array = []
+
+
+func _ready() -> void:
+	rng.seed = 20261229
+	demo_mode = "--demo" in OS.get_cmdline_user_args()
+	_build_env()
+	_build_ground()
+	_build_grass()
+	_build_props()
+	_build_scatter()
+	_spawn_player()
+	_build_camera()
+	_build_hud()
+	if demo_mode:
+		hud.title_alpha = 1.0
+		var tw := create_tween()
+		tw.tween_interval(1.5)
+		tw.tween_property(hud, "title_alpha", 0.0, 0.9)
+		demo = DemoBot.new()
+		demo.name = "DemoBot"
+		add_child(demo)
+		demo.setup(self)
+
+
+# —————————————————— 环境 ——————————————————
+
+func _build_env() -> void:
+	var we := WorldEnvironment.new()
+	var env := Environment.new()
+	var sky := Sky.new()
+	var sm := ProceduralSkyMaterial.new()
+	sm.sky_top_color = Color(0.15, 0.23, 0.42)
+	sm.sky_horizon_color = Color(0.90, 0.62, 0.40)
+	sm.sky_curve = 0.12
+	sm.ground_bottom_color = Color(0.09, 0.09, 0.08)
+	sm.ground_horizon_color = Color(0.50, 0.40, 0.30)
+	sm.sun_angle_max = 8.0
+	sm.sun_curve = 0.1
+	sky.sky_material = sm
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_energy = 0.55
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_exposure = 0.95
+	env.fog_enabled = true
+	env.fog_light_color = Color(0.64, 0.59, 0.52)
+	env.fog_light_energy = 0.6
+	env.fog_density = 0.004
+	env.fog_sky_affect = 0.2
+	we.environment = env
+	add_child(we)
+
+	var sun := DirectionalLight3D.new()
+	sun.name = "Sun"
+	sun.light_color = Color(1.0, 0.90, 0.76)
+	sun.light_energy = 1.15
+	sun.rotation_degrees = Vector3(-46.0, -40.0, 0.0)
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 50.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.shadow_bias = 0.05
+	sun.shadow_normal_bias = 1.6
+	sun.shadow_blur = 1.6
+	add_child(sun)
+
+
+func _build_ground() -> void:
+	var mi := MeshInstance3D.new()
+	mi.name = "Ground"
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(WORLD_SIZE, WORLD_SIZE)
+	mi.mesh = pm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = load("res://assets/tex/ground.png")
+	mat.roughness = 1.0
+	mat.metallic = 0.0
+	mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+
+	var body := StaticBody3D.new()
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(WORLD_SIZE, 2.0, WORLD_SIZE)
+	cs.shape = bs
+	cs.position = Vector3(0.0, -1.0, 0.0)
+	body.add_child(cs)
+	add_child(body)
+
+
+func _dist_to_road(p: Vector2) -> float:
+	var best := 1e9
+	for i in range(ROAD_PTS.size() - 1):
+		var a: Vector2 = ROAD_PTS[i]
+		var b: Vector2 = ROAD_PTS[i + 1]
+		var ab := b - a
+		var t := clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
+		best = minf(best, p.distance_to(a + ab * t))
+	return best
+
+
+func _build_grass() -> void:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	var blade := CylinderMesh.new()
+	blade.top_radius = 0.0
+	blade.bottom_radius = 0.06
+	blade.height = 0.30
+	blade.radial_segments = 3
+	blade.rings = 1
+	mm.mesh = blade
+	mm.instance_count = 5600
+	var i := 0
+	var guard := 0
+	while i < mm.instance_count and guard < 60000:
+		guard += 1
+		var x := rng.randf_range(-44.0, 44.0)
+		var z := rng.randf_range(-44.0, 36.0)
+		if _dist_to_road(Vector2(x, z)) < 2.6:
+			continue
+		if x > -16.5 and x < -7.5 and z > -14.0 and z < -8.0:
+			continue
+		var s := rng.randf_range(0.6, 1.5)
+		var sy := rng.randf_range(0.7, 1.45) * s
+		var b := Basis().rotated(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(s, sy, s))
+		mm.set_instance_transform(i, Transform3D(b, Vector3(x, 0.15 * sy, z)))
+		var dry := rng.randf()
+		var col: Color
+		if dry < 0.14:
+			col = Color(0.24, 0.20, 0.07).lerp(Color(0.32, 0.26, 0.10), rng.randf())
+		else:
+			col = Color(0.09, 0.17, 0.05).lerp(Color(0.20, 0.27, 0.09), rng.randf())
+		mm.set_instance_color(i, col)
+		i += 1
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "Grass"
+	mmi.multimesh = mm
+	var gmat := StandardMaterial3D.new()
+	gmat.vertex_color_use_as_albedo = true
+	gmat.albedo_color = Color(1.0, 1.0, 1.0)
+	gmat.roughness = 1.0
+	gmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mmi.material_override = gmat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mmi)
+
+
+# —————————————————— 破屋与栅栏 ——————————————————
+
+func _add_box(center: Vector3, size: Vector3, col: Color, collide: bool = true, rot: Vector3 = Vector3.ZERO, rough: float = 0.95) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = rough
+	mi.material_override = m
+	mi.position = center
+	mi.rotation = rot
+	add_child(mi)
+	if collide:
+		var body := StaticBody3D.new()
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = size
+		cs.shape = bs
+		body.add_child(cs)
+		body.position = center
+		body.rotation = rot
+		add_child(body)
+	return mi
+
+
+func _build_props() -> void:
+	var wood := Color(0.36, 0.27, 0.18)
+	var wood_dark := Color(0.27, 0.20, 0.14)
+	var wood_light := Color(0.44, 0.34, 0.23)
+	# —— 破屋：中心约 (-11.5, -11)，7×5 大小 ——
+	# 南墙（朝镜头）：左段完整、右段塌了一截（留门洞 -12.7 ~ -10.9）
+	_add_box(Vector3(-13.85, 1.25, -8.5), Vector3(2.3, 2.5, 0.22), wood)
+	_add_box(Vector3(-9.45, 0.78, -8.5), Vector3(2.9, 1.56, 0.22), wood)
+	# 北墙
+	_add_box(Vector3(-13.3, 1.25, -13.5), Vector3(3.6, 2.5, 0.22), wood_dark)
+	_add_box(Vector3(-10.6, 0.65, -13.5), Vector3(1.4, 1.3, 0.22), wood_dark)
+	# 西墙 / 东墙
+	_add_box(Vector3(-15.0, 1.25, -11.0), Vector3(0.22, 2.5, 5.0), wood_dark)
+	_add_box(Vector3(-8.0, 1.05, -11.0), Vector3(0.22, 2.1, 5.0), wood)
+	# 屋顶：只剩左半边三块歪木板
+	_add_box(Vector3(-14.35, 2.72, -11.0), Vector3(1.55, 0.10, 5.6), wood_light, false, Vector3(0.0, 0.0, -0.14))
+	_add_box(Vector3(-12.85, 2.80, -11.0), Vector3(1.55, 0.10, 5.3), wood_light, false, Vector3(0.02, 0.0, -0.10))
+	_add_box(Vector3(-11.45, 2.66, -11.2), Vector3(1.4, 0.10, 4.4), wood, false, Vector3(-0.05, 0.06, 0.20))
+	# 屋里：木箱 + 木桶
+	_add_box(Vector3(-13.6, 0.45, -11.6), Vector3(0.95, 0.9, 0.95), wood_light, true, Vector3(0.0, 0.3, 0.0))
+	var barrel := MeshInstance3D.new()
+	var cym := CylinderMesh.new()
+	cym.top_radius = 0.36
+	cym.bottom_radius = 0.38
+	cym.height = 1.0
+	cym.radial_segments = 10
+	barrel.mesh = cym
+	var bmat := StandardMaterial3D.new()
+	bmat.albedo_color = Color(0.32, 0.24, 0.16)
+	bmat.roughness = 0.95
+	barrel.material_override = bmat
+	barrel.position = Vector3(-12.2, 0.5, -12.4)
+	add_child(barrel)
+
+	# —— 栅栏：右侧一排（x=10.5，z 从 -12 到 -3）——
+	var fx := 10.5
+	for k in 7:
+		var fz := -12.0 + k * 1.5
+		_add_box(Vector3(fx, 0.6, fz), Vector3(0.14, 1.2, 0.14), wood_dark)
+	_add_box(Vector3(fx, 0.88, -7.5), Vector3(0.08, 0.11, 9.2), wood, true)
+	_add_box(Vector3(fx, 0.46, -7.5), Vector3(0.08, 0.11, 9.2), wood, true)
+
+
+# —————————————————— 树 / 石 散布 ——————————————————
+
+func _in_clearing(x: float, z: float) -> bool:
+	return x > -2.5 and x < 11.5 and z > -12.5 and z < 4.5
+
+
+func _in_shack_zone(x: float, z: float) -> bool:
+	return x > -17.0 and x < -7.0 and z > -15.5 and z < -7.3
+
+
+func _far_from(arr: Array, p: Vector3, min_d: float) -> bool:
+	for q in arr:
+		if Vector2(p.x - q.x, p.z - q.z).length() < min_d:
+			return false
+	return true
+
+
+func _spawn_tree(pos: Vector3, seed_val: int, s: float = 1.0) -> ResourceNode3D:
+	var t := ResourceNode3D.new()
+	t.setup("tree", seed_val, s)
+	t.position = pos
+	add_child(t)
+	t.collected.connect(_on_collected)
+	_tree_positions.append(pos)
+	_trees.append(t)
+	return t
+
+
+func _spawn_rock(pos: Vector3, seed_val: int, s: float = 1.0) -> ResourceNode3D:
+	var r := ResourceNode3D.new()
+	r.setup("rock", seed_val, s)
+	r.position = pos
+	add_child(r)
+	r.collected.connect(_on_collected)
+	_rock_positions.append(pos)
+	return r
+
+
+func _build_scatter() -> void:
+	# 树丛
+	var clusters := [
+		[Vector3(-17.0, 0.0, -17.0), 10, 7.5],
+		[Vector3(16.0, 0.0, -19.0), 9, 7.0],
+		[Vector3(-22.0, 0.0, -2.0), 8, 6.5],
+		[Vector3(21.0, 0.0, -5.0), 8, 6.5],
+		[Vector3(-14.0, 0.0, 13.0), 7, 7.0],
+		[Vector3(15.0, 0.0, 13.0), 8, 7.5],
+		[Vector3(-2.0, 0.0, -26.0), 10, 9.0],
+		[Vector3(26.0, 0.0, 17.0), 5, 6.0],
+	]
+	var seed_counter := 1
+	for cl in clusters:
+		var center: Vector3 = cl[0]
+		var count: int = cl[1]
+		var radius: float = cl[2]
+		var placed := 0
+		var tries := 0
+		while placed < count and tries < 200:
+			tries += 1
+			var ang := rng.randf_range(0.0, TAU)
+			var rr := sqrt(rng.randf()) * radius
+			var x := center.x + cos(ang) * rr
+			var z := center.z + sin(ang) * rr
+			if absf(x) > 44.0 or absf(z) > 44.0 or _in_clearing(x, z) or _in_shack_zone(x, z):
+				continue
+			var p := Vector3(x, 0.0, z)
+			if not _far_from(_tree_positions, p, 2.7):
+				continue
+			_spawn_tree(p, 100 + seed_counter, rng.randf_range(0.85, 1.28))
+			seed_counter += 1
+			placed += 1
+
+	# 路边零散的树
+	var extra := 0
+	var tries2 := 0
+	while extra < 10 and tries2 < 300:
+		tries2 += 1
+		var x2 := rng.randf_range(-40.0, 40.0)
+		var z2 := rng.randf_range(-40.0, 30.0)
+		if _in_clearing(x2, z2) or _in_shack_zone(x2, z2):
+			continue
+		var dr := _dist_to_road(Vector2(x2, z2))
+		if dr < 3.2 or dr > 9.0:
+			continue
+		var p2 := Vector3(x2, 0.0, z2)
+		if not _far_from(_tree_positions, p2, 3.0):
+			continue
+		_spawn_tree(p2, 100 + seed_counter, rng.randf_range(0.85, 1.25))
+		seed_counter += 1
+		extra += 1
+
+	# 石头
+	var rocks := 0
+	var tries3 := 0
+	while rocks < 22 and tries3 < 500:
+		tries3 += 1
+		var x3 := rng.randf_range(-38.0, 38.0)
+		var z3 := rng.randf_range(-38.0, 30.0)
+		if _in_clearing(x3, z3) or _in_shack_zone(x3, z3):
+			continue
+		var p3 := Vector3(x3, 0.0, z3)
+		if not _far_from(_tree_positions, p3, 2.2) or not _far_from(_rock_positions, p3, 3.0):
+			continue
+		if _dist_to_road(Vector2(x3, z3)) < 3.0:
+			continue
+		_spawn_rock(p3, 500 + rocks, rng.randf_range(0.75, 1.35))
+		rocks += 1
+
+	# 演示用：正前方的树 + 右前方的石
+	tree_demo = _spawn_tree(Vector3(1.6, 0.0, -7.6), 701, 1.0)
+	rock_demo = _spawn_rock(Vector3(7.0, 0.0, -5.4), 702, 1.0)
+
+
+# —————————————————— 玩家 / 镜头 / HUD ——————————————————
+
+func _spawn_player() -> void:
+	player = Player3D.new()
+	player.name = "Player"
+	add_child(player)
+	player.global_position = Vector3(0.0, 0.0, 0.0)
+	player.rotation.y = 0.0
+	player.yaw = 0.0
+	_cam_pos = player.global_position + CAM_OFFSET
+	if not demo_mode:
+		player.demo_control = true   # 非演示时不接管控制，这里只是占位；下面改回 false
+		player.demo_control = false
+
+
+func _build_camera() -> void:
+	cam = Camera3D.new()
+	cam.name = "Camera"
+	cam.fov = 40.0
+	cam.near = 0.5
+	cam.far = 140.0
+	add_child(cam)
+	cam.global_position = _cam_pos
+	cam.look_at(player.global_position + Vector3(0.0, CAM_LOOK_Y, 0.0), Vector3.UP)
+	cam.current = true
+
+
+func _build_hud() -> void:
+	hud = Hud3D.new()
+	hud.name = "Hud"
+	add_child(hud)
+	player.hp_changed.connect(_on_hp_changed)
+	player.inv_changed.connect(_on_inv_changed)
+	player.hurt.connect(_on_player_hurt)
+	hud.set_hp(player.hp, Player3D.MAX_HP)
+	hud.set_inv(player.inv)
+
+
+func _on_hp_changed(h: float, m: float) -> void:
+	hud.set_hp(h, m)
+
+
+func _on_inv_changed(inv: Dictionary) -> void:
+	hud.set_inv(inv)
+
+
+func _on_player_hurt() -> void:
+	hud.flash_hurt()
+	_shake = 1.0
+
+
+func _on_collected(kind: String, amount: int, pos: Vector3) -> void:
+	if player == null:
+		return
+	player.add_item(kind, amount)
+	var label := "+%d 木材" % amount if kind == "wood" else "+%d 石头" % amount
+	FX3D.spawn_number(self, pos, label, Color(0.86, 0.95, 0.66), hud.font, 58)
+
+
+func spawn_zombie(kind: String, pos: Vector3, force_chase: bool = false) -> Zombie3D:
+	var z := Zombie3D.new()
+	z.force_chase = force_chase
+	z.setup(kind, pos, player)
+	add_child(z)
+	z.global_position = Vector3(pos.x, 0.0, pos.z)
+	z.died.connect(_on_zombie_died)
+	return z
+
+
+func _on_zombie_died(_z: Zombie3D) -> void:
+	kills += 1
+	if hud != null:
+		hud.set_kills(kills)
+	_shake = maxf(_shake, 0.5)
+
+
+func _update_occlusion() -> void:
+	# 玩家走到树后面（树在屏幕上方、挡住角色）时，让树冠临时半透明
+	for t in _trees:
+		if t == null or not is_instance_valid(t):
+			continue
+		if t.dead:
+			t.set_opacity(1.0)
+			continue
+		var dz: float = t.global_position.z - player.global_position.z
+		var dx: float = absf(t.global_position.x - player.global_position.x)
+		var occl: bool = dz < -0.6 and dz > -4.6 and dx < 2.3
+		t.set_opacity(0.36 if occl else 1.0)
+
+
+func _process(delta: float) -> void:
+	_time += delta
+	if player != null:
+		_update_occlusion()
+	if cam != null and player != null:
+		var target := player.global_position + CAM_OFFSET
+		_cam_pos = _cam_pos.lerp(target, 1.0 - exp(-7.5 * delta))
+		cam.global_position = _cam_pos
+		cam.look_at(player.global_position + Vector3(0.0, CAM_LOOK_Y, 0.0), Vector3.UP)
+		if _shake > 0.0:
+			_shake = maxf(0.0, _shake - delta * 4.0)
+			cam.h_offset = sin(_time * 61.0) * 0.18 * _shake
+			cam.v_offset = sin(_time * 53.0 + 1.3) * 0.16 * _shake
+		else:
+			cam.h_offset = 0.0
+			cam.v_offset = 0.0

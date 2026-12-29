@@ -1,0 +1,31 @@
+; Engine configuration file.
+; 《废土孤影》3D 原型 —— 俯视角末日生存
+; Godot 4.3 / GL Compatibility
+
+config_version=5
+
+[application]
+
+config/name="废土孤影 3D 原型"
+config/description="俯视角 3D 末日生存原型：程序化低模角色，第一章试验场。"
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.3", "GL Compatibility")
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/energy_saving/keep_screen_on=true
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.05, 0.06, 0.05, 1)
+anti_aliasing/quality/msaa_3d=1
+lights_and_shadows/directional_shadow/size=2048
+lights_and_shadows/directional_shadow/soft_shadow_filter_quality=2
+
+[physics]
+
+common/physics_ticks_per_second=60

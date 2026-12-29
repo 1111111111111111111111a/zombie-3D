@@ -1,0 +1,204 @@
+class_name Zombie3D
+extends CharacterBody3D
+## 3D 原型丧尸：蹒跚游荡 / 发现玩家后追击 / 近身前摇后挥抓 / 被打倒后倒地淡出。
+
+signal died(z: Zombie3D)
+
+const ATK_DUR := 0.62
+const ATK_HIT_AT := 0.30
+const ATK_CD := 0.95
+
+var kind := "walker"   # walker / brute
+var hp := 100.0
+var max_hp := 100.0
+var speed := 1.9
+var dmg := 8.0
+var scale_f := 1.0
+var aggro_range := 12.0
+var attack_range := 1.55
+
+var dead := false
+var state := "idle"
+var yaw := 0.0
+var facing := Vector3(0.0, 0.0, -1.0)
+var home := Vector3.ZERO
+var force_chase := false
+var player: Node3D = null
+var model: Humanoid
+
+var _swing_t := -1.0
+var _swing_hit := false
+var _atk_cd := 0.0
+var _dead_t := 0.0
+var _knock := Vector3.ZERO
+var _wander_t := 0.0
+var _wander_target := Vector3.ZERO
+var _bar: MeshInstance3D
+var _bar_mat: ShaderMaterial
+var _rng := RandomNumberGenerator.new()
+
+
+func setup(k: String, pos: Vector3, player_ref: Node3D) -> void:
+	kind = k
+	player = player_ref
+	home = pos
+	_rng.seed = hash(k) + int(pos.x * 13.0) + int(pos.z * 7.0) + 99
+	if k == "brute":
+		max_hp = 320.0
+		speed = 1.35
+		dmg = 12.0
+		scale_f = 1.32
+		aggro_range = 14.0
+		attack_range = 1.95
+	else:
+		max_hp = 100.0
+		speed = 1.9
+		dmg = 8.0
+		scale_f = 1.0
+		aggro_range = 12.0
+		attack_range = 1.55
+	hp = max_hp
+
+	position = pos
+	collision_layer = 4
+	collision_mask = 1
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.36 * scale_f
+	cap.height = 1.7 * scale_f
+	var cs := CollisionShape3D.new()
+	cs.shape = cap
+	cs.position = Vector3(0.0, 0.85 * scale_f, 0.0)
+	add_child(cs)
+
+	model = Humanoid.new()
+	model.name = "Model"
+	add_child(model)
+	model.build(k)
+	model.scale = Vector3.ONE * scale_f
+
+	_bar = MeshInstance3D.new()
+	var q := QuadMesh.new()
+	q.size = Vector2(1.05, 0.12)
+	_bar.mesh = q
+	_bar_mat = ShaderMaterial.new()
+	_bar_mat.shader = load("res://shaders/hp_bar3d.gdshader")
+	_bar_mat.set_shader_parameter("ratio", 1.0)
+	_bar.material_override = _bar_mat
+	_bar.position = Vector3(0.0, 2.16 * scale_f, 0.0)
+	_bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_bar)
+
+	add_to_group("zombies")
+	_wander_t = _rng.randf_range(1.5, 4.0)
+	_wander_target = home
+	rotation.y = _rng.randf_range(0.0, TAU)
+
+
+func _physics_process(delta: float) -> void:
+	if dead:
+		_dead_t += delta
+		if _dead_t > 3.4:
+			var a := 1.0 - clampf((_dead_t - 3.4) / 1.1, 0.0, 1.0)
+			model.set_alpha(a)
+			if _dead_t > 4.6:
+				queue_free()
+		return
+	if player == null or not is_instance_valid(player):
+		return
+
+	_atk_cd = maxf(0.0, _atk_cd - delta)
+	var to_p: Vector3 = player.global_position - global_position
+	to_p.y = 0.0
+	var dist := to_p.length()
+	var mv := Vector3.ZERO
+
+	if _swing_t >= 0.0:
+		_swing_t -= delta
+		_face_dir(to_p, delta, 20.0)
+		if not _swing_hit and _swing_t <= ATK_DUR - ATK_HIT_AT:
+			_swing_hit = true
+			if dist <= attack_range + 0.6:
+				player.take_damage(dmg)
+		if _swing_t < 0.0:
+			_swing_t = -1.0
+			_atk_cd = ATK_CD
+	else:
+		if state == "idle":
+			if dist < aggro_range or force_chase:
+				state = "chase"
+			else:
+				mv = _wander(delta)
+		if state == "chase":
+			if dist > aggro_range * 1.9 and not force_chase:
+				state = "idle"
+			elif dist <= attack_range:
+				# 到攻击距离就站住（冷却没好也不往玩家身上叠）
+				_face_dir(to_p, delta, 16.0)
+				if _atk_cd <= 0.0:
+					_swing_t = ATK_DUR
+					_swing_hit = false
+					model.play_attack(ATK_DUR)
+					_face_dir(to_p, delta, 30.0)
+			else:
+				mv = to_p.normalized()
+				_face_dir(to_p, delta, 10.0)
+
+	var want_run := 1.0 if mv.length() > 0.1 else 0.0
+	model.run_ratio = move_toward(model.run_ratio, want_run, delta * 5.0)
+	velocity.x = mv.x * speed + _knock.x
+	velocity.z = mv.z * speed + _knock.z
+	velocity.y = 0.0
+	_knock = _knock.move_toward(Vector3.ZERO, 16.0 * delta)
+	move_and_slide()
+	global_position.y = 0.0
+	rotation.y = yaw
+	facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
+
+
+func _face_dir(to: Vector3, delta: float, spd: float) -> void:
+	if to.length() > 0.01:
+		var tyaw := atan2(-to.x, -to.z)
+		yaw = lerp_angle(yaw, tyaw, 1.0 - exp(-spd * delta))
+
+
+func _wander(delta: float) -> Vector3:
+	_wander_t -= delta
+	if _wander_t <= 0.0:
+		_wander_t = _rng.randf_range(2.5, 5.0)
+		var ang := _rng.randf_range(0.0, TAU)
+		_wander_target = home + Vector3(cos(ang), 0.0, sin(ang)) * _rng.randf_range(1.0, 3.5)
+	var to := _wander_target - global_position
+	to.y = 0.0
+	if to.length() > 0.35:
+		_face_dir(to, delta, 4.0)
+		return to.normalized() * 0.42
+	return Vector3.ZERO
+
+
+func take_damage(amount: float, dir: Vector3, _from: Node3D = null) -> void:
+	if dead:
+		return
+	hp -= amount
+	_knock += dir.normalized() * (3.6 if kind != "brute" else 1.1)
+	model.play_hit()
+	_bar_mat.set_shader_parameter("ratio", clampf(hp / max_hp, 0.0, 1.0))
+	if state == "idle":
+		state = "chase"
+	var d := dir.normalized()
+	var hit_pos := global_position + Vector3(0.0, 1.3 * scale_f, 0.0) + d * 0.28
+	FX3D.burst(get_parent(), hit_pos, Color(0.50, 0.05, 0.04), 13, 3.6, 0.048, 0.40, -16.0, Vector3(0.0, 0.8, 0.0) + d * 0.4, 65.0)
+	FX3D.burst(get_parent(), hit_pos, Color(0.95, 0.78, 0.45), 5, 3.6, 0.04, 0.22, -14.0, Vector3(0.0, 0.8, 0.0) + d * 0.4, 72.0)
+	FX3D.spawn_number(get_parent(), global_position + Vector3(0.0, 2.25 * scale_f, 0.0), str(int(round(amount))), Color(1.0, 0.93, 0.55), null, 72)
+	if hp <= 0.0:
+		_die(d)
+
+
+func _die(d: Vector3) -> void:
+	dead = true
+	state = "dead"
+	collision_layer = 0
+	collision_mask = 0
+	model.die()
+	_bar.visible = false
+	FX3D.burst(get_parent(), global_position + Vector3(0.0, 1.1, 0.0), Color(0.5, 0.06, 0.05), 26, 5.0, 0.08, 0.6, -14.0, Vector3.UP, 90.0)
+	died.emit(self)
