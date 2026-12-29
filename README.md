@@ -31,10 +31,12 @@ xvfb-run -a -s "-screen 0 1280x720x24" godot --path . --rendering-driver opengl3
 - `docs/chop_top_v0.17.mp4` + `docs/chop_cycle_v0.17.png`：**俯视角实操镜头**砍树挥斧节奏（3.4s / 截取 3 刀，正式游戏镜头 + HUD，`--topgather`）；png 是单刀 24 帧逐帧（86–109）：斧头从右侧抬起 → 在右肩上方稳住（94–97 蓄住）→ 急劈 + 月牙刃光 + 木屑（98–100）→ 抽斧回准备姿
 - `docs/cloth_top_v0.17.mp4`：**俯视角实操镜头**服装加厚后的实机录屏（14.3s，正式游戏镜头 + HUD，`--topidle`→`--topmove`→`--topgather`）：待机 2.3s → 走/跑 6s → 走到树前举斧砍树 6s
 - `docs/run_arm_full_v0.17.mp4` + `docs/run_arm_zoom_v0.17.mp4`：**俯视角实操镜头**跑步摆臂收敛后的实机录屏（5.0s，正式游戏镜头 + HUD，`--topmove` 抽两段起跑帧 146–215 / 294–372）；zoom 版是把人物区域裁出放大 3 倍便于看手臂与对侧腿的同步节奏（步频 14.8 rad/s、一拍约 13 帧，摆幅较原版收约三成）；**跑时埋头**：原来头靠 `-lean*0.35` 把前倾的躯干一直抬平，俯视角下像平着头跑 → 加 `RUN_HEAD_DOWN = 0.16 rad`（约 9°，随 `run_k` 只在跑起来时叠加、走/站不变），跑动时下巴收一点、头顶发旋更明显
+- `docs/gather_top_v0.17.mp4`：**俯视角实操镜头**当前版本的砍树+挖矿全流程（15.0s，正式游戏镜头 + HUD，`--topgather`）：走近树举斧蓄力竖劈 ×3 砍倒 → 走近石头竖挖 2 下 → 走开打断（进度保留 50%）→ 回来挖到石头崩裂掉矿 → 拾取
+- `docs/crouch_top_v0.17.mp4` + `docs/crouch_zoom_v0.17.mp4`：**俯视角实操镜头**下蹲与蹲走的实机录屏（10.0s，正式游戏镜头 + HUD，新增 `--topcrouch`）：站 1.2s → 下蹲并蹲姿待机 2.4s → 蹲走直行 2.6s → 蹲着左斜切 0.7s → 右斜切 0.7s → 直行 0.8s → 停步起身 1.4s；zoom 版是把人物区域裁出放大 3 倍
 - `docs/idle_top_v0.15.mp4`：**俯视角实操镜头**待机演示（7.7s，正式游戏镜头 + HUD，`--topidle`）：原地站立看新的「不僵硬但不明显」待机微动（呼吸 ±0.6° / 身体 ±3mm、5.4s 一次重心微晃 ±1.2cm；背包负重前倾 + 微屈膝）
 - v0.14 的 docs 视频（move_top / move / showcase / gather / demo）已被本版新文档替换，可从 git 历史里看
 
-> 看步态可直接跳段：`godot --path . -- --showcase --gait`（从走/跑跟拍段 8s 处开始）；看蹲伏：`--showcase --crouch`（从 12s 蹲下开始）；看采集动作细节：`--showcase --gather`（近景侧拍，内部预览用）；俯视角实操演示：移动 `godot --path . -- --topmove`、采集 `godot --path . -- --topgather`、待机 `godot --path . -- --topidle`
+> 看步态可直接跳段：`godot --path . -- --showcase --gait`（从走/跑跟拍段 8s 处开始）；看蹲伏：`--showcase --crouch`（从 12s 蹲下开始）；看采集动作细节：`--showcase --gather`（近景侧拍，内部预览用）；俯视角实操演示：移动 `godot --path . -- --topmove`、采集 `godot --path . -- --topgather`、待机 `godot --path . -- --topidle`、下蹲/蹲走 `godot --path . -- --topcrouch`
 
 ## 主角建模（v0.15）
 
