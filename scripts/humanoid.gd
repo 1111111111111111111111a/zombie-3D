@@ -1097,8 +1097,15 @@ func _process(delta: float) -> void:
 		var fr_walk := 0.40 + 0.16 * (0.5 + 0.5 * s_r)
 		var fr_run := 0.90 + 0.16 * s_r
 		f_r = lerpf(0.40, lerpf(fr_walk, fr_run, run_k), walk_k)
-		z_l = -0.10 - walk_k * (0.04 + 0.05 * run_k) - 0.03 * run_k * walk_k * maxf(0.0, s_l) + sin(TAU * (u - 0.04)) * 0.075 * walk_k * TOPDOWN_AMP * fwdc
-		z_r = 0.12 + walk_k * (0.04 + 0.04 * run_k) + sin(TAU * (u + 0.02)) * 0.065 * walk_k * TOPDOWN_AMP * fwdc
+		# 走/跑时手臂收回到身体两侧（v0.15 修）：待机略外张（z_l -0.10 / z_r +0.12）一旦叠上步态里
+		# 外展 + TOPDOWN_AMP，肘会甩到离躯干 7cm 外（从背面看两手外扩像企鹅）。走/跑时肘贴肋侧，
+		# 前摆时略往身前内侧收一点、后摆时只留很小一点外展，横向幅度不再随脚步放大
+		var sl_e := s_l * fwdc
+		var sr_e := s_r * fwdc
+		var z_l_move := -0.06 + 0.02 * run_k + 0.035 * maxf(0.0, sl_e) + 0.012 * maxf(0.0, -sl_e)
+		var z_r_move := 0.07 - 0.02 * run_k - 0.035 * maxf(0.0, sr_e) - 0.012 * maxf(0.0, -sr_e)
+		z_l = lerpf(-0.10, z_l_move, walk_k)
+		z_r = lerpf(0.12, z_r_move, walk_k)
 		# 两腿略分开（跑步更外张）
 		leg_l_z = -(0.015 + 0.04 * run_k) * walk_k
 		leg_r_z = (0.015 + 0.04 * run_k) * walk_k
