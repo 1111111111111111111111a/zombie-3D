@@ -456,18 +456,22 @@ func _update_occlusion() -> void:
 
 
 func _run_showcase(delta: float) -> void:
-	# 主角模型展示：镜头贴身绕圈 + 定时挥砍
+	# 主角模型展示：前 4 秒脸部/上半身特写慢转，之后全身环绕 + 定时挥砍
 	_showcase_t += delta
-	var ang := _showcase_t * 0.62 + 0.55
-	var dist := 4.1
-	var target := player.global_position + Vector3(0.0, 1.02, 0.0)
-	cam.global_position = target + Vector3(sin(ang) * dist, 1.15, cos(ang) * dist)
+	var t := _showcase_t
+	var bust := 1.0 - smoothstep(3.5, 4.3, t)
+	var ang := PI - 0.75 + 0.38 * minf(t, 4.0) + 0.62 * maxf(t - 4.0, 0.0)
+	var dist := lerpf(4.1, 0.80, bust)
+	var target_y := lerpf(1.02, 1.70, bust)
+	var cam_y := lerpf(1.15, 0.18, bust)
+	var target := player.global_position + Vector3(0.0, target_y, 0.0)
+	cam.global_position = target + Vector3(sin(ang) * dist, cam_y, cos(ang) * dist)
 	cam.look_at(target, Vector3.UP)
-	_showcase_atk -= delta
-	if _showcase_atk <= 0.0:
-		_showcase_atk = 1.75
-		player.try_attack()
-
+	if t > 4.3:
+		_showcase_atk -= delta
+		if _showcase_atk <= 0.0:
+			_showcase_atk = 1.75
+			player.try_attack()
 
 func _process(delta: float) -> void:
 	_time += delta
