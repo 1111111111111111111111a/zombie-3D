@@ -262,14 +262,28 @@ func _build_player(p: Dictionary) -> void:
 		Vector4(0.0, 0.0, -0.050, 0.0),
 	], 12), p["sleeve_light"])
 	_smooth(fore_r, ModelKit.bone(0.052, 0.042, 0.22, 12), p["skin"])
-	_smooth(fore_r, ModelKit.ellipsoid(0.042, 0.055, 0.050, Vector3(0.0, -0.262, -0.008), 6, 12), p["skin"])
-	_smooth(fore_r, ModelKit.ellipsoid(0.020, 0.032, 0.024, Vector3(-0.042, -0.245, -0.030), 5, 8), p["skin"])
 	var hand_r := _node(fore_r, Vector3(0.0, -0.262, 0.0))
 	# v0.17 拿刀修正：刀柄原点就在拳头正中（原来在拳下 5cm，拳头握在柄中段、刀刃前还露一截光柄，像刀插在棍子上）；
 	# 刀身和手/前臂平行（GRIP_HOLD = 零旋转）：拳头握在护手/柄根处，刀身顺着前臂往下垂，随手臂抬起/摆动
 	weapon = _node(hand_r, Vector3.ZERO)
 	# ZYX：先绕刀身长轴(pitch/y)把刀面转平，再在水平面内偏转刀尖(z)——横砍时刀身能斜着切进树干
 	weapon.rotation_order = EULER_ORDER_ZYX
+	# v0.17 握拳重做：手不再是一个贴在腕上的椭球，而是「手背在 +X 外侧、四指从外侧绕到 -Z 前方再扣到掌心 -X 侧、拇指从 +Z 后侧反扣」的握拳，
+	# 挂在 weapon 上随刀一起转——刀柄始终被四指+拇指环握住，怎么摆腕都是「握着刀」而不是「刀贴在手上」。
+	_smooth(weapon, ModelKit.ellipsoid(0.030, 0.048, 0.040, Vector3(0.050, 0.004, 0.0), 6, 12), p["skin"])    # 手背/掌块
+	_smooth(weapon, ModelKit.ellipsoid(0.030, 0.038, 0.036, Vector3(0.018, 0.004, 0.0), 6, 12), p["skin"])    # 腕
+	var f_ys := [0.050, 0.020, -0.010, -0.040]
+	var f_rs := [0.0105, 0.0118, 0.0122, 0.0115]
+	for fi in 4:
+		var fy: float = f_ys[fi]
+		var frad: float = f_rs[fi]
+		var fk := Vector3(0.058, fy, -0.014)
+		var fm := Vector3(0.030, fy, -0.046)
+		var ft := Vector3(-0.026, fy, -0.040)
+		_fseg(weapon, fk, fm, frad, frad * 0.95, p["skin"])
+		_fseg(weapon, fm, ft, frad * 0.95, frad * 0.82, p["skin"])
+	_fseg(weapon, Vector3(0.052, -0.036, 0.022), Vector3(0.032, -0.050, 0.046), 0.0125, 0.0118, p["skin"])
+	_fseg(weapon, Vector3(0.032, -0.050, 0.046), Vector3(0.002, -0.048, 0.052), 0.0115, 0.010, p["skin"])
 	_cbox(weapon, Vector3(0.054, 0.055, 0.078), Vector3(0.0, 0.135, 0.0), p["grip"], 0.015)
 	_cbox(weapon, Vector3(0.05, 0.21, 0.058), Vector3(0.0, 0.025, 0.0), p["grip"], 0.018)
 	for gy in [-0.03, 0.03, 0.09]:
@@ -1138,6 +1152,15 @@ func _node(parent: Node3D, pos: Vector3) -> Node3D:
 	n.position = pos
 	parent.add_child(n)
 	return n
+
+
+func _fseg(parent: Node3D, p0: Vector3, p1: Vector3, r0: float, r1: float, col: Color) -> void:
+	var d := p1 - p0
+	var ln := d.length()
+	if ln < 0.001:
+		return
+	var n := _smooth(parent, ModelKit.bone(r0, r1, ln, 8), col, (p0 + p1) * 0.5)
+	n.basis = Basis(Quaternion(Vector3(0, 1, 0), d / ln))
 
 
 func _mat(col: Color, rough: float = 0.92, metallic: float = 0.0, emission: Color = Color(0, 0, 0)) -> StandardMaterial3D:
