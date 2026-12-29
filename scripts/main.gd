@@ -39,6 +39,11 @@ var _topcrouch_t := 0.0
 var topslash_mode := false    # v0.17 俯视角挥砍演示（--topslash）：正式镜头 + HUD，原地朝左前下方连挥 3 刀，看战斗挥砍的动作与刀光
 var _topslash_t := 0.0
 var _topslash_swung := 0
+var zomdemo_mode := false   # v0.19 怪物建模展示（--zomdemo）：无 HUD，镜头绕走尸/冲撞者近景扫一圈 + 挥抓动作
+var _zomdemo_t := 0.0
+var _zom_w: Zombie3D = null
+var _zom_b: Zombie3D = null
+var _zom_atk := 0
 var topkick_mode := false    # v0.18 俯视角踢击演示（--topkick）：正式镜头 + HUD，跑向丧尸 → 蹬踢 → 后空翻落地退两步 → 丧尸趔趄退两步
 var _topkick_t := 0.0
 var _topkick_z: Zombie3D = null
@@ -80,6 +85,7 @@ func _ready() -> void:
 	topcrouch_mode = "--topcrouch" in OS.get_cmdline_user_args()
 	topslash_mode = "--topslash" in OS.get_cmdline_user_args()
 	topkick_mode = "--topkick" in OS.get_cmdline_user_args()
+	zomdemo_mode = "--zomdemo" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
 	_build_grass()
@@ -89,8 +95,29 @@ func _ready() -> void:
 	if topkick_mode:
 		# 沿土路往西 4.6m 处放一只普通游荡丧尸（不强制追击，玩家跑过去它才察觉）
 		_topkick_z = spawn_zombie("walker", Vector3(-4.49, 0.0, -1.01), false)
+	if zomdemo_mode:
+		player.demo_control = true
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+		player.global_position = Vector3(0.0, 0.0, 12.0)
+		_zom_w = spawn_zombie("walker", Vector3(-0.78, 0.0, -1.55), false)
+		_zom_b = spawn_zombie("brute", Vector3(1.05, 0.0, -2.10), false)
+		if _zom_w != null:
+			_zom_w.player = null
+			_zom_w.yaw = PI + 0.12
+			_zom_w.rotation.y = _zom_w.yaw
+			if _zom_w._bar != null:
+				_zom_w._bar.visible = false
+		if _zom_b != null:
+			_zom_b.player = null
+			_zom_b.yaw = PI - 0.25
+			_zom_b.rotation.y = _zom_b.yaw
+			if _zom_b._bar != null:
+				_zom_b._bar.visible = false
 	_build_camera()
 	_build_hud()
+	if zomdemo_mode:
+		hud.visible = false
 	if not showcase_mode:
 		_sfx_pick = AudioStreamPlayer.new()
 		_sfx_pick.stream = load("res://assets/audio/pickup.wav")
@@ -594,6 +621,38 @@ func _run_showcase(delta: float) -> void:
 			player.try_attack()
 
 
+# v0.19 怪物建模展示（--zomdemo）：0–4.5s 绕走尸近景 3/4 正面扫到侧面（中途挥抓一下）→ 4.5–9.0s 绕冲撞者仰拍式环绕
+func _run_zomdemo(delta: float) -> void:
+	_zomdemo_t += delta
+	var t := _zomdemo_t
+	var w_on := t < 4.5
+	var target: Vector3
+	var dist: float
+	var cam_y: float
+	var ang: float
+	if w_on:
+		target = _zom_w.global_position + Vector3(0.0, 1.02, 0.0)
+		dist = 2.25
+		cam_y = lerpf(0.30, 0.85, clampf((t - 1.5) / 3.0, 0.0, 1.0))
+		ang = -0.60 + lerpf(0.0, 1.70, clampf(t / 4.5, 0.0, 1.0))
+		if _zom_atk == 0 and t > 1.9:
+			_zom_atk = 1
+			_zom_w.model.play_attack(0.62)
+		if _zom_atk == 1 and t > 3.2:
+			_zom_atk = 2
+			_zom_w.model.play_attack(0.62)
+	else:
+		target = _zom_b.global_position + Vector3(0.0, 1.45, 0.0)
+		dist = 3.75
+		cam_y = lerpf(0.35, 1.05, clampf((t - 5.5) / 3.5, 0.0, 1.0))
+		ang = -0.60 + lerpf(0.0, 1.60, clampf((t - 4.5) / 4.5, 0.0, 1.0))
+		if _zom_atk == 2 and t > 6.1:
+			_zom_atk = 3
+			_zom_b.model.play_attack(0.62)
+	cam.global_position = target + Vector3(sin(ang) * dist * cos(cam_y * 0.35), cam_y, cos(ang) * dist * cos(cam_y * 0.35))
+	cam.look_at(target, Vector3.UP)
+
+
 func _run_faceshot(delta: float) -> void:
 	# 调试用：正脸 3/4 近景慢扫（看脸部几何/布线）
 	_face_t += delta
@@ -891,6 +950,9 @@ func _process(delta: float) -> void:
 		return
 	if hairshot_mode and cam != null and player != null:
 		_run_hairshot(delta)
+		return
+	if zomdemo_mode and cam != null and _zom_w != null:
+		_run_zomdemo(delta)
 		return
 	if topmove_mode and cam != null and player != null:
 		_run_topmove(delta)
