@@ -172,6 +172,99 @@ static func _arc_tri(st: SurfaceTool, a: Vector3, b: Vector3, c: Vector3, ca: Co
 	st.set_color(cc); st.add_vertex(c)
 
 
+# —— 大块碎片（矿石崩裂）：几块多面体石块带旋转地飞散、落地即缩没 ——
+static func spawn_debris(parent: Node3D, pos: Vector3, col: Color, count: int = 6, size: float = 0.22, speed: float = 4.0) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	for i in count:
+		var mi := MeshInstance3D.new()
+		mi.mesh = faceted_sphere(size * _rng.randf_range(0.6, 1.05), 5, 3, 0.3)
+		var m := StandardMaterial3D.new()
+		m.albedo_color = col.darkened(_rng.randf_range(0.0, 0.18))
+		m.roughness = 0.98
+		m.vertex_color_use_as_albedo = true
+		mi.material_override = m
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		parent.add_child(mi)
+		var a := _rng.randf_range(0.0, TAU)
+		var sp := speed * _rng.randf_range(0.55, 1.15)
+		var v := Vector3(cos(a) * sp, _rng.randf_range(2.6, 4.6), sin(a) * sp)
+		var p0 := pos + Vector3(cos(a) * 0.15, _rng.randf_range(-0.1, 0.25), sin(a) * 0.15)
+		var dur := _rng.randf_range(0.55, 0.8)
+		var spin := Vector3(_rng.randf_range(-7.0, 7.0), _rng.randf_range(-7.0, 7.0), _rng.randf_range(-7.0, 7.0))
+		var r0 := mi.rotation
+		var tw := mi.create_tween()
+		tw.set_parallel(true)
+		tw.tween_method(func(k: float):
+			var g := 11.0
+			var p := p0 + v * (dur * k)
+			p.y = maxf(0.05, p0.y + v.y * (dur * k) - 0.5 * g * pow(dur * k, 2.0))
+			mi.global_position = p
+		, 0.0, 1.0, dur)
+		tw.tween_property(mi, "rotation", r0 + spin * dur, dur)
+		tw.chain().tween_interval(0.05)
+		tw.chain().tween_property(mi, "scale", Vector3.ONE * 0.01, 0.18)
+		tw.chain().tween_callback(mi.queue_free)
+
+
+# —— 掉落物（木材 / 石头 / 稀有矿）：先从目标处弹出到地面，停一下再飞向角色，到达时回调（入包+飘字） ——
+static func spawn_pickup(parent: Node3D, from: Vector3, target: Node3D, kind: String, delay: float, on_arrive: Callable) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	var mi := MeshInstance3D.new()
+	var mat := StandardMaterial3D.new()
+	mat.roughness = 0.92
+	if kind == "wood":
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.34, 0.10, 0.10)
+		mi.mesh = bm
+		mat.albedo_color = Color(0.52, 0.36, 0.20)
+	elif kind == "crystal":
+		var pm := PrismMesh.new()
+		pm.size = Vector3(0.16, 0.24, 0.14)
+		mi.mesh = pm
+		mat.albedo_color = Color(0.50, 0.86, 0.95)
+		mat.emission_enabled = true
+		mat.emission = Color(0.30, 0.72, 0.90)
+		mat.emission_energy_multiplier = 1.4
+		mat.roughness = 0.35
+	else:
+		mi.mesh = faceted_sphere(0.12, 5, 3, 0.28)
+		mat.albedo_color = Color(0.56, 0.56, 0.54)
+		mat.vertex_color_use_as_albedo = true
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	mi.global_position = from
+	mi.rotation = Vector3(_rng.randf_range(-0.6, 0.6), _rng.randf_range(0.0, TAU), _rng.randf_range(-0.6, 0.6))
+	var ang := _rng.randf_range(0.0, TAU)
+	var rr := _rng.randf_range(0.40, 0.95)
+	var land := Vector3(from.x + cos(ang) * rr, 0.14, from.z + sin(ang) * rr)
+	var tw := mi.create_tween()
+	# 弹出（抛物线到落点）
+	tw.tween_method(func(k: float):
+		var p := from.lerp(land, k)
+		p.y = lerpf(from.y, land.y, k) + sin(k * PI) * 0.55
+		mi.global_position = p
+		mi.rotation.x += 0.22
+	, 0.0, 1.0, 0.36).set_delay(delay)
+	tw.tween_interval(0.16)
+	# 飞向角色（被拾取）
+	tw.tween_method(func(k: float):
+		var dst := land
+		if target != null and is_instance_valid(target):
+			dst = target.global_position + Vector3(0.0, 1.0, 0.0)
+		var p2 := land.lerp(dst, k)
+		p2.y += sin(k * PI) * 0.30
+		mi.global_position = p2
+		mi.scale = Vector3.ONE * (1.0 - 0.55 * k)
+	, 0.0, 1.0, 0.24)
+	tw.tween_callback(func():
+		if on_arrive.is_valid():
+			on_arrive.call()
+		mi.queue_free())
+
+
 # —— 3D 飘字（伤害数字 / 拾取提示）——
 static func spawn_number(parent: Node3D, pos: Vector3, text: String, col: Color = Color(1.0, 0.93, 0.55), font: Font = null, fsize: int = 64) -> void:
 	if parent == null or not is_instance_valid(parent):

@@ -513,79 +513,84 @@ const POSE_IDLE := {
 	"ll": 0.035, "sl": 0.0, "lr": -0.025, "sr": 0.0,
 	"wp": Vector3.ZERO, "rx": 0.0, "ftl": 0.0, "ftr": 0.0, "hx": 0.0,
 }
-# 砍树：侧身把柴刀收到右后（刀面转平）→ 拧腰带动右臂横扫过身前，在 p=0.50 砍进树干 → 向左收势 → 回位
+# 双手握刀（v0.15）：采集动作不再直接给手臂角度，而是给“右手握点 grip + 刀尖朝向 tip + 刀面法线 flat”（都在 torso 局部，
+# 刀柄朝上 = -tip），由 _twohand_ik 每帧反解右臂，再让左手贴到刀柄握点 GRIP_L 上。
+const GRIP_IDLE := Vector3(0.268, 0.174, -0.149)
+const TIP_IDLE := Vector3(0.110, -0.871, -0.479)
+const FLAT_IDLE := Vector3(0.993, 0.119, 0.012)
+const POSE_IDLE_2H := {
+	"grip": GRIP_IDLE, "tip": TIP_IDLE, "flat": FLAT_IDLE,
+	"twist": 0.0, "lean": 0.0, "roll": 0.0,
+	"ll": 0.035, "sl": 0.0, "lr": -0.025, "sr": 0.0,
+	"rx": 0.0, "ftl": 0.0, "ftr": 0.0, "hx": 0.0,
+}
+# 砍树（双手横砍）：侧身把柴刀双手收到右腰侧放平（刀尖朝右前）→ 拧腰带动双臂横扫过身前，在 p=0.50 砍进树干 → 向左收势 → 回位
 const CHOP_KEYS := [
-	[0.00, POSE_IDLE, "s"],
+	[0.00, POSE_IDLE_2H, "s"],
 	[0.34, {
-		# 蓄势：身子向右拧（右肩在后）、重心压到右后腿、柴刀收到右肩侧放平（刀尖朝右后、刀面水平）
-		"ar": Vector3(1.35, -1.15, 0.10), "fr": 0.60,
-		"al": Vector3(0.85, 0.15, -0.35), "fl": 0.75,
+		# 蓄势：身子向右拧（右肩在后）、重心压到右后腿、双手把刀收到右腰侧放平（刀面水平、刀尖朝右前）
+		"grip": Vector3(0.23, 0.36, -0.25), "tip": Vector3(0.75, 0.21, -0.63), "flat": Vector3(-0.16, 0.98, 0.13),
 		"twist": -0.38, "lean": 0.03, "roll": 0.03,
 		"ll": 0.22, "sl": -0.26, "lr": -0.06, "sr": -0.20,
-		"wp": Vector3(0.0, 1.45, -0.15), "rx": 0.045, "ftl": 0.0, "ftr": -0.22, "hx": 0.0,
+		"rx": 0.045, "ftl": 0.0, "ftr": -0.22, "hx": 0.0,
 	}, "s"],
 	[0.43, {
-		# 出刀中段：拧腰把刀从右侧甩到身前（刀尖斜着带前）
-		"ar": Vector3(1.45, -0.78, 0.08), "fr": 0.50,
-		"al": Vector3(0.55, 0.10, -0.40), "fl": 0.70,
+		# 出刀中段：拧腰把双手和刀从右侧甩到身前（刀尖斜着带前）
+		"grip": Vector3(0.20, 0.43, -0.37), "tip": Vector3(0.49, 0.28, -0.82), "flat": Vector3(-0.15, 0.96, 0.24),
 		"twist": 0.05, "lean": -0.10, "roll": 0.0,
 		"ll": 0.27, "sl": -0.29, "lr": -0.08, "sr": -0.22,
-		"wp": Vector3(0.0, 1.45, -0.35), "rx": 0.0, "ftl": 0.0, "ftr": -0.25, "hx": 0.0,
+		"rx": 0.0, "ftl": 0.0, "ftr": -0.25, "hx": 0.0,
 	}, "in"],
 	[0.50, {
-		# 命中：拧腰把右肩送到前、右臂微屈横在身前，刀面放平、刀尖斜着切进身前的树干
-		"ar": Vector3(1.42, -0.52, 0.02), "fr": 0.32,
-		"al": Vector3(0.28, 0.05, -0.50), "fl": 0.85,
-		"twist": 0.55, "lean": -0.20, "roll": 0.0,
+		# 命中：拧腰把双手送到身前中线、刀面放平、刀尖横着切进身前的树干
+		"grip": Vector3(0.28, 0.44, -0.33), "tip": Vector3(0.43, 0.24, -0.87), "flat": Vector3(-0.11, 0.97, 0.21),
+		"twist": 0.50, "lean": -0.22, "roll": 0.0,
 		"ll": 0.30, "sl": -0.30, "lr": -0.10, "sr": -0.24,
-		"wp": Vector3(0.0, 1.45, -0.50), "rx": -0.03, "ftl": 0.0, "ftr": -0.28, "hx": 0.0,
+		"rx": -0.03, "ftl": 0.0, "ftr": -0.28, "hx": 0.0,
 	}, "in"],
 	[0.64, {
-		# 收势：刀继续扫到左前方，左臂往左后收住
-		"ar": Vector3(1.25, 0.15, 0.0), "fr": 0.70,
-		"al": Vector3(0.10, 0.0, -0.55), "fl": 1.00,
+		# 收势：刀继续扫到左前方，双手收到左腰前
+		"grip": Vector3(0.20, 0.45, -0.31), "tip": Vector3(0.24, 0.30, -0.92), "flat": Vector3(-0.08, 0.95, 0.29),
 		"twist": 0.72, "lean": -0.16, "roll": 0.0,
 		"ll": 0.30, "sl": -0.30, "lr": -0.10, "sr": -0.24,
-		"wp": Vector3(0.0, 1.45, 0.15), "rx": -0.04, "ftl": 0.0, "ftr": -0.28, "hx": 0.0,
+		"rx": -0.04, "ftl": 0.0, "ftr": -0.28, "hx": 0.0,
 	}, "out"],
-	[1.00, POSE_IDLE, "s"],
+	[1.00, POSE_IDLE_2H, "s"],
 ]
-# 挖矿：正对石头把柴刀举过头顶（略靠后）→ 上身前俯、屈膝、右臂直着向下劈到石头上（p=0.50）→ 顿一下 → 回位
+# 挖矿（双手竖挖）：正对石头双手把柴刀举过头顶（略靠后）→ 上身前俯、屈膝、双臂向下劈到石头上（p=0.50）→ 顿一下 → 回位
+const CHOP_DUR := 0.80
+const MINE_DUR := 0.60
 const MINE_KEYS := [
-	[0.00, POSE_IDLE, "s"],
+	[0.00, POSE_IDLE_2H, "s"],
 	[0.32, {
-		# 高举：刀举到头顶偏后，身子略后仰，左手前伸对石头
-		"ar": Vector3(3.05, -0.05, 0.20), "fr": 0.50,
-		"al": Vector3(0.95, 0.15, -0.30), "fl": 0.80,
+		# 高举：双手把刀举到头顶偏后，身子略后仰
+		"grip": Vector3(0.09, 0.80, -0.09), "tip": Vector3(0.17, 0.84, 0.51), "flat": Vector3(0.99, -0.14, -0.09),
 		"twist": -0.18, "lean": 0.16, "roll": 0.0,
 		"ll": 0.20, "sl": -0.14, "lr": -0.08, "sr": -0.10,
-		"wp": Vector3.ZERO, "rx": 0.02, "ftl": 0.0, "ftr": -0.12, "hx": -0.10,
+		"rx": 0.02, "ftl": 0.0, "ftr": -0.12, "hx": -0.10,
 	}, "s"],
 	[0.42, {
 		# 下劈中段
-		"ar": Vector3(2.05, -0.05, 0.12), "fr": 0.30,
-		"al": Vector3(0.80, 0.05, -0.30), "fl": 0.70,
-		"twist": -0.05, "lean": -0.18, "roll": 0.0,
+		"grip": Vector3(0.08, 0.62, -0.23), "tip": Vector3(0.00, 0.53, -0.85), "flat": Vector3(1.0, 0.0, 0.0),
+		"twist": -0.05, "lean": -0.20, "roll": 0.0,
 		"ll": 0.28, "sl": -0.26, "lr": -0.07, "sr": -0.18,
-		"wp": Vector3.ZERO, "rx": 0.0, "ftl": 0.0, "ftr": -0.22, "hx": -0.12,
+		"rx": 0.0, "ftl": 0.0, "ftr": -0.22, "hx": -0.12,
 	}, "in"],
 	[0.50, {
-		# 命中：腰往前折、双膝下压，右臂几乎伸直向下砸到石面
-		"ar": Vector3(1.18, -0.12, 0.04), "fr": 0.16,
-		"al": Vector3(-0.25, 0.0, -0.45), "fl": 0.70,
+		# 命中：腰往前折、双膝下压，双臂往下劈到石面
+		"grip": Vector3(0.09, 0.36, -0.38), "tip": Vector3(0.02, -0.12, -0.99), "flat": Vector3(1.0, 0.0, 0.0),
 		"twist": -0.05, "lean": -0.52, "roll": 0.0,
 		"ll": 0.36, "sl": -0.40, "lr": -0.06, "sr": -0.26,
-		"wp": Vector3.ZERO, "rx": -0.02, "ftl": 0.0, "ftr": -0.32, "hx": -0.12,
+		"rx": -0.02, "ftl": 0.0, "ftr": -0.32, "hx": -0.12,
 	}, "in"],
 	[0.60, {
-		# 砸实后的下沉：再压一点、手随惯性压低一点
-		"ar": Vector3(1.08, -0.12, 0.04), "fr": 0.22,
-		"al": Vector3(-0.35, 0.0, -0.45), "fl": 0.75,
+		# 砸实后的下沉：再压一点、双手随惯性压低一点
+		"grip": Vector3(0.10, 0.33, -0.36), "tip": Vector3(0.02, -0.15, -0.99), "flat": Vector3(1.0, 0.0, 0.0),
 		"twist": -0.05, "lean": -0.60, "roll": 0.0,
 		"ll": 0.40, "sl": -0.48, "lr": -0.04, "sr": -0.30,
-		"wp": Vector3.ZERO, "rx": -0.02, "ftl": 0.0, "ftr": -0.36, "hx": -0.14,
+		"rx": -0.02, "ftl": 0.0, "ftr": -0.36, "hx": -0.14,
 	}, "out"],
-	[1.00, POSE_IDLE, "s"],
+	[1.00, POSE_IDLE_2H, "s"],
 ]
 
 # 按时间取关键帧姿势（分段平滑插值；"in" = 加速砸下，"out" = 减速收势）
@@ -620,13 +625,19 @@ func _lerp_pose(a: Dictionary, b: Dictionary, t: float) -> Dictionary:
 	return r
 
 # 把采集姿势套到骨架：身体高度按“腿够地”自动反解（屈膝就自然压低，脚不悬空），脚掌自动摆平（后脚按 ftr 踮起）
-func _apply_action_pose(ps: Dictionary) -> void:
+# two_w：双手握刀的混合权重（0=单手待机姿势，1=完全贴柄），用于动作首尾跟待机姿势无缝对接
+func _apply_action_pose(ps: Dictionary, two_w: float = 0.0) -> void:
 	var ll: float = ps["ll"]; var sl: float = ps["sl"]
 	var lr: float = ps["lr"]; var sr: float = ps["sr"]
-	arm_r.rotation = ps["ar"]
-	fore_r.rotation.x = ps["fr"]
-	arm_l.rotation = ps["al"]
-	fore_l.rotation.x = ps["fl"]
+	if ps.has("grip"):
+		_apply_twohand(ps, two_w)
+	else:
+		arm_r.rotation = ps["ar"]
+		fore_r.rotation.x = ps["fr"]
+		arm_l.rotation = ps["al"]
+		fore_l.rotation.x = ps["fl"]
+		if weapon != null:
+			weapon.rotation = ps["wp"]
 	torso.rotation = Vector3(float(ps["lean"]) - hunch, float(ps["twist"]), float(ps["roll"]))
 	leg_l.rotation.x = ll
 	leg_r.rotation.x = lr
@@ -635,14 +646,72 @@ func _apply_action_pose(ps: Dictionary) -> void:
 	if foot_l != null:
 		foot_l.rotation.x = -(ll + sl) + float(ps["ftl"])
 		foot_r.rotation.x = -(lr + sr) + float(ps["ftr"])
-	if weapon != null:
-		weapon.rotation = ps["wp"]
 	var dl := 0.40 * cos(ll) + 0.405 * cos(ll + sl) + 0.102
 	var dr := 0.40 * cos(lr) + 0.405 * cos(lr + sr) + 0.102
 	root_visual.position.y = maxf(dl, dr) - 0.907
 	root_visual.position.x = float(ps["rx"])
 	head.rotation.x = -float(ps["lean"]) * 0.35 + float(ps["hx"])
 	head.rotation.y = -float(ps["twist"]) * 0.55
+
+# 双手混合权重：起步一小段从单手待机过渡到双手，收尾前一段再放开，保证 p=0/1 与待机完全一致
+func _twohand_weight(p: float) -> float:
+	return smoothstep(0.0, 0.16, p) * (1.0 - smoothstep(0.82, 0.985, p))
+
+# —— 双手握刀 IK（v0.15）——
+# 手臂链：肩(arm.position) → 上臂 0.27 → 前臂 0.262 → 手 → 刀柄握点 0.05，肩到握点总长 0.582
+const ARM_UPPER := 0.27
+const ARM_TO_GRIP := 0.312
+const GRIP_L := 0.115   # 左手在刀柄上的位置（weapon 局部 +Y，右手上方）
+
+# 解析两骨 IK：肩到目标 → 屈肘角 + 上臂 basis（肘朝“外下方”摆，side=+1 右臂 / -1 左臂）
+func _twohand_ik(shoulder: Vector3, target: Vector3, side: float) -> Array:
+	var to := target - shoulder
+	var dc := clampf(to.length(), absf(ARM_UPPER - ARM_TO_GRIP) + 0.02, ARM_UPPER + ARM_TO_GRIP - 0.004)
+	var cf := clampf((dc * dc - ARM_UPPER * ARM_UPPER - ARM_TO_GRIP * ARM_TO_GRIP) / (2.0 * ARM_UPPER * ARM_TO_GRIP), -1.0, 1.0)
+	var fr := acos(cf)
+	var v := Vector3(0.0, -(ARM_UPPER + ARM_TO_GRIP * cos(fr)), -ARM_TO_GRIP * sin(fr))
+	var vn := v.normalized()
+	var w := to.normalized()
+	var q0 := Quaternion.IDENTITY
+	var axis := vn.cross(w)
+	if axis.length() > 1e-6:
+		q0 = Quaternion(axis.normalized(), atan2(axis.length(), vn.dot(w)))
+	var e0 := q0 * Vector3(0.0, -ARM_UPPER, 0.0)
+	var e0p := e0 - w * e0.dot(w)
+	var des := Vector3(0.55 * side, -0.75, 0.20)
+	var dp := des - w * des.dot(w)
+	if dp.length() < 1e-4:
+		dp = Vector3(0.0, 0.0, 1.0)
+	var psi := atan2(e0p.cross(dp).dot(w), e0p.dot(dp))
+	return [Basis(Quaternion(w, psi) * q0), fr]
+
+func _apply_twohand(ps: Dictionary, w: float) -> void:
+	var g: Vector3 = ps["grip"]
+	var tip: Vector3 = (ps["tip"] as Vector3).normalized()
+	var flat: Vector3 = ps["flat"]
+	# 右臂：先解到右手握点
+	var rr := _twohand_ik(arm_r.position, g, 1.0)
+	var br: Basis = rr[0]
+	var frr: float = rr[1]
+	# 刀身朝向：X=刀面法线 flat，Y=刀柄朝上（-tip），Z=X×Y；再折算成 hand 下的局部朝向
+	var h := -tip
+	var bx := (flat - h * flat.dot(h)).normalized()
+	var rw := Basis(bx, h, bx.cross(h))
+	var rtot := br * Basis(Vector3(1, 0, 0), frr)
+	var wb := rtot.transposed() * rw
+	# 和单手待机姿势混合（起止一小段）
+	var q_idle := Quaternion.from_euler(POSE_IDLE["ar"])
+	arm_r.basis = Basis(q_idle.slerp(Quaternion(br), w))
+	fore_r.rotation.x = lerpf(float(POSE_IDLE["fr"]), frr, w)
+	weapon.basis = Basis(Quaternion.IDENTITY.slerp(Quaternion(wb), w))
+	# 左手：贴到刀柄上（按当前实际（混合后）的右臂+刀算握点，再反解左臂）
+	var grip_torso := arm_r.position + arm_r.basis * (Vector3(0.0, -0.27, 0.0) + Basis(Vector3(1, 0, 0), fore_r.rotation.x) * (Vector3(0.0, -0.262, 0.0) + weapon.basis * Vector3(0.0, GRIP_L, 0.0)))
+	var rl := _twohand_ik(arm_l.position, grip_torso, -1.0)
+	var bl: Basis = rl[0]
+	var frl: float = rl[1]
+	var ql_idle := Quaternion.from_euler(POSE_IDLE["al"])
+	arm_l.basis = Basis(ql_idle.slerp(Quaternion(bl), w))
+	fore_l.rotation.x = lerpf(float(POSE_IDLE["fl"]), frl, w)
 
 # 脚下接触阴影（v0.14）：软边圆斑，随步伐微调大小/浓淡/位置（由 _process 每帧更新）
 func _build_shadow() -> void:
@@ -1137,10 +1206,10 @@ func _process(delta: float) -> void:
 		attack_t -= delta
 		var p := 1.0 - clampf(attack_t / attack_dur, 0.0, 1.0)
 		if attack_mode == "chop":
-			_apply_action_pose(_sample_keys(CHOP_KEYS, p))
+			_apply_action_pose(_sample_keys(CHOP_KEYS, p), _twohand_weight(p))
 			posed = true
 		elif attack_mode == "mine":
-			_apply_action_pose(_sample_keys(MINE_KEYS, p))
+			_apply_action_pose(_sample_keys(MINE_KEYS, p), _twohand_weight(p))
 			posed = true
 		else:
 			if p < 0.34:

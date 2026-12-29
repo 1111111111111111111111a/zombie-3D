@@ -27,11 +27,18 @@ var demo_mode := false
 var showcase_mode := false
 var topmove_mode := false   # v0.14 俯视角移动演示（--topmove）：走正式游戏镜头 + HUD，脚本驱动走/斜切/掉头/跑/停
 var _topmove_t := 0.0
+var topgather_mode := false # v0.15 俯视角采集演示（--topgather）：正式镜头 + HUD，砍树 → 挖矿（中断保留 50%）→ 重采崩裂
+var _topg_t := 0.0
+var _topg_stage := 0
+var _sfx_pick: AudioStreamPlayer
 var _showcase_t := 0.0
 var _showcase_atk := 1.0
 const GATHER_T := 18.9   # 砍树/挖矿段起点
 var _gather_stage := 0
 var _gather_atk := 0.0
+var _gather_t := 0.0
+var _gather_started := false
+var is_tree_ok := true
 var _cam_pos := Vector3.ZERO
 var _shake := 0.0
 var _time := 0.0
@@ -45,6 +52,7 @@ func _ready() -> void:
 	demo_mode = "--demo" in OS.get_cmdline_user_args()
 	showcase_mode = "--showcase" in OS.get_cmdline_user_args()
 	topmove_mode = "--topmove" in OS.get_cmdline_user_args()
+	topgather_mode = "--topgather" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
 	_build_grass()
@@ -53,6 +61,11 @@ func _ready() -> void:
 	_spawn_player()
 	_build_camera()
 	_build_hud()
+	if not showcase_mode:
+		_sfx_pick = AudioStreamPlayer.new()
+		_sfx_pick.stream = load("res://assets/audio/pickup.wav")
+		_sfx_pick.volume_db = -6.0
+		add_child(_sfx_pick)
 	if showcase_mode:
 		hud.visible = false
 		if "--gait" in OS.get_cmdline_user_args():
@@ -291,6 +304,7 @@ func _spawn_tree(pos: Vector3, seed_val: int, s: float = 1.0) -> ResourceNode3D:
 	t.position = pos
 	add_child(t)
 	t.collected.connect(_on_collected)
+	t.impact.connect(_on_resource_impact)
 	_tree_positions.append(pos)
 	_trees.append(t)
 	return t
@@ -302,6 +316,7 @@ func _spawn_rock(pos: Vector3, seed_val: int, s: float = 1.0) -> ResourceNode3D:
 	r.position = pos
 	add_child(r)
 	r.collected.connect(_on_collected)
+	r.impact.connect(_on_resource_impact)
 	_rock_positions.append(pos)
 	return r
 
@@ -432,12 +447,37 @@ func _on_player_hurt() -> void:
 	_shake = 1.0
 
 
+func _on_resource_impact(_pos: Vector3, strength: float) -> void:
+	_shake = maxf(_shake, strength)
+
+
+func _res_label(kind: String, n: int) -> String:
+	if kind == "wood":
+		return "+%d 木材" % n
+	if kind == "crystal":
+		return "+%d 稀有矿" % n
+	return "+%d 石头" % n
+
+
+# 掉落生成 → 弹出落地 → 飞向角色拾取 → 入包 + 飘字“+资源×N”（v0.15）
 func _on_collected(kind: String, amount: int, pos: Vector3) -> void:
 	if player == null:
 		return
-	player.add_item(kind, amount)
-	var label := "+%d 木材" % amount if kind == "wood" else "+%d 石头" % amount
-	FX3D.spawn_number(self, pos, label, Color(0.86, 0.95, 0.66), hud.font, 58)
+	var landed := [0]
+	for i in amount:
+		var cb := func() -> void:
+			player.add_item(kind, 1)
+			if _sfx_pick != null:
+				_sfx_pick.play()
+			landed[0] += 1
+			if landed[0] >= amount:
+				var col := Color(0.86, 0.95, 0.66)
+				if kind == "crystal":
+					col = Color(0.66, 0.94, 1.0)
+				elif kind == "stone":
+					col = Color(0.86, 0.90, 0.96)
+				FX3D.spawn_number(self, player.global_position + Vector3(0.0, 2.05, 0.0), _res_label(kind, amount), col, hud.font, 58)
+		FX3D.spawn_pickup(self, pos, player, kind, 0.06 * float(i), cb)
 
 
 func spawn_zombie(kind: String, pos: Vector3, force_chase: bool = false) -> Zombie3D:
@@ -562,6 +602,78 @@ func _run_topmove(delta: float) -> void:
 		player.demo_run = run_f
 
 
+# 俯视角采集演示（v0.15，--topgather）：正式镜头 + HUD，完整走一遍采集框架
+# 靠近树（显示提示）→ 进入采集（双手横砍 ×3，0.8s 一刀）→ 倒树/碎裂/掉落拾取 → 走到石头（提示）→ 挖 2 下 → 走开打断（进度保留 50%）
+# → 回采到崩裂（4 下，0.6s 一下）→ 掉落拾取
+func _run_topgather(delta: float) -> void:
+	_topg_t += delta
+	player.demo_control = true
+	player.demo_crouch = false
+	match _topg_stage:
+		0:
+			player.demo_move = Vector3.ZERO
+			player.demo_run = false
+			if _topg_t >= 0.8:
+				_topg_next(1)
+		1:
+			if _topg_walk_to(tree_demo.global_position, 1.25, true):
+				_topg_next(2)
+				player.try_attack()
+		2:
+			player.demo_move = Vector3.ZERO
+			player.demo_run = false
+			if _topg_t >= 4.9:
+				_topg_next(3)
+		3:
+			if _topg_walk_to(rock_demo.global_position, 1.55, true):
+				_topg_next(4)
+				player.try_attack()
+		4:
+			if _topg_t >= 1.42:
+				# 主动走开 → 打断采集（进度保留 50%）
+				var away: Vector3 = player.global_position - rock_demo.global_position
+				away.y = 0.0
+				player.demo_move = away.normalized()
+				player.demo_run = false
+				if _topg_t >= 2.10:
+					_topg_next(5)
+			else:
+				player.demo_move = Vector3.ZERO
+				player.demo_run = false
+		5:
+			player.demo_move = Vector3.ZERO
+			player.demo_run = false
+			if _topg_t >= 0.9:
+				_topg_next(6)
+		6:
+			if _topg_walk_to(rock_demo.global_position, 1.55, true):
+				_topg_next(7)
+				player.try_attack()
+		7:
+			player.demo_move = Vector3.ZERO
+			player.demo_run = false
+		_:
+			player.demo_move = Vector3.ZERO
+			player.demo_run = false
+
+
+func _topg_next(stage: int) -> void:
+	_topg_stage = stage
+	_topg_t = 0.0
+
+
+func _topg_walk_to(target: Vector3, stop_dist: float, run_f: bool) -> bool:
+	var to := target - player.global_position
+	to.y = 0.0
+	if to.length() <= stop_dist:
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+		return true
+	player.demo_move = to.normalized()
+	player.demo_run = run_f
+	return false
+
+
 func _gather_place(target_pos: Vector3, stand_dist: float) -> void:
 	player.global_position = Vector3(target_pos.x, 0.0, target_pos.z + stand_dist)
 	player.velocity = Vector3.ZERO
@@ -580,33 +692,41 @@ func _gather_place(target_pos: Vector3, stand_dist: float) -> void:
 
 
 func _run_showcase_gather(gt: float, delta: float) -> void:
+	_gather_t += delta
 	if _gather_stage == 0:
 		_gather_stage = 1
+		_gather_t = 0.0
+		_gather_started = false
 		_gather_place(tree_demo.global_position, 1.15)
-		_gather_atk = 0.20
-	if _gather_stage == 1 and gt >= 3.40 and is_instance_valid(rock_demo):
-		_gather_stage = 2
-		_gather_place(rock_demo.global_position, 1.55)
-		_gather_atk = 0.20
-	if gt >= 0.0:
-		_gather_atk -= delta
-		if _gather_atk <= 0.0:
-			if _gather_stage == 1 and gt < 2.30 and is_instance_valid(tree_demo):
-				_gather_atk = 0.78
-				player.look_at_pos(tree_demo.global_position)
-				player.try_attack()
-			elif _gather_stage == 2 and gt < 6.00 and is_instance_valid(rock_demo):
-				_gather_atk = 0.90
-				player.look_at_pos(rock_demo.global_position)
-				player.try_attack()
+	elif _gather_stage == 1:
+		if not _gather_started and _gather_t >= 0.25:
+			_gather_started = true
+			player.look_at_pos(tree_demo.global_position)
+			player.try_attack()
+		# 砍树 3 下（0.8s 一次）→ 倒树 0.55s → 0.5s 后碎裂掉木材 → 扫完掉落再切到石头
+		if is_instance_valid(tree_demo) and tree_demo.dead and _gather_t >= 4.8:
+			_gather_stage = 2
+			_gather_t = 0.0
+			_gather_started = false
+			_gather_place(rock_demo.global_position, 1.55)
+	elif _gather_stage == 2:
+		if not _gather_started and _gather_t >= 0.25:
+			_gather_started = true
+			player.look_at_pos(rock_demo.global_position)
+			player.try_attack()
+	is_tree_ok = _gather_stage <= 1
 	# 镜头：人物右前侧 3/4 侧拍（侧着看刀路最清楚），目标方向略偏到画面左边
 	var yaw := player.yaw
 	var ang := atan2(0.90 * cos(yaw) - 0.42 * sin(yaw), -0.90 * sin(yaw) - 0.42 * cos(yaw))
-	var is_tree := _gather_stage == 1
+	var is_tree := is_tree_ok
 	var fwd := Vector3(-sin(yaw), 0.0, -cos(yaw))
 	var target := player.global_position + fwd * (0.46 if is_tree else 0.64) + Vector3(0.0, 0.95 if is_tree else 0.84, 0.0)
 	var dist := 3.15 if is_tree else 3.40
 	var cam_y := 0.80 if is_tree else 1.00
+	if _shake > 0.0:
+		_shake = maxf(0.0, _shake - delta * 4.0)
+		target.y += sin(_time * 53.0) * 0.05 * _shake
+		cam_y += sin(_time * 61.0 + 0.7) * 0.04 * _shake
 	cam.global_position = target + Vector3(sin(ang) * dist, cam_y, cos(ang) * dist)
 	cam.look_at(target, Vector3.UP)
 	# 展示段不让树变半透明（侧拍时树挡不住人，留着实心看得清）
@@ -621,6 +741,10 @@ func _process(delta: float) -> void:
 		return
 	if topmove_mode and cam != null and player != null:
 		_run_topmove(delta)
+	if topgather_mode and cam != null and player != null:
+		_run_topgather(delta)
+	if hud != null and player != null and not showcase_mode:
+		hud.prompt = player.gather_prompt
 	if cam != null and player != null:
 		var target := player.global_position + CAM_OFFSET
 		if CAM_LAG_ENABLED:

@@ -7,6 +7,8 @@ var hp := 100.0
 var hp_max := 100.0
 var wood := 0
 var stone := 0
+var crystal := 0
+var prompt := ""      # 靠近可采集物时的交互提示（"空格 / 左键 · 砍伐" 等）
 var kills := 0
 var title_alpha := 0.0
 var hurt_flash := 0.0
@@ -58,6 +60,7 @@ func set_hp(h: float, m: float) -> void:
 func set_inv(inv: Dictionary) -> void:
 	wood = int(inv.get("wood", 0))
 	stone = int(inv.get("stone", 0))
+	crystal = int(inv.get("crystal", 0))
 
 
 func set_kills(k: int) -> void:
@@ -104,7 +107,8 @@ func _on_draw() -> void:
 	# —— 右上：资源 ——
 	var rw := 228.0
 	var rx := _w - 28.0 - rw
-	c.draw_style_box(_bg, Rect2(rx, 24.0, rw, 112.0))
+	var rows := 3 if crystal > 0 else 2
+	c.draw_style_box(_bg, Rect2(rx, 24.0, rw, 26.0 + 54.0 * rows))
 	var r1 := 24.0 + 12.0
 	_draw_wood_icon(c, Vector2(rx + 20.0, r1 + 12.0))
 	_draw_outlined(c, Vector2(rx + 66.0, r1 + 31.0), "木材", 20, Color(0.88, 0.85, 0.78), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
@@ -113,6 +117,21 @@ func _on_draw() -> void:
 	_draw_stone_icon(c, Vector2(rx + 20.0, r2 + 12.0))
 	_draw_outlined(c, Vector2(rx + 66.0, r2 + 31.0), "石头", 20, Color(0.88, 0.85, 0.78), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
 	c.draw_string(font, Vector2(rx + 20.0, r2 + 31.0), str(stone), HORIZONTAL_ALIGNMENT_RIGHT, rw - 40.0, 23, Color(0.98, 0.95, 0.88))
+	if crystal > 0:
+		var r3 := 24.0 + 120.0
+		_draw_crystal_icon(c, Vector2(rx + 20.0, r3 + 12.0))
+		_draw_outlined(c, Vector2(rx + 66.0, r3 + 31.0), "稀有矿", 20, Color(0.74, 0.92, 0.97), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+		c.draw_string(font, Vector2(rx + 20.0, r3 + 31.0), str(crystal), HORIZONTAL_ALIGNMENT_RIGHT, rw - 40.0, 23, Color(0.90, 0.97, 1.0))
+
+	# —— 采集交互提示（靠近可采集物时在底部中央显示）——
+	if prompt != "":
+		var fsz := 24
+		var tw := font.get_string_size(prompt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x
+		var bx := (_w - tw) * 0.5 - 26.0
+		var by := _h - 112.0
+		c.draw_style_box(_bg, Rect2(bx, by, tw + 52.0, 48.0))
+		c.draw_rect(Rect2(bx + 1.0, by + 8.0, 3.0, 32.0), Color(0.93, 0.78, 0.42, 0.95))
+		_draw_outlined(c, Vector2(bx + 26.0, by + 32.0), prompt, fsz, Color(0.98, 0.95, 0.86), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
 
 	# —— 顶部中央：击杀数 ——
 	if kills > 0:
@@ -137,6 +156,19 @@ func _draw_wood_icon(c: Control, p: Vector2) -> void:
 	c.draw_circle(Vector2(p.x + 34.0, p.y), 7.0, Color(0.80, 0.63, 0.38))
 	c.draw_circle(Vector2(p.x + 34.0, p.y), 4.0, Color(0.62, 0.46, 0.26))
 	c.draw_circle(Vector2(p.x, p.y), 7.0, Color(0.46, 0.32, 0.17))
+
+
+func _draw_crystal_icon(c: Control, p: Vector2) -> void:
+	var pts := PackedVector2Array([
+		Vector2(p.x + 18.0, p.y - 12.0), Vector2(p.x + 30.0, p.y - 2.0), Vector2(p.x + 24.0, p.y + 12.0),
+		Vector2(p.x + 10.0, p.y + 12.0), Vector2(p.x + 5.0, p.y - 2.0),
+	])
+	c.draw_colored_polygon(pts, Color(0.52, 0.86, 0.96))
+	var hi := PackedVector2Array([
+		Vector2(p.x + 18.0, p.y - 12.0), Vector2(p.x + 22.0, p.y - 1.0), Vector2(p.x + 13.0, p.y + 2.0), Vector2(p.x + 12.0, p.y - 6.0),
+	])
+	c.draw_colored_polygon(hi, Color(0.80, 0.97, 1.0))
+	c.draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[4], pts[0]]), Color(0.22, 0.48, 0.58), 1.6)
 
 
 func _draw_stone_icon(c: Control, p: Vector2) -> void:

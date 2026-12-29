@@ -17,11 +17,12 @@ const ATTACK_HALF_ARC := 1.15
 const ATTACK_DUR := 0.42
 const ATTACK_HIT_DELAY := 0.16
 const ATTACK_RECOVER := 0.10
-# 采集动作（v0.12）：砍树横砍 0.60s（0.30s 命中）、挖矿竖劈 0.72s（0.36s 命中）
-const CHOP_DUR := 0.60
-const CHOP_HIT_DELAY := 0.30
-const MINE_DUR := 0.72
-const MINE_HIT_DELAY := 0.36
+# 采集节奏（v0.15）：砍树 每 0.8s 挥一次（重、慢，0.40s 命中）；挖矿 每 0.6s 挥一次（脆、快，0.30s 命中）
+const CHOP_DUR := 0.80
+const CHOP_HIT_DELAY := 0.40
+const MINE_DUR := 0.60
+const MINE_HIT_DELAY := 0.30
+const GATHER_RANGE := 2.45
 const DMG := 34.0
 const ARENA_LIMIT := 40.0
 # 移动手感（v0.13）：起步 0.15s ease-in、停步 0.12s ease-out；转向限速 10 rad/s；转身时身体向内倾 3°~8°
@@ -42,8 +43,15 @@ var _swing_mode := "slash"
 var _hit_done := true
 var _hurt_cd := 0.0
 
+# 采集状态机（v0.15）：靠近可采集物 → 交互提示 → 按攻击/交互键进入采集状态（移速归零、循环挥动）→ 进度满 → 枯竭掉落 → 待机
+# 中断条件：主动移动 / 受击 → 退出采集，目标进度保留 50%
+var gathering := false
+var gather_target: ResourceNode3D = null
+var gather_kind := ""
+var gather_prompt := ""    # 靠近可采集物时给 HUD 的交互提示文案（"" = 不显示）
+
 var model: Humanoid
-var inv := {"wood": 0, "stone": 0}
+var inv := {"wood": 0, "stone": 0, "crystal": 0}
 
 # 演示机器人接管
 var demo_control := false
@@ -119,16 +127,25 @@ func _physics_process(delta: float) -> void:
 	crouch_ratio = move_toward(crouch_ratio, 1.0 if want_crouch else 0.0, delta * 5.0)
 	model.crouch_ratio = crouch_ratio
 
-	if want_attack:
+	if want_attack and not gathering:
 		try_attack()
 
 	var has_input := mv.length() > 0.05
 	if has_input:
 		mv = mv.normalized()
+	# 采集途中主动移动 → 中断采集（进度保留 50%）
+	if gathering and has_input:
+		_end_gather(true)
+	# 采集状态：移速归零，按固定间隔循环挥动（上一挥结束就接下一挥）
+	if gathering:
+		if gather_target == null or not is_instance_valid(gather_target) or gather_target.dead:
+			_end_gather(false)
+		elif attack_cd <= 0.0 and _swing_t <= 0.0:
+			_start_swing(gather_kind)
 
 	# 目标速度：无输入 0（进减速），蹲=蹲速，Shift=跑速，否则走速；挥砍中压到 35%
 	var vt := 0.0
-	if has_input:
+	if has_input and not gathering:
 		vt = RUN_SPEED if running else WALK_SPEED
 		if want_crouch:
 			vt = CROUCH_SPEED
@@ -191,6 +208,13 @@ func _physics_process(delta: float) -> void:
 			_do_hit()
 		if _swing_t <= 0.0:
 			_swing_t = -1.0
+
+	# 交互提示：靠近可采集物（且不在采集/挥砍中）时显示
+	var near := scan_resource() if not gathering and _swing_t <= 0.0 else null
+	if near != null:
+		gather_prompt = ("空格 / 左键  ·  砍伐" if near.kind == "tree" else "空格 / 左键  ·  挖掘")
+	else:
+		gather_prompt = ""
 
 
 # 加减速曲线：加速 v = v0 + (vt-v0)·(t/0.15)²（ease-in），减速 v = vt + (v0-vt)·(1-t/0.12)²（ease-out）
@@ -266,7 +290,34 @@ func face_pos(p: Vector3) -> void:
 		yaw = atan2(-to.x, -to.z)
 
 
-# 这次出手该用哪套动作：身边有丧尸 → 战斗挥砍；面前是树 → 横砍；面前是石头 → 竖挖
+# 周围可采集物（2.45m 内最近的、没枯竭的）；用来给交互提示和采集锁定目标
+func scan_resource() -> ResourceNode3D:
+	var tree := get_tree()
+	if tree == null:
+		return null
+	var best: ResourceNode3D = null
+	var best_d := GATHER_RANGE
+	var best_front: ResourceNode3D = null
+	var best_front_d := GATHER_RANGE
+	for r in tree.get_nodes_in_group("resources"):
+		if r.dead:
+			continue
+		var to: Vector3 = r.global_position - global_position
+		to.y = 0.0
+		var d := to.length()
+		if d > GATHER_RANGE:
+			continue
+		if d < best_d:
+			best_d = d
+			best = r
+		var ang := facing.angle_to(to.normalized()) if d > 0.05 else 0.0
+		if ang <= 1.05 and d < best_front_d:
+			best_front_d = d
+			best_front = r
+	return best_front if best_front != null else best
+
+
+# 这次出手该用哪套动作：身边有丧尸 → 战斗挥砍；身边有树 → 横砍；身边有石头 → 竖挖
 func _scan_action() -> String:
 	var tree := get_tree()
 	if tree == null:
@@ -278,26 +329,13 @@ func _scan_action() -> String:
 		to.y = 0.0
 		if to.length() < 3.6:
 			return "slash"
-	var best_kind := "slash"
-	var best_d := 2.45
-	for r in tree.get_nodes_in_group("resources"):
-		if r.dead:
-			continue
-		var to: Vector3 = r.global_position - global_position
-		to.y = 0.0
-		var d := to.length()
-		if d <= 2.45:
-			var ang := facing.angle_to(to.normalized()) if d > 0.05 else 0.0
-			if ang <= 1.2 and d < best_d:
-				best_d = d
-				best_kind = "chop" if r.kind == "tree" else "mine"
-	return best_kind
+	var r := scan_resource()
+	if r != null:
+		return "chop" if r.kind == "tree" else "mine"
+	return "slash"
 
 
-func try_attack() -> void:
-	if attack_cd > 0.0:
-		return
-	var mode := _scan_action()
+func _start_swing(mode: String) -> void:
 	var dur := ATTACK_DUR
 	var delay := ATTACK_HIT_DELAY
 	if mode == "chop":
@@ -309,10 +347,40 @@ func try_attack() -> void:
 	_swing_mode = mode
 	_swing_dur = dur
 	_swing_delay = delay
-	attack_cd = dur + ATTACK_RECOVER
+	attack_cd = dur
 	_swing_t = dur
 	_hit_done = false
 	model.play_attack(dur, mode)
+
+
+func try_attack() -> void:
+	if attack_cd > 0.0:
+		return
+	var mode := _scan_action()
+	if mode == "chop" or mode == "mine":
+		# 进入采集状态：锁定目标、面向它，开始循环挥动
+		var r := scan_resource()
+		if r != null:
+			gather_target = r
+			gather_kind = mode
+			gathering = true
+			face_pos(r.global_position)
+			rotation.y = yaw
+			facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
+			_start_swing(mode)
+			return
+	_start_swing("slash")
+
+
+func _end_gather(interrupted: bool) -> void:
+	if interrupted and gather_target != null and is_instance_valid(gather_target) and not gather_target.dead:
+		gather_target.soften_progress()   # 拍一半的进度保留 50%
+	gathering = false
+	gather_target = null
+	gather_kind = ""
+	_swing_t = -1.0
+	_hit_done = true
+	attack_cd = 0.0
 
 
 func _do_hit() -> void:
@@ -361,21 +429,27 @@ func _do_hit() -> void:
 				hit_any = true
 				hit_pos = z.global_position + Vector3(0.0, 0.0, 0.0)
 	if not hit_any:
-		for r in tree.get_nodes_in_group("resources"):
-			if r.dead:
-				continue
+		var r: ResourceNode3D = null
+		if gathering and gather_target != null and is_instance_valid(gather_target) and not gather_target.dead:
+			r = gather_target
+		else:
+			r = scan_resource()
+		if r != null:
 			var to: Vector3 = r.global_position - global_position
 			to.y = 0.0
-			var d := to.length()
-			if d <= 2.45:
-				var ang := facing.angle_to(to.normalized()) if d > 0.05 else 0.0
-				if ang <= 1.2:
-					r.hit(facing)
-					hit_any = true
-					hit_pos = r.global_position + Vector3(0.0, 1.0, 0.0)
+			if to.length() <= GATHER_RANGE + 0.6:
+				r.hit(facing)
+				hit_any = true
+				hit_pos = r.global_position + Vector3(0.0, 1.0, 0.0)
+				if gathering and r == gather_target:
 					face_pos(r.global_position)
 					rotation.y = yaw
-					break
+					facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
+					if r.dead:
+						_end_gather(false)   # 进度满 → 枯竭 → 掉落（ResourceNode 自己发 collected）→ 回待机
+				else:
+					face_pos(r.global_position)
+					rotation.y = yaw
 
 	if hit_any:
 		hit_landed.emit()
@@ -385,6 +459,8 @@ func take_damage(dmg: float) -> void:
 	if _hurt_cd > 0.0 or hp <= 0.0:
 		return
 	_hurt_cd = 0.18
+	if gathering:
+		_end_gather(true)   # 受击打断采集，进度保留 50%
 	hp = maxf(0.0, hp - dmg)
 	model.play_hit()
 	hp_changed.emit(hp, MAX_HP)

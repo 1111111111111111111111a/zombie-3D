@@ -73,18 +73,18 @@ func _process(delta: float) -> void:
 				_atk_timer = 0.0
 
 		"chop":
+			# v0.15：按一次就进采集状态，角色自动循环挥动（0.8s 一刀 × 3）
 			player.demo_move = Vector3.ZERO
-			player.look_at_pos(main.tree_demo.global_position)
-			_atk_timer -= delta
 			if _atk_timer <= 0.0:
+				player.look_at_pos(main.tree_demo.global_position)
 				player.try_attack()
-				_atk_timer = 0.78
+				_atk_timer = 99.0
 			if main.tree_demo.dead:
 				_go("after_chop")
 
 		"after_chop":
 			player.demo_move = Vector3.ZERO
-			if st > 1.0:
+			if st > 2.4:   # 等树倒下 + 0.5s 后碎裂 + 木材飞回角色
 				_go("to_rock")
 
 		"to_rock":
@@ -96,18 +96,18 @@ func _process(delta: float) -> void:
 				_atk_timer = 0.0
 
 		"mine":
+			# v0.15：按一次就进采集状态，自动循环（0.6s 一下 × 4）
 			player.demo_move = Vector3.ZERO
-			player.look_at_pos(main.rock_demo.global_position)
-			_atk_timer -= delta
 			if _atk_timer <= 0.0:
+				player.look_at_pos(main.rock_demo.global_position)
 				player.try_attack()
-				_atk_timer = 0.90
+				_atk_timer = 99.0
 			if main.rock_demo.dead:
 				_go("after_mine")
 
 		"after_mine":
 			player.demo_move = Vector3.ZERO
-			if st > 0.85:
+			if st > 1.5:
 				# 游荡者从营地空地上沿刷出（空地内没有树，保证镜头里看得清）
 				var pts := [Vector3(1.2, 0.0, -12.0), Vector3(4.6, 0.0, -12.2), Vector3(8.0, 0.0, -12.0)]
 				for o in pts:
