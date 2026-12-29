@@ -144,6 +144,43 @@ static func spawn_smash(parent: Node3D, pos: Vector3, yaw: float, radius: float 
 	tw.chain().tween_callback(mi.queue_free)
 
 
+# —— 正对镜头的竖劈刃光（砍树）：月牙面直接朝向当前相机（对俯视角而言就贴在屏幕平面上），
+# 从右上往左下狠狠一划。旧的 spawn_smash 在矢状面里正好和俯视角相机同面，看过去是一条线几乎看不见
+static func spawn_chop_arc(parent: Node3D, pos: Vector3, yaw: float, radius: float = 0.95) -> void:
+	if parent == null or not is_instance_valid(parent):
+		return
+	var mi := MeshInstance3D.new()
+	# 细而亮的月牙：内缘 0.70r、外缘 r，半角 50°，内缘最亮、向外缘快速淡出 —— 像一道刃光而不是一块光斑
+	mi.mesh = _arc_mesh(radius * 0.72, radius, deg_to_rad(50.0), 20)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_color = Color(1.0, 1.0, 1.0, 0.95)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.disable_receive_shadows = true
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	mi.global_position = pos
+	var cam := mi.get_viewport().get_camera_3d() if mi.is_inside_tree() else null
+	if cam != null:
+		var cb := cam.global_transform.basis
+		# 局部 -Z（月牙鼓出的方向）→ 屏幕下方，局部 X → 屏幕左（右手系），月牙就正贴在屏幕平面上、开口朝上
+		mi.global_transform = Transform3D(Basis(-cb.x, cb.z, cb.y), pos)
+		# 顺时针转一点：月牙鼓出方向指向左下，对应"从右上抡下来"
+		mi.rotate_object_local(Vector3(0.0, 0.0, 1.0), -0.55)
+	else:
+		mi.rotation = Vector3(-PI * 0.5 - 0.30, yaw, 0.20)
+	mi.scale = Vector3(0.92, 0.92, 1.0)
+	var tw := mi.create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(mi, "scale", Vector3(1.05, 1.05, 1.0), 0.12)
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.13)
+	tw.chain().tween_callback(mi.queue_free)
+
+
 static func _arc_mesh(r_in: float, r_out: float, half_arc: float, segs: int) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)

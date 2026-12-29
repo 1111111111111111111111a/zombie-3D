@@ -410,8 +410,8 @@ func _do_hit() -> void:
 		# 竖劈：竖直面的弧形刀光（从上往下砸向石面）
 		FX3D.spawn_smash(get_parent(), global_position + Vector3(0.0, 0.95, 0.0), yaw, 1.75)
 	elif _swing_mode == "chop":
-		# 横砍：水平弧形刀光，半径按刀身够得到的距离收窄
-		FX3D.spawn_slash(get_parent(), global_position + Vector3(0.0, 1.10, 0.0), yaw, 1.75, 115.0)
+		# 过肩竖劈：正对俯视角相机的月牙弧光，落在身前树干上
+		FX3D.spawn_chop_arc(get_parent(), global_position + facing * 0.60 + Vector3(0.0, 1.42, 0.0), yaw, 0.82)
 	else:
 		FX3D.spawn_slash(get_parent(), global_position + Vector3(0.0, 1.0, 0.0), yaw, ATTACK_RANGE + 0.35, 130.0)
 
