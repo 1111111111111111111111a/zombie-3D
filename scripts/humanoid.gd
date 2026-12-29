@@ -17,6 +17,9 @@ var leg_l: Node3D
 var leg_r: Node3D
 var shin_l: Node3D
 var shin_r: Node3D
+var foot_l: Node3D
+var foot_r: Node3D
+var _gait_y := 0.0
 var weapon: Node3D
 
 var run_ratio := 0.0
@@ -291,18 +294,17 @@ func _build_player(p: Dictionary) -> void:
 		_smooth(leg, ModelKit.ellipsoid(0.079, 0.076, 0.082, Vector3(0.0, -0.40, 0.0), 6, 12), p["pants_dark"])
 		var shin := _node(leg, Vector3(0.0, -0.40, 0.0))
 		_smooth(shin, ModelKit.bone(0.074, 0.068, 0.22, 14), p["pants"])
-		# 靴身（靴筒 → 脚背 → 鞋头）
+		# 靴筒（小腿段，留在 shin 上；脚掌拆到可转动的踝关节）
 		_smooth(shin, ModelKit.loft([
 			Vector4(0.0, 0.0, -0.150, 0.0),
 			Vector4(0.070, 0.076, -0.172, 0.0),
 			Vector4(0.082, 0.088, -0.225, 0.0),
 			Vector4(0.080, 0.088, -0.285, -0.004),
 			Vector4(0.080, 0.100, -0.345, -0.018),
-			Vector4(0.082, 0.126, -0.400, -0.040),
-			Vector4(0.084, 0.148, -0.440, -0.055),
-			Vector4(0.078, 0.150, -0.466, -0.057),
-			Vector4(0.058, 0.128, -0.482, -0.055),
-			Vector4(0.0, 0.0, -0.488, -0.053),
+			Vector4(0.082, 0.122, -0.400, -0.038),
+			Vector4(0.084, 0.132, -0.440, -0.048),
+			Vector4(0.070, 0.110, -0.462, -0.048),
+			Vector4(0.0, 0.0, -0.474, -0.046),
 		], 14), p["boots"])
 		# 靴口卷边
 		_smooth(shin, ModelKit.loft([
@@ -313,21 +315,36 @@ func _build_player(p: Dictionary) -> void:
 			Vector4(0.080, 0.086, -0.230, 0.0),
 			Vector4(0.0, 0.0, -0.242, 0.0),
 		], 14), p["boots_light"])
+		# 踝关节球（脚掌转动时补缝）
+		_smooth(shin, ModelKit.ellipsoid(0.084, 0.072, 0.106, Vector3(0.0, -0.408, -0.034), 6, 12), p["boots"])
+		var foot := _node(shin, Vector3(0.0, -0.405, 0.0))
+		# 脚掌（脚背 → 鞋头）
+		_smooth(foot, ModelKit.loft([
+			Vector4(0.0, 0.0, 0.052, -0.036),
+			Vector4(0.074, 0.102, 0.036, -0.036),
+			Vector4(0.082, 0.126, 0.000, -0.040),
+			Vector4(0.084, 0.148, -0.040, -0.055),
+			Vector4(0.078, 0.150, -0.066, -0.057),
+			Vector4(0.058, 0.128, -0.082, -0.055),
+			Vector4(0.0, 0.0, -0.088, -0.053),
+		], 14), p["boots"])
 		# 鞋底
-		_smooth(shin, ModelKit.loft([
-			Vector4(0.0, 0.0, -0.452, -0.058),
-			Vector4(0.068, 0.138, -0.462, -0.058),
-			Vector4(0.088, 0.154, -0.476, -0.058),
-			Vector4(0.088, 0.154, -0.494, -0.058),
-			Vector4(0.080, 0.144, -0.503, -0.057),
-			Vector4(0.0, 0.0, -0.507, -0.056),
+		_smooth(foot, ModelKit.loft([
+			Vector4(0.0, 0.0, -0.047, -0.058),
+			Vector4(0.068, 0.138, -0.057, -0.058),
+			Vector4(0.088, 0.154, -0.068, -0.058),
+			Vector4(0.088, 0.154, -0.086, -0.058),
+			Vector4(0.080, 0.144, -0.095, -0.057),
+			Vector4(0.0, 0.0, -0.102, -0.056),
 		], 14), p["sole"])
 		if side < 0:
 			leg_l = leg
 			shin_l = shin
+			foot_l = foot
 		else:
 			leg_r = leg
 			shin_r = shin
+			foot_r = foot
 
 	# ———————— 背包（贴着后背，倒角方盒 + 圆柱）————————
 	_cbox(torso, Vector3(0.32, 0.40, 0.19), Vector3(0.0, 0.27, 0.185), p["pack"], 0.055)
@@ -405,6 +422,80 @@ func _palette(k: String) -> Dictionary:
 		"mouth": Color(0.20, 0.04, 0.04), "blood": Color(0.32, 0.05, 0.04),
 	}
 
+
+# 步态关键帧（每个 Vector4 = [相位 u, 髋前摆, 膝屈曲, 踝(脚尖向上为正)]；u=0 为脚跟着地）
+# 走路：脚跟着地 → 全掌踩实 → 提踵蹬地 → 屈膝收脚 → 前摆伸腿
+const GAIT_WALK := [
+	Vector4(0.00, 0.56, 0.10, 0.02),
+	Vector4(0.08, 0.47, 0.26, -0.14),
+	Vector4(0.20, 0.185, 0.16, -0.04),
+	Vector4(0.36, -0.16, 0.08, 0.02),
+	Vector4(0.46, -0.34, 0.10, -0.08),
+	Vector4(0.55, -0.44, 0.34, -0.14),
+	Vector4(0.65, -0.24, 1.02, 0.36),
+	Vector4(0.75, 0.02, 0.98, 0.34),
+	Vector4(0.86, 0.32, 0.58, 0.24),
+	Vector4(0.94, 0.52, 0.20, 0.06),
+]
+# 奔跑：前脚掌/全掌落地 → 深屈缓冲 → 蹬地 → 后踢脚（脚跟踢向臀部）→ 前摆折腿
+const GAIT_RUN := [
+	Vector4(0.00, 0.50, 0.28, -0.06),
+	Vector4(0.07, 0.395, 0.44, -0.02),
+	Vector4(0.16, 0.130, 0.40, 0.16),
+	Vector4(0.27, -0.21, 0.30, 0.14),
+	Vector4(0.36, -0.46, 0.34, -0.16),
+	Vector4(0.46, -0.34, 1.50, 0.40),
+	Vector4(0.57, 0.08, 1.68, 0.32),
+	Vector4(0.68, 0.48, 1.22, 0.22),
+	Vector4(0.80, 0.70, 0.72, 0.10),
+	Vector4(0.90, 0.66, 0.42, 0.00),
+	Vector4(0.96, 0.56, 0.32, -0.06),
+]
+
+# 循环三次 Hermite 采样
+func _cyc(keys: Array, u: float) -> Vector4:
+	var n := keys.size()
+	u = fposmod(u, 1.0)
+	var i := n - 1
+	for j in n:
+		if u < (keys[j] as Vector4).x:
+			i = j - 1
+			break
+	var p0: Vector4 = keys[(i - 1 + n) % n]
+	var p1: Vector4 = keys[(i + n) % n]
+	var p2: Vector4 = keys[(i + 1) % n]
+	var p3: Vector4 = keys[(i + 2) % n]
+	var u1 := p1.x
+	var u2 := p2.x
+	if u2 <= u1:
+		u2 += 1.0
+	var u0 := p0.x
+	while u0 >= u1:
+		u0 -= 1.0
+	var u3 := p3.x
+	while u3 <= u2:
+		u3 += 1.0
+	var uu := u
+	if uu < u1:
+		uu += 1.0
+	var m1 := (p2 - p0) / (u2 - u0) * (u2 - u1)
+	var m2 := (p3 - p1) / (u3 - u1) * (u2 - u1)
+	var t := (uu - u1) / (u2 - u1)
+	var t2 := t * t
+	var t3 := t2 * t
+	return p1 * (2.0 * t3 - 3.0 * t2 + 1.0) + m1 * (t3 - 2.0 * t2 + t) + p2 * (-2.0 * t3 + 3.0 * t2) + m2 * (t3 - t2)
+
+# 支撑脚踝：按当前身体高度反解脚掌俯仰，脚跟先着地→全掌→提踵蹬地，脚不穿地不悬空
+func _stance_ankle(hip: float, knee: float, u_leg: float, duty: float, root_y_now: float) -> float:
+	var ankle_y := 0.90 + root_y_now - (0.40 * cos(hip) + 0.405 * cos(hip - knee))
+	var psi := 0.0
+	if ankle_y > 0.104:
+		if u_leg < 0.12 * duty:
+			psi = 0.75 - acos(clampf(ankle_y / 0.1394, 0.0, 1.0))
+		else:
+			psi = acos(clampf(ankle_y / 0.2113, -1.0, 1.0)) - 1.066
+			psi = clampf(psi, -1.12, 0.0)
+	return clampf(psi - (hip - knee), -0.95, 0.45)
 
 func _node(parent: Node3D, pos: Vector3) -> Node3D:
 	var n := Node3D.new()
@@ -499,9 +590,11 @@ func _process(delta: float) -> void:
 
 	_t += delta
 	var r := run_ratio
-	# 步频随速度上升（走路约 13 rad/s、奔跑约 18 rad/s，脚步跟着移速走、少打滑）
+	# 步频随速度上升（玩家：走路 14 rad/s、奔跑 17.5 rad/s，跟着移速走、少打滑）
 	var phase_speed := 8.5 + 9.5 * r
-	if kind != "player":
+	if kind == "player":
+		phase_speed = lerpf(14.0, 17.5, clampf((r - 0.45) / 0.55, 0.0, 1.0))
+	else:
 		phase_speed = 7.0 + 5.0 * r
 	if r > 0.03:
 		run_phase += delta * phase_speed
@@ -533,46 +626,74 @@ func _process(delta: float) -> void:
 		# walk_k：0 站 → 1 走；run_k：0 走 → 1 跑
 		var walk_k := clampf(r / 0.45, 0.0, 1.0)
 		var run_k := clampf((r - 0.45) / 0.55, 0.0, 1.0)
-		# 迈步带一点不对称：往前摆腿快、支撑蹬地慢（纯正弦太像钟摆）
-		var leg_amp := (0.42 + 0.22 * run_k) * walk_k
-		var th_l := (sin(ph) + 0.10 * sin(2.0 * ph)) * leg_amp
-		var th_r := (-sin(ph) + 0.10 * sin(2.0 * ph)) * leg_amp
-		# 屈膝分两段：摆动腿过身下时大屈（跑步脚后跟踢起来），支撑腿落地缓冲微屈
-		var sw_l := maxf(0.0, cos(ph + 0.30))
-		var sw_r := maxf(0.0, cos(ph + PI + 0.30))
-		var st_l := maxf(0.0, -cos(ph))
-		var st_r := maxf(0.0, -cos(ph + PI))
-		var kn_l := (0.10 + (0.52 + 0.64 * run_k) * pow(sw_l, 1.35) + (0.14 + 0.22 * run_k) * st_l) * walk_k
-		var kn_r := (0.10 + (0.52 + 0.64 * run_k) * pow(sw_r, 1.35) + (0.14 + 0.22 * run_k) * st_r) * walk_k
-		leg_l_x = th_l
-		leg_r_x = th_r
-		shin_l_x = -kn_l
-		shin_r_x = -kn_r
-		# 按两腿实际“够到地面”的长度压身体高度：支撑脚贴地不飘；跑步再加一点腾空弹跳
-		var reach_l := 0.40 * cos(th_l) + 0.507 * cos(th_l - kn_l)
-		var reach_r := 0.40 * cos(th_r) + 0.507 * cos(th_r - kn_r)
-		var hop := run_k * walk_k * 0.045 * (0.5 + 0.5 * cos(2.0 * ph))
-		root_y = maxf(reach_l, reach_r) - 0.907 + hop + breathe * 0.008
-		# 躯干：前倾 + 每一步的上下点头 + 肩膀反向扭转 + 左右轻摆
-		run_lean = -(0.06 + 0.24 * run_k) * walk_k + sin(2.0 * ph) * 0.03 * walk_k * (0.7 + 0.5 * run_k)
-		run_twist = -sin(ph) * (0.11 + 0.07 * run_k) * walk_k
-		torso_roll = sin(ph) * (0.045 + 0.03 * run_k) * walk_k
-		# 手臂：稍微滞后于腿；摆臂带肘部开合（跑步屈肘更大并有抽动），手腕外张
-		var arm_amp := (0.34 + 0.34 * run_k) * walk_k
-		var sw_arm := sin(ph - 0.18)
-		a_l -= sw_arm * arm_amp
-		a_r += sw_arm * arm_amp * 0.55
-		f_l = 0.26 + walk_k * (0.90 * run_k + 0.26 * (1.0 - run_k) * (0.5 - 0.5 * sw_arm)) + 0.16 * run_k * walk_k * sin(ph - 0.5)
-		f_r = 0.40 + walk_k * (0.60 * run_k + 0.18 * (1.0 - run_k) * (0.5 + 0.5 * sw_arm)) + 0.10 * run_k * walk_k * sin(ph - 0.5)
-		z_l = -0.10 - walk_k * (0.05 + 0.05 * maxf(0.0, -sw_arm))
-		z_r = 0.12 + walk_k * (0.05 + 0.04 * maxf(0.0, sw_arm))
-		# 两腿略分开（跑步更外张），不像两根并排的棍子
-		leg_l_z = -(0.015 + 0.045 * run_k) * walk_k
-		leg_r_z = (0.015 + 0.045 * run_k) * walk_k
-		# 重心跟着支撑腿左右挪一点，身体不是一根直杆平移
-		root_x = sin(ph - 0.30) * (0.042 - 0.012 * run_k) * walk_k
+		var u := fposmod(ph / TAU, 1.0)
+		# 左右腿各自的走/跑关键帧姿势，站立→走→跑 逐层混合
+		var pl := _cyc(GAIT_WALK, u).lerp(_cyc(GAIT_RUN, u), run_k)
+		var pr := _cyc(GAIT_WALK, u + 0.5).lerp(_cyc(GAIT_RUN, u + 0.5), run_k)
+		pl = Vector4(0.035, 0.0, 0.0, 0.0).lerp(pl, walk_k)
+		pr = Vector4(-0.025, 0.0, 0.0, 0.0).lerp(pr, walk_k)
+		var duty := lerpf(0.55, 0.36, run_k)
+		var ul := u
+		var ur := fposmod(u + 0.5, 1.0)
+		var stance_l := ul <= duty
+		var stance_r := ur <= duty
+		# 身体高度：让支撑腿“腿长刚好够到地面”决定，脚跟/脚尖滚动时自然起伏；双脚腾空时抛物线弹起
+		var drop_l := 0.40 * cos(pl.x) + 0.405 * cos(pl.x - pl.y) + 0.102
+		var drop_r := 0.40 * cos(pr.x) + 0.405 * cos(pr.x - pr.y) + 0.102
+		var target_y := breathe * 0.008
+		if walk_k > 0.001:
+			var ty := -10.0
+			if stance_l:
+				ty = maxf(ty, drop_l - 0.907)
+			if stance_r:
+				ty = maxf(ty, drop_r - 0.907)
+			if ty < -5.0 and duty < 0.5:
+				# 腾空相：按飞行进度给一个弹起弧线
+				var fl := fposmod(ul - duty, 1.0 - 2.0 * duty) / (1.0 - 2.0 * duty)
+				ty = maxf(drop_l, drop_r) - 0.907 + run_k * 0.09 * 4.0 * fl * (1.0 - fl)
+			elif ty < -5.0:
+				ty = maxf(drop_l, drop_r) - 0.907
+			target_y = lerpf(breathe * 0.008, ty, walk_k)
+		_gait_y += (target_y - _gait_y) * (1.0 - exp(-18.0 * delta))
+		root_y = _gait_y
+		# 脚踝角度：支撑脚按身体高度反解（脚跟→全掌→脚尖滚），摆动脚用关键帧
+		var fl_a := pl.w
+		var fr_a := pr.w
+		if stance_l and walk_k > 0.5:
+			fl_a = _stance_ankle(pl.x, pl.y, ul, duty, _gait_y)
+		if stance_r and walk_k > 0.5:
+			fr_a = _stance_ankle(pr.x, pr.y, ur, duty, _gait_y)
+		leg_l_x = pl.x
+		leg_r_x = pr.x
+		shin_l_x = -pl.y
+		shin_r_x = -pr.y
+		if foot_l != null:
+			foot_l.rotation.x = fl_a
+			foot_r.rotation.x = fr_a
+		# 躯干：前倾（跑步更大）+ 每步轻微点头 + 肩反向扭转 + 重心侧倾
+		run_lean = -(0.085 + 0.215 * run_k) * walk_k - cos(2.0 * TAU * (u - 0.08)) * (0.010 + 0.022 * run_k) * walk_k
+		run_twist = -cos(TAU * (u - 0.03)) * (0.11 + 0.08 * run_k) * walk_k
+		torso_roll = -sin(TAU * u) * (0.045 - 0.015 * run_k) * walk_k
+		# 手臂：与对侧腿同步摆动（稍滞后），肘随前摆打开（跑步屈肘抽动）
+		var s_l := -cos(TAU * (u - 0.06))
+		var s_r := cos(TAU * (u + 0.02))
+		a_l = 0.05 - 0.04 * walk_k + (0.36 + 0.52 * run_k) * s_l * walk_k
+		a_r = 0.10 - 0.02 * walk_k + (0.24 + 0.42 * run_k) * s_r * walk_k
+		var fl_walk := 0.26 + 0.24 * (0.5 + 0.5 * s_l)
+		var fl_run := 1.12 + 0.22 * s_l
+		f_l = lerpf(0.26, lerpf(fl_walk, fl_run, run_k), walk_k)
+		var fr_walk := 0.40 + 0.16 * (0.5 + 0.5 * s_r)
+		var fr_run := 0.90 + 0.16 * s_r
+		f_r = lerpf(0.40, lerpf(fr_walk, fr_run, run_k), walk_k)
+		z_l = -0.10 - walk_k * (0.04 + 0.05 * run_k) - 0.03 * run_k * walk_k * maxf(0.0, s_l)
+		z_r = 0.12 + walk_k * (0.04 + 0.04 * run_k)
+		# 两腿略分开（跑步更外张）
+		leg_l_z = -(0.015 + 0.04 * run_k) * walk_k
+		leg_r_z = (0.015 + 0.04 * run_k) * walk_k
+		# 重心随支撑腿左右挪（左腿支撑时重心偏左）
+		root_x = -sin(TAU * u) * (0.035 - 0.02 * run_k) * walk_k
 		# 柴刀随步伐滞后轻晃
-		weapon_rot = Vector3(sin(ph - 0.7) * (0.06 + 0.08 * run_k) * walk_k, 0.0, sin(ph - 0.5) * 0.05 * walk_k)
+		weapon_rot = Vector3(sin(TAU * (u - 0.10)) * (0.07 + 0.09 * run_k) * walk_k, 0.0, sin(TAU * (u - 0.06)) * 0.05 * walk_k)
 	else:
 		# 丧尸：保持原来的僵硬摆臂 + 踮脚小碎步
 		a_l = 1.15
@@ -592,9 +713,9 @@ func _process(delta: float) -> void:
 		root_y = absf(sin(ph)) * 0.05 * r + breathe * 0.008
 		run_lean = -0.12 * r
 
-	# 腿（玩家站立时左脚略前、右脚略后，配合脚尖外八）
-	var leg_l_base := 0.035 if kind == "player" else 0.0
-	var leg_r_base := -0.025 if kind == "player" else 0.0
+	# 腿（玩家的站立错步已并入关键帧，丧尸沿用直腿）
+	var leg_l_base := 0.0
+	var leg_r_base := 0.0
 	leg_l.rotation.x = leg_l_x + leg_l_base
 	leg_r.rotation.x = leg_r_x + leg_r_base
 	leg_l.rotation.z = leg_l_z
@@ -640,5 +761,5 @@ func _process(delta: float) -> void:
 	torso.rotation.x = lean
 	torso.rotation.y = twist
 	torso.rotation.z = torso_roll
-	head.rotation.x = -lean * 0.55 - sin(2.0 * ph) * 0.02 * r
+	head.rotation.x = -lean * 0.35 - sin(2.0 * ph) * 0.015 * r
 	head.rotation.y = sin(_t * 0.55) * 0.07 * (1.0 - minf(1.0, r / 0.45)) - twist * 0.55
