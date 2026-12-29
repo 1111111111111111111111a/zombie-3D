@@ -523,38 +523,56 @@ func _process(delta: float) -> void:
 	var root_y := breathe * 0.008
 	var run_twist := 0.0
 	var run_lean := 0.0
+	var torso_roll := 0.0
+	var leg_l_z := 0.0
+	var leg_r_z := 0.0
+	var weapon_rot := Vector3.ZERO
+	var root_x := 0.0
 
 	if kind == "player":
 		# walk_k：0 站 → 1 走；run_k：0 走 → 1 跑
 		var walk_k := clampf(r / 0.45, 0.0, 1.0)
 		var run_k := clampf((r - 0.45) / 0.55, 0.0, 1.0)
-		var leg_amp := (0.36 + 0.18 * run_k) * walk_k
-		var th_l := sin(ph) * leg_amp
-		var th_r := -sin(ph) * leg_amp
-		# 摆腿经过身体下方时屈膝（跑步屈得多、走路屈得少）
-		var knee_amp := (0.42 + 0.48 * run_k) * walk_k
-		var kn_l := 0.12 * walk_k + knee_amp * pow(maxf(0.0, cos(ph)), 1.5)
-		var kn_r := 0.12 * walk_k + knee_amp * pow(maxf(0.0, -cos(ph)), 1.5)
+		# 迈步带一点不对称：往前摆腿快、支撑蹬地慢（纯正弦太像钟摆）
+		var leg_amp := (0.42 + 0.22 * run_k) * walk_k
+		var th_l := (sin(ph) + 0.10 * sin(2.0 * ph)) * leg_amp
+		var th_r := (-sin(ph) + 0.10 * sin(2.0 * ph)) * leg_amp
+		# 屈膝分两段：摆动腿过身下时大屈（跑步脚后跟踢起来），支撑腿落地缓冲微屈
+		var sw_l := maxf(0.0, cos(ph + 0.30))
+		var sw_r := maxf(0.0, cos(ph + PI + 0.30))
+		var st_l := maxf(0.0, -cos(ph))
+		var st_r := maxf(0.0, -cos(ph + PI))
+		var kn_l := (0.10 + (0.52 + 0.64 * run_k) * pow(sw_l, 1.35) + (0.14 + 0.22 * run_k) * st_l) * walk_k
+		var kn_r := (0.10 + (0.52 + 0.64 * run_k) * pow(sw_r, 1.35) + (0.14 + 0.22 * run_k) * st_r) * walk_k
 		leg_l_x = th_l
 		leg_r_x = th_r
 		shin_l_x = -kn_l
 		shin_r_x = -kn_r
-		# 按两腿实际“够到地面”的长度压身体高度：支撑脚贴地，不飘不滑
+		# 按两腿实际“够到地面”的长度压身体高度：支撑脚贴地不飘；跑步再加一点腾空弹跳
 		var reach_l := 0.40 * cos(th_l) + 0.507 * cos(th_l - kn_l)
 		var reach_r := 0.40 * cos(th_r) + 0.507 * cos(th_r - kn_r)
-		root_y = maxf(reach_l, reach_r) - 0.907 + breathe * 0.008
-		# 前倾 + 肩膀反向微扭
-		run_lean = -(0.05 + 0.20 * run_k) * walk_k
-		run_twist = -sin(ph) * 0.09 * walk_k
-		# 手臂：走路自然摆；跑步屈肘前后摆（左手自由摆幅大，右手握柴刀摆幅小、肘弯小）
-		var arm_amp := (0.30 + 0.32 * run_k) * walk_k
-		a_l -= sin(ph) * arm_amp
-		a_r += sin(ph) * arm_amp * 0.55
-		f_l = 0.26 + walk_k * (0.85 * run_k + 0.12 * (1.0 - run_k) * maxf(0.0, -sin(ph)))
-		f_r = 0.40 + walk_k * (0.62 * run_k + 0.10 * (1.0 - run_k) * maxf(0.0, sin(ph)))
-		# 加一点呼吸/摆动的肩外张，手臂不贴死躯干
-		z_l = -0.10 - 0.04 * walk_k
-		z_r = 0.12 + 0.04 * walk_k
+		var hop := run_k * walk_k * 0.045 * (0.5 + 0.5 * cos(2.0 * ph))
+		root_y = maxf(reach_l, reach_r) - 0.907 + hop + breathe * 0.008
+		# 躯干：前倾 + 每一步的上下点头 + 肩膀反向扭转 + 左右轻摆
+		run_lean = -(0.06 + 0.24 * run_k) * walk_k + sin(2.0 * ph) * 0.03 * walk_k * (0.7 + 0.5 * run_k)
+		run_twist = -sin(ph) * (0.11 + 0.07 * run_k) * walk_k
+		torso_roll = sin(ph) * (0.045 + 0.03 * run_k) * walk_k
+		# 手臂：稍微滞后于腿；摆臂带肘部开合（跑步屈肘更大并有抽动），手腕外张
+		var arm_amp := (0.34 + 0.34 * run_k) * walk_k
+		var sw_arm := sin(ph - 0.18)
+		a_l -= sw_arm * arm_amp
+		a_r += sw_arm * arm_amp * 0.55
+		f_l = 0.26 + walk_k * (0.90 * run_k + 0.26 * (1.0 - run_k) * (0.5 - 0.5 * sw_arm)) + 0.16 * run_k * walk_k * sin(ph - 0.5)
+		f_r = 0.40 + walk_k * (0.60 * run_k + 0.18 * (1.0 - run_k) * (0.5 + 0.5 * sw_arm)) + 0.10 * run_k * walk_k * sin(ph - 0.5)
+		z_l = -0.10 - walk_k * (0.05 + 0.05 * maxf(0.0, -sw_arm))
+		z_r = 0.12 + walk_k * (0.05 + 0.04 * maxf(0.0, sw_arm))
+		# 两腿略分开（跑步更外张），不像两根并排的棍子
+		leg_l_z = -(0.015 + 0.045 * run_k) * walk_k
+		leg_r_z = (0.015 + 0.045 * run_k) * walk_k
+		# 重心跟着支撑腿左右挪一点，身体不是一根直杆平移
+		root_x = sin(ph - 0.30) * (0.042 - 0.012 * run_k) * walk_k
+		# 柴刀随步伐滞后轻晃
+		weapon_rot = Vector3(sin(ph - 0.7) * (0.06 + 0.08 * run_k) * walk_k, 0.0, sin(ph - 0.5) * 0.05 * walk_k)
 	else:
 		# 丧尸：保持原来的僵硬摆臂 + 踮脚小碎步
 		a_l = 1.15
@@ -579,11 +597,16 @@ func _process(delta: float) -> void:
 	var leg_r_base := -0.025 if kind == "player" else 0.0
 	leg_l.rotation.x = leg_l_x + leg_l_base
 	leg_r.rotation.x = leg_r_x + leg_r_base
+	leg_l.rotation.z = leg_l_z
+	leg_r.rotation.z = leg_r_z
 	shin_l.rotation.x = shin_l_x
 	shin_r.rotation.x = shin_r_x
+	if weapon != null:
+		weapon.rotation = weapon_rot
 
 	# 身体起伏 + 呼吸
 	root_visual.position.y = root_y
+	root_visual.position.x = root_x
 	root_visual.rotation.x = 0.0
 
 	fore_l.rotation.x = f_l
@@ -616,5 +639,6 @@ func _process(delta: float) -> void:
 
 	torso.rotation.x = lean
 	torso.rotation.y = twist
-	head.rotation.x = -lean * 0.55
-	head.rotation.y = sin(_t * 0.55) * 0.07 if kind == "player" else 0.0
+	torso.rotation.z = torso_roll
+	head.rotation.x = -lean * 0.55 - sin(2.0 * ph) * 0.02 * r
+	head.rotation.y = sin(_t * 0.55) * 0.07 * (1.0 - minf(1.0, r / 0.45)) - twist * 0.55

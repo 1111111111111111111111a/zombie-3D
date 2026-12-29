@@ -88,11 +88,11 @@ func _physics_process(delta: float) -> void:
 		if _swing_t <= 0.0:
 			var tyaw := atan2(-mv.x, -mv.z)
 			yaw = lerp_angle(yaw, tyaw, 1.0 - exp(-16.0 * delta))
-		model.run_ratio = move_toward(model.run_ratio, 1.0 if running else 0.45, delta * 7.0)
+		model.run_ratio = move_toward(model.run_ratio, 1.0 if running else 0.45, delta * 4.5)
 	else:
 		velocity.x = move_toward(velocity.x, 0.0, 30.0 * delta)
 		velocity.z = move_toward(velocity.z, 0.0, 30.0 * delta)
-		model.run_ratio = move_toward(model.run_ratio, 0.0, delta * 7.0)
+		model.run_ratio = move_toward(model.run_ratio, 0.0, delta * 4.5)
 
 	velocity.y = 0.0
 	move_and_slide()

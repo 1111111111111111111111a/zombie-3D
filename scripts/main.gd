@@ -45,6 +45,8 @@ func _ready() -> void:
 	_build_hud()
 	if showcase_mode:
 		hud.visible = false
+		if "--gait" in OS.get_cmdline_user_args():
+			_showcase_t = 8.0   # 预览用：直接跳到走/跑跟拍段
 	if demo_mode:
 		hud.title_alpha = 1.0
 		var tw := create_tween()
