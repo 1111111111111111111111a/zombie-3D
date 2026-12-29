@@ -5,6 +5,10 @@ extends Node3D
 const WORLD_SIZE := 96.0
 const CAM_OFFSET := Vector3(0.0, 9.8, 8.0)
 const CAM_LOOK_Y := 1.1
+# 移动时镜头滞后缓动（v0.14）：镜头目标点往速度反方向拖 CAM_LAG_TIME 秒·移速（跑满速约拖后 0.17m ≈ 镜头距离的 1.4%）
+# 觉得影响操作把它改成 false 就完全关闭
+const CAM_LAG_ENABLED := true
+const CAM_LAG_TIME := 0.03
 
 const ROAD_PTS := [
 	Vector2(-48, 9), Vector2(-34, 6), Vector2(-22, 3.5), Vector2(-11, 2.2), Vector2(-3, 1.0), Vector2(4, -0.8),
@@ -577,6 +581,8 @@ func _process(delta: float) -> void:
 		return
 	if cam != null and player != null:
 		var target := player.global_position + CAM_OFFSET
+		if CAM_LAG_ENABLED:
+			target -= player.velocity * CAM_LAG_TIME
 		_cam_pos = _cam_pos.lerp(target, 1.0 - exp(-7.5 * delta))
 		cam.global_position = _cam_pos
 		cam.look_at(player.global_position + Vector3(0.0, CAM_LOOK_Y, 0.0), Vector3.UP)

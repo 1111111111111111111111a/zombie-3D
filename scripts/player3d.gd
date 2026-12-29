@@ -64,6 +64,7 @@ var _ramp_v0 := 0.0
 var _ramp_vt := 0.0
 var _turn_omega := 0.0       # 本帧实际转过的角速度（rad/s，左转为正）
 var turn_lean := 0.0         # 当前身体内倾角（rad，左倾为正）
+var _turn_rem := 0.0         # 离目标朝向还差的夹角（rad）
 var _look_yaw := 0.0
 var _has_look := false
 
@@ -151,17 +152,27 @@ func _physics_process(delta: float) -> void:
 		want_face = true
 	_has_look = false
 	_turn_omega = 0.0
+	_turn_rem = 0.0
 	if want_face and _swing_t <= 0.0:
 		var diff := wrapf(face_yaw - yaw, -PI, PI)
 		var step := clampf(diff, -TURN_RATE * delta, TURN_RATE * delta)
 		yaw = wrapf(yaw + step, -PI, PI)
 		_turn_omega = step / maxf(delta, 0.0001)
+		_turn_rem = wrapf(face_yaw - yaw, -PI, PI)
 	# 转身时身体向内侧倾斜 3°~8°（随角速度线性变化），不转时平滑回正
 	var lean_t := 0.0
 	if absf(_turn_omega) > 0.2:
 		lean_t = signf(_turn_omega) * deg_to_rad(lerpf(TURN_LEAN_MIN_DEG, TURN_LEAN_MAX_DEG, clampf(absf(_turn_omega) / TURN_RATE, 0.0, 1.0)))
 	turn_lean = lerpf(turn_lean, lean_t, 1.0 - exp(-14.0 * delta))
 	model.turn_lean = turn_lean
+	# 动画状态（v0.14）：有没有方向输入 / 相对朝向的移动方向（8 方向 blend space）/ 转身角速度与剩余夹角
+	model.move_input = has_input
+	if has_input:
+		model.move_dir = wrapf(atan2(-mv.x, -mv.z) - yaw, -PI, PI)
+	else:
+		model.move_dir = 0.0
+	model.turn_omega = _turn_omega
+	model.turn_rem = _turn_rem
 
 	rotation.y = yaw
 	facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
@@ -225,12 +236,14 @@ func reset_motion() -> void:
 	_ramp_v0 = 0.0
 	_ramp_vt = 0.0
 	_turn_omega = 0.0
+	_turn_rem = 0.0
 	turn_lean = 0.0
 	_has_look = false
 	velocity = Vector3.ZERO
 	if model != null:
 		model.move_speed = 0.0
 		model.turn_lean = 0.0
+		model.reset_gait_state()
 
 
 # 平滑朝目标看（只设目标方向，由物理帧按 10 rad/s 转过去）

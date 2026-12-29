@@ -26,6 +26,27 @@ var run_ratio := 0.0
 var crouch_ratio := 0.0
 var move_speed := 0.0   # 玩家当前实际移速（m/s），用于 speed-matched 动画速率
 var turn_lean := 0.0    # 转身内倾角（rad，左倾为正；由 Player3D 按转向角速度给）
+# —— v0.14 动画状态 ——
+var move_input := false  # 玩家是否正按着方向（起步/停步过渡状态机用）
+var move_dir := 0.0      # 相对朝向的移动方向（rad：0=正前、+左、PI=正后），给 8 方向 blend space
+var turn_omega := 0.0    # 当前转身角速度（rad/s，左正）——头/肩/骨盆滞后的跟随通道
+var turn_rem := 0.0      # 离目标朝向还差多少（rad）
+const START_T := 0.12    # 起步过渡：3 个姿势帧，共约 0.12s（@60fps ≈ 7 帧，重心前压蹬地→前脚落步→接循环）
+const STOP_T := 0.12     # 停步过渡：3 个姿势帧，收脚缓冲（并脚 + 屈膝下沉 + 微微后仰刹车）
+const TOPDOWN_AMP := 1.45  # 俯视角适配：肩臂摆动 / 身体左右晃动的放大倍数（腿被上身挡住）
+const BREATHE_T := 2.6   # 待机呼吸周期（2~3 秒一个周期）
+var _mstate := "idle"    # idle / start / move / stop
+var _mtrans_t := 0.0
+var _prev_u := 0.0
+var _om_hist: Array = [0.0, 0.0]   # 角速度历史：_om_hist[0]=上一帧（肩滞后 1 帧）、[1]=上两帧（骨盆滞后 2 帧）
+var _step_l_p: AudioStreamPlayer
+var _step_r_p: AudioStreamPlayer
+var _shadow: MeshInstance3D
+var _shadow_mat: ShaderMaterial
+var _sh_x := 0.0
+var _sh_z := 0.0
+var _sh_scale := 1.0
+var _sh_strength := 0.5
 var run_phase := 0.0
 var attack_t := -1.0
 var attack_dur := 0.42
@@ -50,8 +71,10 @@ func build(k: String) -> void:
 
 	if k == "player":
 		_build_player(p)
+		_build_steps()
 	else:
 		_build_zombie(p)
+	_build_shadow()
 
 
 func _build_zombie(p: Dictionary) -> void:
@@ -621,6 +644,75 @@ func _apply_action_pose(ps: Dictionary) -> void:
 	head.rotation.x = -float(ps["lean"]) * 0.35 + float(ps["hx"])
 	head.rotation.y = -float(ps["twist"]) * 0.55
 
+# 脚下接触阴影（v0.14）：软边圆斑，随步伐微调大小/浓淡/位置（由 _process 每帧更新）
+func _build_shadow() -> void:
+	_shadow_mat = ShaderMaterial.new()
+	_shadow_mat.shader = load("res://shaders/contact_shadow.gdshader")
+	_shadow_mat.set_shader_parameter("strength", 0.52)
+	_shadow = MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(1.0, 1.0)
+	_shadow.mesh = pm
+	_shadow.material_override = _shadow_mat
+	_shadow.position = Vector3(0.0, 0.022, 0.0)
+	_shadow.scale = Vector3(1.28, 1.0, 1.04)
+	_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_shadow)
+
+# 脚步声（v0.14）：左右脚各一个采样（左脚沉、右脚脆），落地帧触发
+func _build_steps() -> void:
+	var sl: AudioStream = load("res://assets/audio/step_l.wav")
+	var sr: AudioStream = load("res://assets/audio/step_r.wav")
+	if sl == null or sr == null:
+		return
+	_step_l_p = AudioStreamPlayer.new()
+	_step_l_p.stream = sl
+	_step_l_p.volume_db = -10.0
+	add_child(_step_l_p)
+	_step_r_p = AudioStreamPlayer.new()
+	_step_r_p.stream = sr
+	_step_r_p.volume_db = -10.0
+	add_child(_step_r_p)
+
+func _footstep(left: bool, walk_k: float, run_k: float, ck: float) -> void:
+	if kind != "player" or _step_l_p == null or _step_r_p == null:
+		return
+	var vol := clampf(walk_k * lerpf(0.62, 0.95, run_k), 0.0, 1.0) * lerpf(1.0, 0.42, ck)
+	if vol < 0.06:
+		return
+	var pl := _step_l_p if left else _step_r_p
+	pl.volume_db = linear_to_db(clampf(vol, 0.001, 1.0))
+	pl.pitch_scale = (0.94 + 0.10 * run_k) * lerpf(1.0, 0.86, ck) * (1.0 if left else 1.035)
+	pl.play()
+
+# 8 方向 blend space：本地移动角 → 8 个方向通道权重（F/FL/L/BL/B/BR/R/FR，相邻两向按余弦分权重）
+func _dir8_weights(d: float) -> Array:
+	var w: Array = []
+	var total := 0.0
+	for i in 8:
+		var a := wrapf(d - float(i) * PI * 0.25, -PI, PI)
+		var wi := maxf(0.0, cos(a))
+		w.append(wi)
+		total += wi
+	if total < 0.0001:
+		return [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+	for i in 8:
+		w[i] = float(w[i]) / total
+	return w
+
+# 演示/传送时把动画状态清干净
+func reset_gait_state() -> void:
+	_mstate = "idle"
+	_mtrans_t = 0.0
+	move_input = false
+	move_dir = 0.0
+	turn_omega = 0.0
+	turn_rem = 0.0
+	_om_hist = [0.0, 0.0]
+	_prev_u = 0.0
+	if kind == "player" and pelvis != null:
+		pelvis.rotation = Vector3.ZERO
+
 # 循环三次 Hermite 采样
 func _cyc(keys: Array, u: float) -> Vector3:
 	var n := keys.size()
@@ -758,10 +850,31 @@ func _process(delta: float) -> void:
 		leg_r.rotation.x = 0.18 * dp
 		arm_l.rotation.x = 0.6 * dp
 		arm_r.rotation.x = 0.75 * dp
+		if _shadow != null:
+			_shadow.visible = false
 		return
 
 	_t += delta
 	var r := run_ratio
+
+	# —— 起步 / 停步过渡状态机（v0.14）：有方向输入才开始起步，没输入持续 0.12s 收脚 ——
+	if kind == "player":
+		if move_input and (_mstate == "idle" or _mstate == "stop"):
+			_mstate = "start"
+			_mtrans_t = 0.0
+			if move_speed < 0.4:
+				run_phase = 0.0
+				_prev_u = 0.0
+				_footstep(true, 0.45, 0.0, 0.0)   # 起步第一脚：左脚蹬地
+		elif not move_input and (_mstate == "move" or _mstate == "start"):
+			_mstate = "stop"
+			_mtrans_t = 0.0
+		_mtrans_t += delta
+		if _mstate == "start" and _mtrans_t >= START_T:
+			_mstate = "move"
+		elif _mstate == "stop" and _mtrans_t >= STOP_T:
+			_mstate = "idle"
+
 	# 步频（v0.13）：玩家动画速率 = 当前移速 / 该步态满速（speed-matched：跑满速 1.0、走满速 0.8、蹲走满速 1.0），
 	# 起步/减速时随瞬时速度按比例降下来，脚和地面对得上、不滑步
 	var phase_speed := 8.5 + 9.5 * r
@@ -770,14 +883,22 @@ func _process(delta: float) -> void:
 		var ck0 := clampf(crouch_ratio, 0.0, 1.0)
 		var nominal := lerpf(lerpf(3.4, 5.8, rk0), 1.8, ck0)
 		phase_speed = lerpf(lerpf(14.0, 17.5, rk0), 12.4, ck0) * clampf(move_speed / maxf(nominal, 0.1), 0.0, 1.1)
-		run_phase += delta * phase_speed
+		if _mstate == "start":
+			# 起步过渡前段压着步频：先蹬地前压，0.12s 后接上进循环
+			phase_speed *= lerpf(0.25, 1.0, clampf(_mtrans_t / START_T, 0.0, 1.0))
+			run_phase += delta * phase_speed
+		elif _mstate == "stop":
+			pass   # 停步：冻住循环收脚
+		else:
+			run_phase += delta * phase_speed
 	else:
 		phase_speed = 7.0 + 5.0 * r
 		if r > 0.03:
 			run_phase += delta * phase_speed
 	var sw := sin(run_phase) * 0.82 * r
 	var ph := run_phase
-	var breathe := sin(_t * 1.9)
+	# 待机/呼吸微动：2.6s 一个周期（v0.14）
+	var breathe := sin(_t * TAU / BREATHE_T)
 
 	# 手臂基础角（肘只能向前弯：前臂 rotation.x 为正 = 前臂向前）
 	var a_l := 0.05 + breathe * 0.02
@@ -799,13 +920,30 @@ func _process(delta: float) -> void:
 	var weapon_rot := Vector3.ZERO
 	var root_x := 0.0
 	var crouch_head := 0.0
+	var pelvis_yaw := 0.0
+	var pelvis_roll := 0.0
 
 	if kind == "player":
 		# walk_k：0 站 → 1 走；run_k：0 走 → 1 跑；ck：0 站 → 1 蹲伏
 		var walk_k := clampf(r / 0.45, 0.0, 1.0)
 		var run_k := clampf((r - 0.45) / 0.55, 0.0, 1.0)
 		var ck := clampf(crouch_ratio, 0.0, 1.0)
-		var u := fposmod(ph / TAU, 1.0)
+		var u_raw := fposmod(ph / TAU, 1.0)
+		# —— 8 方向 blend space：把本地移动方向分到 8 个方向通道，取加权后的前后/左右分量 ——
+		var w8 := _dir8_weights(move_dir)
+		var cosd: float = float(w8[0]) - float(w8[4]) + (float(w8[1]) + float(w8[7]) - float(w8[3]) - float(w8[5])) * 0.70710678
+		var sind: float = float(w8[2]) - float(w8[6]) + (float(w8[1]) + float(w8[3]) - float(w8[5]) - float(w8[7])) * 0.70710678
+		var back_k := clampf(-cosd, 0.0, 1.0)      # 倒走：相位错半拍 + 髋反摆
+		var side_abs := absf(sind)
+		var fwdc := cosd                            # 正向幅度（倒走为负：摆臂/拧身跟着反）
+		var u := fposmod(u_raw + 0.5 * back_k, 1.0)
+		# —— 脚步声与落地帧对齐（v0.14）：u=0 左脚脚跟着地，u=0.5 右脚着地 ——
+		if _mstate != "stop":
+			if _prev_u > 0.75 and u_raw < 0.25:
+				_footstep(true, maxf(walk_k, ck), run_k, ck)
+			elif _prev_u > 0.25 and _prev_u < 0.5 and u_raw >= 0.5:
+				_footstep(false, maxf(walk_k, ck), run_k, ck)
+		_prev_u = u_raw
 		# 左右腿各自的走/跑关键帧姿势，站立→走→跑 逐层混合；再与蹲伏步态（原地蹲姿 ↔ 蹲走）混合
 		var pl := _cyc(GAIT_WALK, u).lerp(_cyc(GAIT_RUN, u), run_k)
 		var pr := _cyc(GAIT_WALK, u + 0.5).lerp(_cyc(GAIT_RUN, u + 0.5), run_k)
@@ -816,6 +954,20 @@ func _process(delta: float) -> void:
 			var cr := CROUCH_IDLE_R.lerp(_cyc(GAIT_CROUCH, u + 0.5), walk_k)
 			pl = pl.lerp(cl, ck)
 			pr = pr.lerp(cr, ck)
+		# 方向混合：髋前后摆乘前后分量（侧移时前后摆收 0，倒走时反摆）
+		pl.x *= cosd
+		pr.x *= cosd
+		# 停步收脚缓冲（v0.14）：两脚往中间并拢、双膝缓冲下压（高度由腿长反解，自然下沉一下）
+		var stop_ws := 0.0
+		if _mstate == "stop":
+			var qs := clampf(_mtrans_t / STOP_T, 0.0, 1.0)
+			var ws := 1.0 - (1.0 - qs) * (1.0 - qs)
+			stop_ws = ws
+			var dip := sin(PI * qs)
+			pl.x = lerpf(pl.x, 0.04, ws)
+			pl.y = lerpf(pl.y, 0.34 * dip + 0.02, ws)
+			pr.x = lerpf(pr.x, -0.03, ws)
+			pr.y = lerpf(pr.y, 0.28 * dip + 0.02, ws)
 		var duty := lerpf(lerpf(0.55, 0.36, run_k), CROUCH_DUTY, ck)
 		var move_k := maxf(walk_k, ck)
 		var ul := u
@@ -826,7 +978,7 @@ func _process(delta: float) -> void:
 		var drop_l := 0.40 * cos(pl.x) + 0.405 * cos(pl.x - pl.y) + 0.102
 		var drop_r := 0.40 * cos(pr.x) + 0.405 * cos(pr.x - pr.y) + 0.102
 		var target_y := breathe * 0.008
-		if move_k > 0.001:
+		if move_k > 0.001 or _mstate != "idle":
 			var ty := -10.0
 			if stance_l:
 				ty = maxf(ty, drop_l - 0.907)
@@ -838,7 +990,7 @@ func _process(delta: float) -> void:
 				ty = maxf(drop_l, drop_r) - 0.907 + run_k * 0.09 * 4.0 * fl * (1.0 - fl)
 			elif ty < -5.0:
 				ty = maxf(drop_l, drop_r) - 0.907
-			target_y = lerpf(breathe * 0.008, ty, move_k)
+			target_y = lerpf(breathe * 0.008, ty, maxf(move_k, stop_ws))
 		_gait_y += (target_y - _gait_y) * (1.0 - exp(-18.0 * delta))
 		root_y = _gait_y
 		# 脚踝角度：支撑脚按身体高度反解（脚跟→全掌→脚尖滚；蹲伏时=脚掌贴地、胫骨前倾），摆动脚用关键帧
@@ -848,6 +1000,10 @@ func _process(delta: float) -> void:
 			fl_a = _stance_ankle(pl.x, pl.y, ul, duty, _gait_y)
 		if stance_r and walk_k > 0.5:
 			fr_a = _stance_ankle(pr.x, pr.y, ur, duty, _gait_y)
+		if _mstate == "stop":
+			# 收脚缓冲时脚掌直接摆平贴地
+			fl_a = -(pl.x - pl.y)
+			fr_a = -(pr.x - pr.y)
 		leg_l_x = pl.x
 		leg_r_x = pr.x
 		shin_l_x = -pl.y
@@ -859,24 +1015,50 @@ func _process(delta: float) -> void:
 		run_lean = -(0.085 + 0.215 * run_k) * walk_k - cos(2.0 * TAU * (u - 0.08)) * (0.010 + 0.022 * run_k) * walk_k
 		run_twist = -cos(TAU * (u - 0.03)) * (0.11 + 0.08 * run_k) * walk_k
 		torso_roll = -sin(TAU * u) * (0.045 - 0.015 * run_k) * walk_k
-		# 手臂：与对侧腿同步摆动（稍滞后），肘随前摆打开（跑步屈肘抽动）
+		# 俯视角适配（v0.14）：腿被上身挡住，把肩臂摆动和身体左右晃动放大 TOPDOWN_AMP 倍
+		run_twist *= 1.15
+		torso_roll *= TOPDOWN_AMP
 		var s_l := -cos(TAU * (u - 0.06))
 		var s_r := cos(TAU * (u + 0.02))
-		a_l = 0.05 - 0.04 * walk_k + (0.36 + 0.52 * run_k) * s_l * walk_k
-		a_r = 0.10 - 0.02 * walk_k + (0.24 + 0.42 * run_k) * s_r * walk_k
+		a_l = 0.05 - 0.04 * walk_k + (0.36 + 0.52 * run_k) * s_l * walk_k * TOPDOWN_AMP * fwdc
+		a_r = 0.10 - 0.02 * walk_k + (0.24 + 0.42 * run_k) * s_r * walk_k * TOPDOWN_AMP * fwdc
 		var fl_walk := 0.26 + 0.24 * (0.5 + 0.5 * s_l)
 		var fl_run := 1.12 + 0.22 * s_l
 		f_l = lerpf(0.26, lerpf(fl_walk, fl_run, run_k), walk_k)
 		var fr_walk := 0.40 + 0.16 * (0.5 + 0.5 * s_r)
 		var fr_run := 0.90 + 0.16 * s_r
 		f_r = lerpf(0.40, lerpf(fr_walk, fr_run, run_k), walk_k)
-		z_l = -0.10 - walk_k * (0.04 + 0.05 * run_k) - 0.03 * run_k * walk_k * maxf(0.0, s_l)
-		z_r = 0.12 + walk_k * (0.04 + 0.04 * run_k)
+		z_l = -0.10 - walk_k * (0.04 + 0.05 * run_k) - 0.03 * run_k * walk_k * maxf(0.0, s_l) + sin(TAU * (u - 0.04)) * 0.075 * walk_k * TOPDOWN_AMP * fwdc
+		z_r = 0.12 + walk_k * (0.04 + 0.04 * run_k) + sin(TAU * (u + 0.02)) * 0.065 * walk_k * TOPDOWN_AMP * fwdc
 		# 两腿略分开（跑步更外张）
 		leg_l_z = -(0.015 + 0.04 * run_k) * walk_k
 		leg_r_z = (0.015 + 0.04 * run_k) * walk_k
-		# 重心随支撑腿左右挪（左腿支撑时重心偏左）
-		root_x = -sin(TAU * u) * (0.035 - 0.02 * run_k) * walk_k
+		# 侧移：摆动腿往移动方向外展（左移时两腿依次往左迈，不是原地前后摆）
+		if side_abs > 0.001:
+			var wl_s := clampf((pl.y - 0.12) / 0.7, 0.0, 1.0)
+			var wr_s := clampf((pr.y - 0.12) / 0.7, 0.0, 1.0)
+			leg_l_z -= sind * (0.13 * wl_s + 0.03) * walk_k * 1.5
+			leg_r_z -= sind * (0.13 * wr_s + 0.03) * walk_k * 1.5
+		# 方向混合对躯干的影响：侧移往移动方向倾+肩略转向；倒走身子略后仰
+		if side_abs > 0.001:
+			torso_roll += sind * 0.11 * walk_k
+			run_twist += sind * 0.17 * walk_k
+			run_lean -= side_abs * 0.05 * walk_k
+		if back_k > 0.001:
+			run_lean += 0.07 * back_k * walk_k
+		# 起步过渡（v0.14）：重心前压蹬地（额外前倾，0.12s 内从最大值回落进循环）
+		if _mstate == "start":
+			var qst := clampf(_mtrans_t / START_T, 0.0, 1.0)
+			var wst := sin(PI * qst)
+			run_lean -= 0.26 * wst
+			run_twist += 0.09 * wst
+		# 停步刹车：身子微后仰抵消惯性
+		run_lean += 0.11 * stop_ws
+		# 重心随支撑腿左右挪（左腿支撑时重心偏左）+ 俯视角放大
+		root_x = -sin(TAU * u) * (0.035 - 0.02 * run_k) * walk_k * TOPDOWN_AMP
+		# 骨盆摆动（v0.14）：随步伐左右倾倒（摆动侧下沉）+ 与肩反向小拧
+		pelvis_roll = -sin(TAU * u) * (0.055 + 0.03 * run_k) * walk_k
+		pelvis_yaw = cos(TAU * (u - 0.03)) * (0.06 + 0.05 * run_k) * walk_k
 		# 柴刀随步伐滞后轻晃
 		weapon_rot = Vector3(sin(TAU * (u - 0.10)) * (0.07 + 0.09 * run_k) * walk_k, 0.0, sin(TAU * (u - 0.06)) * 0.05 * walk_k)
 		# 蹲伏潜行：上身前俯压低；手臂相对躯干回正（抵消前俯）并屈肘收在身前，左手护身、右手持刀压低；
@@ -897,6 +1079,12 @@ func _process(delta: float) -> void:
 			leg_l_z = lerpf(leg_l_z, -0.085, ck)
 			leg_r_z = lerpf(leg_r_z, 0.085, ck)
 			weapon_rot.x += 0.16 * ck
+		# 接触阴影随步伐轻微变化（v0.14）：支撑相略大略实、换步/腾空略小略虚；跟着重心左右挪
+		var pulse := sin(2.0 * TAU * u)
+		_sh_x = root_x * 0.85
+		_sh_z = -sin(TAU * u) * 0.03 * walk_k
+		_sh_scale = (1.0 + 0.08 * pulse * move_k) * (1.0 - 0.05 * run_k * move_k) * (1.0 + 0.03 * ck)
+		_sh_strength = 0.52 + 0.08 * pulse * move_k + 0.015 * breathe * (1.0 - move_k)
 	else:
 		# 丧尸：保持原来的僵硬摆臂 + 踮脚小碎步
 		a_l = 1.15
@@ -976,3 +1164,22 @@ func _process(delta: float) -> void:
 		torso.rotation.z = torso_roll
 		head.rotation.x = -lean * 0.35 + crouch_head - sin(2.0 * ph) * 0.015 * r
 		head.rotation.y = sin(_t * 0.55) * 0.07 * (1.0 - minf(1.0, r / 0.45)) - twist * 0.55
+		if kind == "player":
+			# 转向跟随（v0.14）：头先转（当前角速度 + 剩余夹角预览），肩（躯干）晚 1 帧，骨盆晚 2 帧
+			head.rotation.y += clampf(turn_rem, -0.6, 0.6) * 0.32 + turn_omega * 0.05
+			torso.rotation.y += float(_om_hist[0]) * 0.06
+			if pelvis != null:
+				pelvis.rotation = Vector3(0.0, pelvis_yaw - float(_om_hist[1]) * 0.07, pelvis_roll)
+		elif pelvis != null:
+			pelvis.rotation = Vector3.ZERO
+
+	# 接触阴影每帧更新
+	if _shadow != null:
+		_shadow.position = Vector3(_sh_x, 0.022, _sh_z)
+		_shadow.scale = Vector3(1.28 * _sh_scale, 1.0, 1.04 * _sh_scale)
+		if _shadow_mat != null:
+			_shadow_mat.set_shader_parameter("strength", clampf(_sh_strength, 0.0, 1.0))
+
+	if kind == "player":
+		_om_hist[1] = _om_hist[0]
+		_om_hist[0] = turn_omega
