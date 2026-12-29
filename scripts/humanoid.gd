@@ -264,7 +264,9 @@ func _build_player(p: Dictionary) -> void:
 	_smooth(fore_r, ModelKit.ellipsoid(0.042, 0.055, 0.050, Vector3(0.0, -0.262, -0.008), 6, 12), p["skin"])
 	_smooth(fore_r, ModelKit.ellipsoid(0.020, 0.032, 0.024, Vector3(-0.042, -0.245, -0.030), 5, 8), p["skin"])
 	var hand_r := _node(fore_r, Vector3(0.0, -0.262, 0.0))
-	weapon = _node(hand_r, Vector3(0.0, -0.05, 0.0))
+	# v0.17 拿刀修正：刀柄原点就在拳头正中（原来在拳下 5cm，拳头握在柄中段、刀刃前还露一截光柄，像刀插在棍子上）；
+	# 握法由 POSE_IDLE["wp"]（GRIP_HOLD）决定：刀柄横穿拳头，护手贴着拳底，柄+柄尾从拳后露出，刀身从虎口斜伸出去
+	weapon = _node(hand_r, Vector3.ZERO)
 	# ZYX：先绕刀身长轴(pitch/y)把刀面转平，再在水平面内偏转刀尖(z)——横砍时刀身能斜着切进树干
 	weapon.rotation_order = EULER_ORDER_ZYX
 	_cbox(weapon, Vector3(0.054, 0.055, 0.078), Vector3(0.0, 0.135, 0.0), p["grip"], 0.015)
@@ -687,12 +689,17 @@ const IDLE_HIP_L := 0.18
 const IDLE_KNEE_L := 0.30
 const IDLE_HIP_R := -0.04
 const IDLE_KNEE_R := 0.16
+# v0.17 拿刀：平时（待机/走/跑/蹲）单手握住柴刀——GRIP_HOLD 是「刀柄」相对手部的固定朝向（Euler，ZYX，同 weapon.rotation_order），
+# 直接取自战斗挥砍准备位（SLASH_READY）IK 反解出的握法，所以平时拿刀和挥砍起手是同一个握法：
+# 刀柄横穿拳头、护手贴着拳头下缘，柄+柄尾从拳后露出；配下面右臂（略外展 z=0.35、屈肘 f=0.90）→ 右手在右胯外侧，
+# 刀身从虎口斜伸向右前下方约 34°（俯视角背面看是向右伸出的一道斜刀影，不再竖直垂在腿边/平伸成"手臂延长线"）。
+const GRIP_HOLD := Vector3(-0.412, -0.33, 0.678)
 const POSE_IDLE := {
-	"ar": Vector3(0.10, 0.0, 0.12), "fr": 0.40,
+	"ar": Vector3(0.05, 0.0, 0.35), "fr": 0.90,
 	"al": Vector3(0.05, 0.0, -0.10), "fl": 0.26,
 	"twist": 0.0, "lean": 0.0, "roll": 0.0,
 	"ll": 0.035, "sl": 0.0, "lr": -0.025, "sr": 0.0,
-	"wp": Vector3.ZERO, "rx": 0.0, "ftl": 0.0, "ftr": 0.0, "hx": 0.0,
+	"wp": GRIP_HOLD, "rx": 0.0, "ftl": 0.0, "ftr": 0.0, "hx": 0.0,
 }
 # 双手握刀（v0.15）：采集动作不再直接给手臂角度，而是给“右手握点 grip + 刀尖朝向 tip + 刀面法线 flat”（都在 torso 局部，
 # 刀柄朝上 = -tip），由 _twohand_ik 每帧反解右臂，再让左手贴到刀柄握点 GRIP_L 上。
@@ -995,7 +1002,7 @@ func _apply_right_hand_ik(ps: Dictionary, w: float, gkey: String = "grip", tkey:
 	arm_r.basis = Basis(q_idle.slerp(Quaternion(br), w))
 	fore_r.rotation.x = lerpf(float(POSE_IDLE["fr"]), frr, w)
 	if weapon != null:
-		weapon.basis = Basis(Quaternion.IDENTITY.slerp(Quaternion(wb), w))
+		weapon.basis = Basis(Quaternion(Basis.from_euler(GRIP_HOLD, EULER_ORDER_ZYX)).slerp(Quaternion(wb), w))
 
 
 func _apply_twohand(ps: Dictionary, w: float) -> void:
@@ -1270,11 +1277,11 @@ func _process(delta: float) -> void:
 
 	# 手臂基础角（肘只能向前弯：前臂 rotation.x 为正 = 前臂向前）
 	var a_l := 0.05 + breathe_l * 0.010
-	var a_r := 0.10 + breathe * 0.010
+	var a_r := 0.05 + breathe * 0.010
 	var f_l := 0.26 + breathe_l * 0.014
-	var f_r := 0.40 - breathe * 0.012
+	var f_r := 0.90 - breathe * 0.012
 	var z_l := -0.10 - breathe_l * 0.012
-	var z_r := 0.12 + breathe * 0.010
+	var z_r := 0.35 + breathe * 0.010
 	var leg_l_x := 0.0
 	var leg_r_x := 0.0
 	var shin_l_x := 0.0
@@ -1285,7 +1292,7 @@ func _process(delta: float) -> void:
 	var torso_roll := 0.0
 	var leg_l_z := 0.0
 	var leg_r_z := 0.0
-	var weapon_rot := Vector3.ZERO
+	var weapon_rot := GRIP_HOLD
 	var root_x := 0.0
 	var crouch_head := 0.0
 	var run_head := 0.0     # 跑时埋头权重（v0.17：跑起来头略低、别平着头跑）
@@ -1405,20 +1412,20 @@ func _process(delta: float) -> void:
 		# （v0.17 收：原来 1.32/0.96 的大幅摆臂在俯视角下甩得太急、像抽风，幅度收回约三成；同时跑步步频也降到 14.8，见 GAIT_RUN 注释）
 		var af_l := lerpf(0.52, 1.02, run_k)   # 左臂前摆幅度
 		var ab_l := lerpf(0.44, 0.74, run_k)   # 左臂后摆幅度
-		var af_r := lerpf(0.44, 0.88, run_k)
-		var ab_r := lerpf(0.38, 0.64, run_k)
+		var af_r := lerpf(0.34, 0.62, run_k)   # v0.17 拿刀：右手屈肘握刀，摆臂幅度比左手再收一点（免得刀甩得乱指）
+		var ab_r := lerpf(0.22, 0.30, run_k)
 		var am_l := 0.5 * (af_l + ab_l)
 		var ad_l := 0.5 * (af_l - ab_l)
 		var am_r := 0.5 * (af_r + ab_r)
 		var ad_r := 0.5 * (af_r - ab_r)
 		a_l = lerpf(a_l, 0.02, walk_k) + sl_e * (am_l + ad_l * sl_e)
-		a_r = lerpf(a_r, 0.03, walk_k) + sr_e * (am_r + ad_r * sr_e)
-		# 屈肘：走 0.26–0.50（自然下垂微屈）→ 跑 1.34±0.16（68–86°）；右臂持刀 1.26±0.14（64–80°）——肘的上下抽动同步收小
+		a_r = lerpf(a_r, 0.12, walk_k) + sr_e * (am_r + ad_r * sr_e) * walk_k   # 只在走/跑时摆臂，站立时=POSE_IDLE 的右臂
+		# 屈肘：左臂 走 0.26–0.50（自然下垂微屈）→ 跑 1.34±0.16（68–86°）；右臂持刀（v0.17 拿刀）走 0.98–1.10 → 跑 1.22±0.10（≈56–65° 屈肘握刀）
 		var fl_walk := 0.26 + 0.24 * (0.5 + 0.5 * s_l)
 		var fl_run := 1.34 + 0.16 * s_l
 		f_l = lerpf(f_l, lerpf(fl_walk, fl_run, run_k), walk_k)
-		var fr_walk := 0.40 + 0.16 * (0.5 + 0.5 * s_r)
-		var fr_run := 1.26 + 0.14 * s_r
+		var fr_walk := 0.98 + 0.12 * (0.5 + 0.5 * s_r)   # 右手一直屈肘 ~60°握刀，刀尖不垂到竖直
+		var fr_run := 1.22 + 0.10 * s_r
 		f_r = lerpf(f_r, lerpf(fr_walk, fr_run, run_k), walk_k)
 		# 横向内收（不随脚步放大）：肘贴肋侧，前摆时整条手臂往身前中线收（拳头到胸前中线），后摆回体侧只留一点外展
 		var in_l := 0.26 + 0.18 * run_k    # 前摆内收幅度：走 0.26 rad → 跑 0.44 rad
@@ -1462,7 +1469,7 @@ func _process(delta: float) -> void:
 		pelvis_yaw = cos(TAU * (u - 0.03)) * (0.06 + 0.05 * run_k) * walk_k
 		# 柴刀随步伐滞后轻晃
 		# 手腕稳定（v0.15）：走路柴刀随步轻晃，跑起来手腕收紧、柴刀不再甩（幅度随 run_k 收掉一半）
-		weapon_rot = Vector3(sin(TAU * (u - 0.10)) * (0.07 + 0.01 * run_k) * walk_k, 0.0, sin(TAU * (u - 0.06)) * 0.05 * (1.0 - 0.5 * run_k) * walk_k)
+		weapon_rot = GRIP_HOLD + Vector3(sin(TAU * (u - 0.10)) * (0.07 + 0.01 * run_k) * walk_k, 0.0, sin(TAU * (u - 0.06)) * 0.05 * (1.0 - 0.5 * run_k) * walk_k)
 		# 蹲伏潜行：上身前俯压低；手臂相对躯干回正（抵消前俯）并屈肘收在身前，左手护身、右手持刀压低；
 		# 摆臂幅度收小、扭转减半、双腿略外分（蹲得稳）、步点轻
 		if ck > 0.001:
