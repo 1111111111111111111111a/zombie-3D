@@ -134,7 +134,7 @@ func _physics_process(delta: float) -> void:
 		want_crouch = crouched
 		running = Input.is_key_pressed(KEY_SHIFT) and not want_crouch
 		want_attack = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_J)
-		# K 键：踢击 + 后空翻退两步（对面前的丧尸）
+		# K 键：双腿并踹 + 后空翻退两步（对面前的丧尸）
 		var k_down := Input.is_key_pressed(KEY_K)
 		if k_down and not _kick_key_was_down and _swing_t <= 0.0 and not gathering:
 			try_kick()
@@ -401,19 +401,19 @@ func try_kick() -> bool:
 func _kick_physics(delta: float) -> void:
 	var dur := _swing_dur
 	var e := clampf(dur - _swing_t, 0.0, dur)
-	# 位移曲线（秒）：0–0.24 前冲送身体 → 0.24–0.36 落脚蓄力不动 → 0.36–0.86 后空翻后移 1.95m → 0.86–1.20 落地倒退两步 0.70m
+	# 位移曲线（秒）：0–0.24 并腿起跳往前跳到对方身上（约 0.55m）→ 0.24–0.384 踩实压住蓄力不动 → 0.384–0.888 借力后空翻后移 1.95m → 0.888–1.20 落地倒退两步 0.70m
 	var vf := 0.0
 	var vb := 0.0
 	if e < 0.24:
-		vf = 1.9
-	elif e < 0.36:
+		vf = 2.85    # 并腿跳起往前扑到对方身上，约 0.68m 送上去踩住
+	elif e < 0.384:
 		pass
-	elif e < 0.86:
-		var q := (e - 0.36) / 0.50
-		vb = KICK_BACK_DIST * PI / (2.0 * 0.50) * sin(PI * q)
+	elif e < 0.888:
+		var q := (e - 0.384) / 0.504
+		vb = KICK_BACK_DIST * PI / (2.0 * 0.504) * sin(PI * q)
 	elif e < dur:
-		var q2 := (e - 0.86) / (dur - 0.86)
-		vb = (KICK_STEP_DIST / (dur - 0.86)) * (0.35 + 1.05 * absf(sin(TAU * q2))) / 1.018
+		var q2 := (e - 0.888) / (dur - 0.888)
+		vb = (KICK_STEP_DIST / (dur - 0.888)) * (0.35 + 1.05 * absf(sin(TAU * q2))) / 1.018
 	rotation.y = yaw
 	facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
 	velocity = facing * (vf - vb)

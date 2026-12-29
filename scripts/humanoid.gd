@@ -1214,12 +1214,13 @@ func _apply_action_pose(ps: Dictionary, two_w: float = 0.0) -> void:
 	head.rotation.y = -float(ps["twist"]) * 0.55 * bw
 
 # 双手混合权重：起步一小段从单手待机过渡到双手，收尾前一段再放开，保证 p=0/1 与待机完全一致
-# ———— v0.18 踢击 + 后空翻退两步（KICK: 1.20s）————
-# 0.00–0.09 提膝蓄势：重心前压、右膝抬到胸前、左手前摆、右臂（持刀）收在身侧
-# 0.09–0.23 蹬踢：右腿踹直、脚尖绷起、上身反向后仰配重、左腿屈膝撑地；p≈0.183（0.22s）踢中身体
-# 0.23–0.32 收腿落脚、双臂后摆蓄力（起跳前的下蹲）
-# 0.32–0.74 后空翻：绕身体重心后仰翻一整圈（rotation.x 0→TAU）+ 腾空弧线，首尾舒展、中段团身抱膝
-# 0.74–1.00 落地缓冲 + 向后倒两步（右→左各退一步），双臂展开稳住重心，收尾并回站立姿
+# ———— v0.18 踩踏 + 后空翻退两步（KICK: 1.20s）————
+# v0.18 三改（用户口径）：不是单腿踢、也不只是双脚平踹——是「双脚并拢跳到对方身上踩住，再借力后空翻」
+# 0.00–0.10 并腿下蹲蓄势 → 蹬地起跳
+# 0.10–0.23 腾空收膝（双膝抱到身前，跳起来）→ 0.145–0.19 双脚并拢踩下去，踩在对方身上（p≈0.183 命中，人此时在对方上方 ry≈+0.26）
+# 0.23–0.32 踩实下压：双膝深屈、上身压下去蓄力（体重压在对方身上），双臂往下/后摆准备借力蹬离
+# 0.32–0.74 后空翻：借对方身体一蹬，绕身体重心后仰翻一整圈（rotation.x 0→TAU）+ 腾空弧线，中段双腿并拢抱膝团身
+# 0.74–1.00 双脚同时落地深蹲缓冲 + 向后倒两步（右→左各退一步），双臂展开稳住重心，收尾并回站立姿
 func _apply_kick_pose(p: float) -> void:
 	var ll := 0.035
 	var lr := -0.025
@@ -1234,90 +1235,116 @@ func _apply_kick_pose(p: float) -> void:
 	var ar := Vector3(0.10, 0.0, 0.12)
 	var fr := 0.40
 	var ry := 0.0
+	var toe_l := 0.0
 	var toe_r := 0.0
+	var splay := 0.0     # 双腿向两侧分开一点（俯视角下两只脚并排踩在对方身上，轮廓能看出是两条腿）
 	var spin := 0.0
 	var arc := 0.0
-	if p < 0.09:
-		var q := smoothstep(0.0, 0.09, p)
-		ll = lerpf(0.035, 0.12, q)
-		sl = lerpf(0.0, -0.26, q)
-		lr = lerpf(-0.025, 1.30, q)
-		sr = lerpf(0.0, -1.70, q)
-		lean = lerpf(-0.08, -0.20, q)
-		twist = -0.10 * q
-		hx = 0.06 * q
-		al = Vector3(lerpf(0.05, 0.95, q), 0.0, -0.16)
-		fl = lerpf(0.26, 1.15, q)
-		ar = Vector3(lerpf(0.10, -0.42, q), 0.0, 0.18)
-		fr = lerpf(0.40, 0.78, q)
-		ry = -0.02 * q
+	if p < 0.10:
+		# 并腿下蹲蓄势（0–0.05）→ 双腿蹬直起跳（0.05–0.10）
+		var q1 := smoothstep(0.0, 0.05, p)
+		var q2 := smoothstep(0.05, 0.10, p)
+		# 蹲
+		var c_ll := lerpf(0.035, 0.58, q1)
+		var c_lr := lerpf(-0.025, 0.54, q1)
+		var c_sl := lerpf(0.0, -0.98, q1)
+		var c_sr := lerpf(0.0, -0.94, q1)
+		# 蹬
+		ll = lerpf(c_ll, -0.18, q2)
+		lr = lerpf(c_lr, -0.14, q2)
+		sl = lerpf(c_sl, -0.12, q2)
+		sr = lerpf(c_sr, -0.14, q2)
+		lean = lerpf(lerpf(-0.08, -0.26, q1), -0.06, q2)
+		hx = lerpf(0.0, -0.08, q2)
+		al = Vector3(lerpf(lerpf(0.05, -0.65, q1), 0.55, q2), 0.0, -0.20)
+		fl = lerpf(lerpf(0.26, 0.50, q1), 0.70, q2)
+		ar = Vector3(lerpf(lerpf(0.10, -0.45, q1), 0.40, q2), 0.0, 0.22)
+		fr = lerpf(lerpf(0.40, 0.55, q1), 0.70, q2)
+		ry = lerpf(lerpf(0.0, -0.13, q1), 0.44, q2)
+		toe_l = 0.25 * q2
+		toe_r = 0.25 * q2
+		splay = 0.14 * q1
 	elif p < 0.23:
-		var qe := smoothstep(0.09, 0.155, p)
-		ll = 0.20
-		sl = -0.44
-		lr = lerpf(1.30, 1.52, qe)
-		sr = lerpf(-1.70, -0.10, qe)
-		lean = lerpf(-0.20, 0.22, qe)
-		twist = -0.16 * qe
-		roll = -0.07 * qe
-		hx = -0.12 * qe
-		al = Vector3(lerpf(0.95, -0.55, qe), 0.0, lerpf(-0.16, -0.36, qe))
-		fl = lerpf(1.15, 0.45, qe)
-		ar = Vector3(lerpf(-0.42, 0.52, qe), 0.0, lerpf(0.18, 0.34, qe))
-		fr = lerpf(0.78, 0.95, qe)
-		ry = -0.06
-		toe_r = 0.55 * qe
+		# 腾空收膝（0.10–0.145）→ 双脚并拢往下踩到对方身上（0.145–0.19，踩中在 0.183）→ 绷住 0.19–0.23
+		var q1 := smoothstep(0.10, 0.145, p)
+		var q2 := smoothstep(0.145, 0.19, p)
+		# 收膝
+		var k_ll := lerpf(-0.18, 0.95, q1)
+		var k_lr := lerpf(-0.14, 0.90, q1)
+		var k_sl := lerpf(-0.12, -1.45, q1)
+		var k_sr := lerpf(-0.14, -1.40, q1)
+		# 踩下（双脚并拢、膝微屈、脚掌朝下踩实）
+		ll = lerpf(k_ll, 0.58, q2)
+		lr = lerpf(k_lr, 0.54, q2)
+		sl = lerpf(k_sl, -0.78, q2)
+		sr = lerpf(k_sr, -0.74, q2)
+		lean = lerpf(lerpf(-0.06, -0.16, q1), -0.26, q2)
+		hx = lerpf(-0.08, -0.28, q2)
+		al = Vector3(lerpf(lerpf(0.55, 0.55, q1), 0.30, q2), 0.0, lerpf(-0.20, -0.72, q2))
+		fl = lerpf(lerpf(0.70, 0.90, q1), 0.75, q2)
+		ar = Vector3(lerpf(lerpf(0.40, 0.45, q1), 0.26, q2), 0.0, lerpf(0.22, 0.72, q2))
+		fr = lerpf(lerpf(0.70, 0.90, q1), 0.78, q2)
+		ry = lerpf(lerpf(0.44, 0.80, q1), 0.66, q2)
+		toe_l = lerpf(0.25, 0.0, q1)
+		toe_r = lerpf(0.25, 0.0, q1)
+		splay = lerpf(0.14, 0.26, q1)
 	elif p < 0.32:
+		# 踩实下压：双膝深屈、上身压下去把体重吃在对方身上，双臂下摆蓄力准备蹬离起翻
 		var q := smoothstep(0.23, 0.32, p)
-		ll = lerpf(0.20, 0.55, q)
-		sl = lerpf(-0.44, -0.86, q)
-		lr = lerpf(1.52, 0.52, q)
-		sr = lerpf(-0.10, -0.82, q)
-		lean = lerpf(0.22, -0.30, q)
-		twist = lerpf(-0.16, 0.0, q)
-		hx = lerpf(-0.12, -0.24, q)
-		al = Vector3(lerpf(-0.55, -0.80, q), 0.0, -0.26)
-		fl = lerpf(0.45, 0.62, q)
-		ar = Vector3(lerpf(0.52, -0.35, q), 0.0, 0.22)
-		fr = lerpf(0.95, 0.72, q)
-		ry = lerpf(-0.06, -0.15, q)
+		ll = lerpf(0.58, 0.98, q)
+		lr = lerpf(0.54, 0.94, q)
+		sl = lerpf(-0.78, -1.68, q)
+		sr = lerpf(-0.74, -1.64, q)
+		lean = lerpf(-0.26, -0.42, q)
+		hx = lerpf(-0.28, -0.30, q)
+		al = Vector3(lerpf(0.30, -0.15, q), 0.0, -0.55)
+		fl = lerpf(0.75, 0.90, q)
+		ar = Vector3(lerpf(0.26, -0.15, q), 0.0, 0.55)
+		fr = lerpf(0.78, 0.90, q)
+		ry = lerpf(0.66, 0.28, q)
+		splay = 0.26
 	elif p < 0.74:
+		# 后空翻：借力蹬离，绕身体重心后仰翻一整圈，中段双腿并拢抱膝团身，尾段放开准备双脚落地
 		var q := (p - 0.32) / 0.42
 		var qf := q * q * (3.0 - 2.0 * q)
 		var tw := smoothstep(0.0, 0.26, q) * (1.0 - smoothstep(0.80, 1.0, q))
 		var land := smoothstep(0.82, 1.0, q)
-		ll = lerpf(0.50, 0.30, land)
-		sl = lerpf(-0.86, -0.55, land)
-		lr = lerpf(0.58, 0.36, land)
-		sr = lerpf(-0.84, -0.58, land)
-		lean = lerpf(-0.30, -0.10, land)
-		hx = lerpf(-0.24, 0.0, land)
-		al = Vector3(lerpf(-0.80, 0.42, land), 0.0, lerpf(-0.26, -0.42, land))
-		fl = lerpf(0.62, 1.05, land)
-		ar = Vector3(lerpf(-0.30, 0.30, land), 0.0, lerpf(0.22, 0.40, land))
-		fr = lerpf(0.72, 0.95, land)
-		ll = lerpf(ll, 1.15, tw)
-		sl = lerpf(sl, -1.95, tw)
-		lr = lerpf(lr, 1.05, tw)
-		sr = lerpf(sr, -1.90, tw)
+		# 起翻姿（接踩实）→ 落地姿（双脚并拢伸下去接地面）
+		ll = lerpf(0.98, 0.26, land)
+		lr = lerpf(0.94, 0.26, land)
+		sl = lerpf(-1.68, -0.46, land)
+		sr = lerpf(-1.64, -0.46, land)
+		lean = lerpf(-0.42, -0.10, land)
+		hx = lerpf(-0.30, 0.0, land)
+		al = Vector3(lerpf(-0.15, 0.42, land), 0.0, lerpf(-0.55, -0.45, land))
+		fl = lerpf(0.90, 1.00, land)
+		ar = Vector3(lerpf(-0.15, 0.35, land), 0.0, lerpf(0.55, 0.42, land))
+		fr = lerpf(0.90, 0.92, land)
+		ll = lerpf(ll, 1.20, tw)
+		lr = lerpf(lr, 1.16, tw)
+		sl = lerpf(sl, -1.98, tw)
+		sr = lerpf(sr, -1.94, tw)
 		lean = lerpf(lean, -0.58, tw)
 		hx = lerpf(hx, -0.35, tw)
 		al = Vector3(lerpf(al.x, 0.88, tw), 0.0, lerpf(al.z, -0.22, tw))
 		fl = lerpf(fl, 1.85, tw)
 		ar = Vector3(lerpf(ar.x, 0.78, tw), 0.0, lerpf(ar.z, -0.05, tw))
 		fr = lerpf(fr, 1.85, tw)
+		splay = lerpf(0.26, 0.06, tw)
 		spin = TAU * qf
-		arc = 0.72 * sin(PI * q)
+		arc = 0.70 * sin(PI * q)
+		ry = 0.28 * (1.0 - q)
 	else:
+		# 双脚同时落地缓冲 + 向后倒两步（右→左），双臂展开稳住重心
 		var q := clampf((p - 0.74) / 0.26, 0.0, 1.0)
-		var dip := 1.0 - smoothstep(0.0, 0.22, q)
-		var s1 := sin(PI * clampf(q * 2.0, 0.0, 1.0))
-		var s2 := sin(PI * clampf(q * 2.0 - 1.0, 0.0, 1.0))
-		ll = 0.10 - 0.55 * s2
-		sl = -0.32 - 0.80 * s2
-		lr = -0.06 - 0.55 * s1
-		sr = -0.26 - 0.80 * s1
-		ry = -0.10 * dip - 0.04 * (1.0 - q) - 0.02 * (s1 + s2)
+		var dip := 1.0 - smoothstep(0.0, 0.24, q)
+		var s1 := sin(PI * clampf(q * 2.0 - 0.15, 0.0, 1.0))
+		var s2 := sin(PI * clampf(q * 2.0 - 1.15, 0.0, 1.0))
+		ll = 0.22 + 0.24 * dip - 0.58 * s2
+		sl = -0.46 - 0.34 * dip - 0.80 * s2
+		lr = 0.20 + 0.24 * dip - 0.58 * s1
+		sr = -0.44 - 0.34 * dip - 0.80 * s1
+		ry = -0.06 * dip - 0.05 * (1.0 - q) - 0.02 * (s1 + s2)
 		lean = -0.12 + 0.16 * sin(PI * q)
 		twist = 0.10 * sin(TAU * q)
 		hx = -0.04
@@ -1325,7 +1352,7 @@ func _apply_kick_pose(p: float) -> void:
 		fl = 1.00
 		ar = Vector3(0.26, 0.0, 0.40)
 		fr = 0.92
-		# 收尾 0.85→1.0 并回站立姿，避免切回待机时跳一下
+		splay = 0.08
 		var e := smoothstep(0.85, 1.0, q)
 		ll = lerpf(ll, 0.035, e)
 		sl = lerpf(sl, 0.0, e)
@@ -1346,11 +1373,11 @@ func _apply_kick_pose(p: float) -> void:
 	arm_r.rotation = ar
 	fore_r.rotation.x = fr
 	torso.rotation = Vector3(lean, twist, roll)
-	leg_l.rotation = Vector3(ll, 0.0, 0.0)
-	leg_r.rotation = Vector3(lr, 0.0, 0.0)
+	leg_l.rotation = Vector3(ll, 0.0, -splay)
+	leg_r.rotation = Vector3(lr, 0.0, splay)
 	shin_l.rotation.x = sl
 	shin_r.rotation.x = sr
-	foot_l.rotation.x = -(ll + sl)
+	foot_l.rotation.x = -(ll + sl) + toe_l
 	foot_r.rotation.x = -(lr + sr) + toe_r
 	head.rotation = Vector3(hx, 0.0, 0.0)
 	root_visual.position.x = 0.0
