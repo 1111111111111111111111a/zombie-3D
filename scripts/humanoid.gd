@@ -51,6 +51,8 @@ var run_phase := 0.0
 var attack_t := -1.0
 var attack_dur := 0.42
 var attack_mode := "slash"   # slash 战斗挥砍 / chop 横砍树 / mine 竖挖矿
+var chop_loop := false       # 砍树采集循环进行中（由 player3d 每帧设置）：循环间隙保持准备站姿、不回到笔直待机
+var _act_w := 0.0            # 采集动作姿势权重（平滑过渡：待机 0 ↔ 动作 1）
 var hit_t := -1.0
 var dead := false
 var _dead_t := 0.0
@@ -506,6 +508,12 @@ const CROUCH_DUTY := 0.56
 #   ar / al：右上臂 / 左上臂 rotation；fr / fl：右 / 左前臂 rotation.x
 #   twist / lean / roll：躯干拧转 / 前俯 / 侧倾；ll·sl·lr·sr：左·右 大腿·小腿
 #   wp：柴刀局部旋转；rx：重心左右横移；ftl / ftr：脚掌额外俯仰（0=平踩，负=脚跟抬起踮脚）；hx：头部附加俯仰
+# 站立负重（v0.15 修）：主角背着背包，待机/走路不再是笔直站着——上身前倾约 6.6°、双膝微屈（腿长反解自然压低约 9mm）
+const PACK_LEAN := 0.115
+const IDLE_HIP_L := 0.18
+const IDLE_KNEE_L := 0.30
+const IDLE_HIP_R := -0.04
+const IDLE_KNEE_R := 0.16
 const POSE_IDLE := {
 	"ar": Vector3(0.10, 0.0, 0.12), "fr": 0.40,
 	"al": Vector3(0.05, 0.0, -0.10), "fl": 0.26,
@@ -524,38 +532,47 @@ const POSE_IDLE_2H := {
 	"ll": 0.035, "sl": 0.0, "lr": -0.025, "sr": 0.0,
 	"rx": 0.0, "ftl": 0.0, "ftr": 0.0, "hx": 0.0,
 }
-# 砍树（双手横砍）：侧身把柴刀双手收到右腰侧放平（刀尖朝右前）→ 拧腰带动双臂横扫过身前，在 p=0.50 砍进树干 → 向左收势 → 回位
+# 砍树准备站姿（v0.15 修）：两脚前后错开、双膝屈、重心压低、上身前倾；双手把柴刀收在右腰侧放平。
+# 砍树循环里每一刀的首尾都停在这个站姿（不再回到笔直待机），所以整轮砍伐都保持俯身的伐木姿态
+const CHOP_READY := {
+	"grip": Vector3(0.25, 0.35, -0.22), "tip": Vector3(0.76, 0.20, -0.62), "flat": Vector3(-0.16, 0.98, 0.13),
+	"twist": -0.22, "lean": -0.26, "roll": 0.0,
+	"ll": 0.66, "sl": -0.82, "lr": -0.30, "sr": -0.42,
+	"rx": 0.02, "ftl": 0.0, "ftr": -0.28, "hx": 0.0,
+}
+# 砍树（双手横砍）：右腰侧蓄势（身子右拧、压到右后腿）→ 拧腰带动双臂横扫过身前，在 p=0.50 砍进树干 → 向左收势 → 回准备站姿
+# 全程屈膝前倾（准备 lean 0.26 → 命中 lean 0.46，重心压低约 10cm），不再在每一刀之间站直
 const CHOP_KEYS := [
-	[0.00, POSE_IDLE_2H, "s"],
+	[0.00, CHOP_READY, "s"],
 	[0.34, {
 		# 蓄势：身子向右拧（右肩在后）、重心压到右后腿、双手把刀收到右腰侧放平（刀面水平、刀尖朝右前）
-		"grip": Vector3(0.23, 0.36, -0.25), "tip": Vector3(0.75, 0.21, -0.63), "flat": Vector3(-0.16, 0.98, 0.13),
-		"twist": -0.38, "lean": 0.03, "roll": 0.03,
-		"ll": 0.22, "sl": -0.26, "lr": -0.06, "sr": -0.20,
-		"rx": 0.045, "ftl": 0.0, "ftr": -0.22, "hx": 0.0,
+		"grip": Vector3(0.26, 0.34, -0.19), "tip": Vector3(0.79, 0.18, -0.59), "flat": Vector3(-0.16, 0.98, 0.13),
+		"twist": -0.44, "lean": -0.24, "roll": 0.03,
+		"ll": 0.62, "sl": -0.80, "lr": -0.34, "sr": -0.46,
+		"rx": 0.04, "ftl": 0.0, "ftr": -0.32, "hx": 0.0,
 	}, "s"],
 	[0.43, {
-		# 出刀中段：拧腰把双手和刀从右侧甩到身前（刀尖斜着带前）
-		"grip": Vector3(0.20, 0.43, -0.37), "tip": Vector3(0.49, 0.28, -0.82), "flat": Vector3(-0.15, 0.96, 0.24),
-		"twist": 0.05, "lean": -0.10, "roll": 0.0,
-		"ll": 0.27, "sl": -0.29, "lr": -0.08, "sr": -0.22,
-		"rx": 0.0, "ftl": 0.0, "ftr": -0.25, "hx": 0.0,
+		# 出刀中段：拧腰把双手和刀从右侧甩到身前（刀尖斜着带前），上身前压
+		"grip": Vector3(0.21, 0.42, -0.32), "tip": Vector3(0.56, 0.27, -0.79), "flat": Vector3(-0.15, 0.96, 0.24),
+		"twist": 0.05, "lean": -0.34, "roll": 0.0,
+		"ll": 0.66, "sl": -0.84, "lr": -0.28, "sr": -0.42,
+		"rx": 0.0, "ftl": 0.0, "ftr": -0.32, "hx": 0.0,
 	}, "in"],
 	[0.50, {
-		# 命中：拧腰把双手送到身前中线、刀面放平、刀尖横着切进身前的树干
-		"grip": Vector3(0.28, 0.44, -0.33), "tip": Vector3(0.43, 0.24, -0.87), "flat": Vector3(-0.11, 0.97, 0.21),
-		"twist": 0.50, "lean": -0.22, "roll": 0.0,
-		"ll": 0.30, "sl": -0.30, "lr": -0.10, "sr": -0.24,
-		"rx": -0.03, "ftl": 0.0, "ftr": -0.28, "hx": 0.0,
+		# 命中：腰往前压得更低、双膝再沉一点，拧腰把双手送到身前中线、刀面放平、刀尖横着切进身前的树干
+		"grip": Vector3(0.28, 0.44, -0.30), "tip": Vector3(0.43, 0.24, -0.87), "flat": Vector3(-0.11, 0.97, 0.21),
+		"twist": 0.50, "lean": -0.46, "roll": 0.0,
+		"ll": 0.70, "sl": -0.88, "lr": -0.26, "sr": -0.40,
+		"rx": -0.02, "ftl": 0.0, "ftr": -0.34, "hx": 0.0,
 	}, "in"],
 	[0.64, {
-		# 收势：刀继续扫到左前方，双手收到左腰前
-		"grip": Vector3(0.20, 0.45, -0.31), "tip": Vector3(0.24, 0.30, -0.92), "flat": Vector3(-0.08, 0.95, 0.29),
-		"twist": 0.72, "lean": -0.16, "roll": 0.0,
-		"ll": 0.30, "sl": -0.30, "lr": -0.10, "sr": -0.24,
-		"rx": -0.04, "ftl": 0.0, "ftr": -0.28, "hx": 0.0,
+		# 收势：刀继续扫到左前方，双手收到左腰前，身子还压着
+		"grip": Vector3(0.20, 0.46, -0.28), "tip": Vector3(0.24, 0.30, -0.92), "flat": Vector3(-0.08, 0.95, 0.29),
+		"twist": 0.72, "lean": -0.40, "roll": 0.0,
+		"ll": 0.70, "sl": -0.88, "lr": -0.26, "sr": -0.40,
+		"rx": -0.03, "ftl": 0.0, "ftr": -0.34, "hx": 0.0,
 	}, "out"],
-	[1.00, POSE_IDLE_2H, "s"],
+	[1.00, CHOP_READY, "s"],
 ]
 # 挖矿（双手竖挖）：正对石头双手把柴刀举过头顶（略靠后）→ 上身前俯、屈膝、双臂向下劈到石头上（p=0.50）→ 顿一下 → 回位
 const CHOP_DUR := 0.80
@@ -625,10 +642,14 @@ func _lerp_pose(a: Dictionary, b: Dictionary, t: float) -> Dictionary:
 	return r
 
 # 把采集姿势套到骨架：身体高度按“腿够地”自动反解（屈膝就自然压低，脚不悬空），脚掌自动摆平（后脚按 ftr 踮起）
-# two_w：双手握刀的混合权重（0=单手待机姿势，1=完全贴柄），用于动作首尾跟待机姿势无缝对接
+# two_w：动作姿势权重（0=待机站姿 → 1=完全动作姿势）：手臂 IK 混合 + 躯干前倾/拧转、双腿、重心一起混合，
+#        所以采集开始时从待机平滑沉进准备站姿、结束时再平滑起身，循环中间权重一直是 1
 func _apply_action_pose(ps: Dictionary, two_w: float = 0.0) -> void:
-	var ll: float = ps["ll"]; var sl: float = ps["sl"]
-	var lr: float = ps["lr"]; var sr: float = ps["sr"]
+	var bw := clampf(two_w, 0.0, 1.0)
+	var ll: float = lerpf(IDLE_HIP_L, float(ps["ll"]), bw)
+	var sl: float = lerpf(-IDLE_KNEE_L, float(ps["sl"]), bw)
+	var lr: float = lerpf(IDLE_HIP_R, float(ps["lr"]), bw)
+	var sr: float = lerpf(-IDLE_KNEE_R, float(ps["sr"]), bw)
 	if ps.has("grip"):
 		_apply_twohand(ps, two_w)
 	else:
@@ -638,20 +659,20 @@ func _apply_action_pose(ps: Dictionary, two_w: float = 0.0) -> void:
 		fore_l.rotation.x = ps["fl"]
 		if weapon != null:
 			weapon.rotation = ps["wp"]
-	torso.rotation = Vector3(float(ps["lean"]) - hunch, float(ps["twist"]), float(ps["roll"]))
+	torso.rotation = Vector3(lerpf(-PACK_LEAN, float(ps["lean"]), bw) - hunch, float(ps["twist"]) * bw, float(ps["roll"]) * bw)
 	leg_l.rotation.x = ll
 	leg_r.rotation.x = lr
 	shin_l.rotation.x = sl
 	shin_r.rotation.x = sr
 	if foot_l != null:
-		foot_l.rotation.x = -(ll + sl) + float(ps["ftl"])
-		foot_r.rotation.x = -(lr + sr) + float(ps["ftr"])
+		foot_l.rotation.x = -(ll + sl) + float(ps["ftl"]) * bw
+		foot_r.rotation.x = -(lr + sr) + float(ps["ftr"]) * bw
 	var dl := 0.40 * cos(ll) + 0.405 * cos(ll + sl) + 0.102
 	var dr := 0.40 * cos(lr) + 0.405 * cos(lr + sr) + 0.102
-	root_visual.position.y = maxf(dl, dr) - 0.907
-	root_visual.position.x = float(ps["rx"])
-	head.rotation.x = -float(ps["lean"]) * 0.35 + float(ps["hx"])
-	head.rotation.y = -float(ps["twist"]) * 0.55
+	root_visual.position.y = (maxf(dl, dr) - 0.907) * bw
+	root_visual.position.x = float(ps["rx"]) * bw
+	head.rotation.x = -float(ps["lean"]) * 0.35 * bw + float(ps["hx"]) * bw
+	head.rotation.y = -float(ps["twist"]) * 0.55 * bw
 
 # 双手混合权重：起步一小段从单手待机过渡到双手，收尾前一段再放开，保证 p=0/1 与待机完全一致
 func _twohand_weight(p: float) -> float:
@@ -1016,8 +1037,8 @@ func _process(delta: float) -> void:
 		# 左右腿各自的走/跑关键帧姿势，站立→走→跑 逐层混合；再与蹲伏步态（原地蹲姿 ↔ 蹲走）混合
 		var pl := _cyc(GAIT_WALK, u).lerp(_cyc(GAIT_RUN, u), run_k)
 		var pr := _cyc(GAIT_WALK, u + 0.5).lerp(_cyc(GAIT_RUN, u + 0.5), run_k)
-		pl = Vector3(0.035, 0.0, 0.0).lerp(pl, walk_k)
-		pr = Vector3(-0.025, 0.0, 0.0).lerp(pr, walk_k)
+		pl = Vector3(IDLE_HIP_L, IDLE_KNEE_L, IDLE_KNEE_L - IDLE_HIP_L).lerp(pl, walk_k)
+		pr = Vector3(IDLE_HIP_R, IDLE_KNEE_R, IDLE_KNEE_R - IDLE_HIP_R).lerp(pr, walk_k)
 		if ck > 0.001:
 			var cl := CROUCH_IDLE_L.lerp(_cyc(GAIT_CROUCH, u), walk_k)
 			var cr := CROUCH_IDLE_R.lerp(_cyc(GAIT_CROUCH, u + 0.5), walk_k)
@@ -1060,6 +1081,9 @@ func _process(delta: float) -> void:
 			elif ty < -5.0:
 				ty = maxf(drop_l, drop_r) - 0.907
 			target_y = lerpf(breathe * 0.008, ty, maxf(move_k, stop_ws))
+		else:
+			# 待机：两脚都踩地，微屈膝就自然压低一点（和走路同一套腿长反解）
+			target_y = maxf(drop_l, drop_r) - 0.907 + breathe * 0.008
 		_gait_y += (target_y - _gait_y) * (1.0 - exp(-18.0 * delta))
 		root_y = _gait_y
 		# 脚踝角度：支撑脚按身体高度反解（脚跟→全掌→脚尖滚；蹲伏时=脚掌贴地、胫骨前倾），摆动脚用关键帧
@@ -1082,6 +1106,8 @@ func _process(delta: float) -> void:
 			foot_r.rotation.x = fr_a
 		# 躯干：前倾（跑步更大）+ 每步轻微点头 + 肩反向扭转 + 重心侧倾
 		run_lean = -(0.085 + 0.215 * run_k) * walk_k - cos(2.0 * TAU * (u - 0.08)) * (0.010 + 0.022 * run_k) * walk_k
+		# 背包负重（v0.15 修）：站着不再笔直——上身前倾约 6.6°（走动保留七成，蹲伏时由 crouch 的前俯接管）
+		run_lean -= PACK_LEAN * (1.0 - 0.30 * walk_k) * (1.0 - ck)
 		run_twist = -cos(TAU * (u - 0.03)) * (0.11 + 0.08 * run_k) * walk_k
 		torso_roll = -sin(TAU * u) * (0.045 - 0.015 * run_k) * walk_k
 		# 俯视角适配（v0.14）：腿被上身挡住，把肩臂摆动和身体左右晃动放大 TOPDOWN_AMP 倍
@@ -1215,12 +1241,18 @@ func _process(delta: float) -> void:
 		attack_t -= delta
 		var p := 1.0 - clampf(attack_t / attack_dur, 0.0, 1.0)
 		if attack_mode == "chop":
-			_apply_action_pose(_sample_keys(CHOP_KEYS, p), _twohand_weight(p))
+			# 采集循环中（chop_loop）每一刀首尾都停在准备站姿、权重保持 1，不再站直；
+			# 结束/中断后处理下一刀时（chop_loop=false）按关键帧淡回待机
+			var wc := 1.0 if chop_loop else _twohand_weight(p)
+			_act_w = move_toward(_act_w, wc, delta / 0.14)
+			_apply_action_pose(_sample_keys(CHOP_KEYS, p), _act_w)
 			posed = true
 		elif attack_mode == "mine":
+			_act_w = move_toward(_act_w, 0.0, delta / 0.10)
 			_apply_action_pose(_sample_keys(MINE_KEYS, p), _twohand_weight(p))
 			posed = true
 		else:
+			_act_w = move_toward(_act_w, 0.0, delta / 0.10)
 			if p < 0.34:
 				var q := smoothstep(0.0, 0.34, p)
 				arm_r.rotation = Vector3(a_r, 0.0, z_r).lerp(Vector3(-2.15, -0.25, -0.30), q)
@@ -1232,6 +1264,13 @@ func _process(delta: float) -> void:
 				fore_r.rotation.x = lerpf(-0.55, 0.15, q2)
 				twist = lerpf(0.38, -0.55, q2)
 			lean -= 0.16 * sin(p * PI)
+	elif chop_loop and attack_mode == "chop":
+		# 采集中两刀之间的空帧：保持屈膝前倾的准备站姿，绝不停回笔直待机
+		_act_w = move_toward(_act_w, 1.0, delta / 0.14)
+		_apply_action_pose(CHOP_READY, _act_w)
+		posed = true
+	else:
+		_act_w = move_toward(_act_w, 0.0, delta / 0.10)
 	if not posed:
 		arm_l.rotation = Vector3(a_l, 0.0, z_l)
 		if attack_t <= 0.0:

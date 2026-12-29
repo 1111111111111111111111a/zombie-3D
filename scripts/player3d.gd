@@ -153,6 +153,7 @@ func _physics_process(delta: float) -> void:
 			vt *= 0.35
 	_update_speed(vt, delta)
 	model.move_speed = speed
+	model.chop_loop = gathering and gather_kind == "chop"
 	if has_input:
 		model.run_ratio = move_toward(model.run_ratio, 1.0 if (running and not want_crouch) else 0.45, delta * 4.5)
 	else:
