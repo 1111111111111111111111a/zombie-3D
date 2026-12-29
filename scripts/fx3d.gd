@@ -183,7 +183,7 @@ static func spawn_chop_arc(parent: Node3D, pos: Vector3, yaw: float, radius: flo
 
 # —— 战斗挥砍刃光（v0.17）：和砍树月牙同一套「贴屏幕平面的细月牙」，但更斜更长，模拟从右上往左下的横向斜劈；
 # 旧的 spawn_slash 是脚边一块半径 2.8m 的大扇形，人物才 1.7m 高，俯视角看像地上铺了一大块白饼，已不再用于战斗挥砍
-static func spawn_slash_arc(parent: Node3D, pos: Vector3, yaw: float, radius: float = 1.05) -> void:
+static func spawn_slash_arc(parent: Node3D, pos: Vector3, yaw: float, radius: float = 1.05, roll: float = 0.66) -> void:
 	if parent == null or not is_instance_valid(parent):
 		return
 	var mi := MeshInstance3D.new()
@@ -205,8 +205,8 @@ static func spawn_slash_arc(parent: Node3D, pos: Vector3, yaw: float, radius: fl
 		var cb := cam.global_transform.basis
 		mi.global_transform = Transform3D(Basis(-cb.x, cb.z, cb.y), pos)
 		# 绕屏幕法线转：月牙鼓出方向从正下转向右下（刀往角色左前方扫出去），再稍微歪一点带斜劈的倾斜感
-		mi.rotate_object_local(Vector3(0.0, 1.0, 0.0), 0.66)
-		mi.rotate_object_local(Vector3(0.0, 0.0, 1.0), 0.22)
+		mi.rotate_object_local(Vector3(0.0, 1.0, 0.0), roll)
+		mi.rotate_object_local(Vector3(0.0, 0.0, 1.0), 0.22 if absf(roll) > 0.2 else 0.0)
 	else:
 		mi.rotation = Vector3(-PI * 0.5 - 0.30, yaw, 0.20)
 	mi.scale = Vector3(0.78, 0.86, 1.0)

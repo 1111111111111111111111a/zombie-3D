@@ -415,7 +415,13 @@ func _do_hit() -> void:
 	else:
 		# 战斗挥砍：贴屏幕平面的细月牙刃光，落在身前胸腰之间（v0.17 重做，替掉脚边大扇形）
 		var leftv := Vector3(facing.z, 0.0, -facing.x)
-		FX3D.spawn_slash_arc(get_parent(), global_position + facing * 0.24 + leftv * 0.50 + Vector3(0.0, 0.98, 0.0), yaw, 1.0)
+		var sk: String = model.slash_kind() if model != null and model.has_method("slash_kind") else "L"
+		if sk == "V":
+			FX3D.spawn_slash_arc(get_parent(), global_position + facing * 0.42 + leftv * 0.06 + Vector3(0.0, 0.92, 0.0), yaw, 1.05, 0.0)
+		elif sk == "R":
+			FX3D.spawn_slash_arc(get_parent(), global_position + facing * 0.24 - leftv * 0.46 + Vector3(0.0, 0.98, 0.0), yaw, 1.0, -0.66)
+		else:
+			FX3D.spawn_slash_arc(get_parent(), global_position + facing * 0.24 + leftv * 0.50 + Vector3(0.0, 0.98, 0.0), yaw, 1.0, 0.66)
 
 	var hit_any := false
 	var hit_pos := global_position + facing * 1.5 + Vector3(0.0, 1.2, 0.0)

@@ -55,6 +55,8 @@ var _sh_z := 0.0
 var _sh_scale := 1.0
 var _sh_strength := 0.5
 var run_phase := 0.0
+var slash_v := 0          # v0.17 挥砍变体序号（单手 竖劈/横扫/反斜劈 + 双手 大砍刀/长刀/大锤）
+var _slash_gap := 9.0     # 距上次挥砍的时间（>1.6s 重新从第一套开始）
 var hold_theta := 0.0   # v0.17 拿刀：手腕相对前臂的角度——站立自然下垂 0°，跑动时约 45°（刀与前臂成 45°）
 var attack_t := -1.0
 var attack_dur := 0.42
@@ -895,6 +897,250 @@ const SLASH_KEYS := [
 	[1.00, SLASH_READY, "s"],
 ]
 
+# ———— 单手挥砍变体 B：右后拉 → 左前横扫（刀面近水平，俯视角能看到整条刀横扫过去）————
+const SLASH_SWEEP := [
+	[0.00, SLASH_READY, "s"],
+	[0.17, {
+		# 右后拉刀：身子右拧、刀拉到右腰后侧、刀尖朝右后，刀面近水平
+		"rgrip": Vector3(0.40, 0.34, 0.12), "rtip": Vector3(0.60, -0.06, 0.80), "rflat": Vector3(0.20, 0.88, 0.42),
+		"al": Vector3(0.70, 0.0, -0.32), "fl": 0.90,
+		"twist": -0.48, "lean": 0.04, "roll": 0.03,
+		"ll": 0.38, "sl": -0.54, "lr": -0.32, "sr": -0.50,
+		"rx": 0.03, "ftl": 0.0, "ftr": -0.28, "hx": -0.06,
+	}, "out"],
+	[0.25, {
+		# 蓄住：再往后拉一点停住
+		"rgrip": Vector3(0.44, 0.36, 0.16), "rtip": Vector3(0.54, -0.06, 0.84), "rflat": Vector3(0.18, 0.88, 0.44),
+		"al": Vector3(0.74, 0.0, -0.33), "fl": 0.95,
+		"twist": -0.56, "lean": 0.07, "roll": 0.035,
+		"ll": 0.36, "sl": -0.52, "lr": -0.33, "sr": -0.51,
+		"rx": 0.04, "ftl": 0.0, "ftr": -0.30, "hx": -0.06,
+	}, "s"],
+	[0.305, {
+		# 中段：腰回正、刀从右往身前扫过来，刀尖朝前
+		"rgrip": Vector3(0.26, 0.30, -0.22), "rtip": Vector3(0.12, -0.04, -0.99), "rflat": Vector3(0.12, 0.90, 0.30),
+		"al": Vector3(0.15, 0.0, -0.30), "fl": 0.60,
+		"twist": -0.06, "lean": -0.10, "roll": 0.0,
+		"ll": 0.50, "sl": -0.66, "lr": -0.28, "sr": -0.44,
+		"rx": 0.0, "ftl": 0.0, "ftr": -0.26, "hx": -0.08,
+	}, "in"],
+	[0.348, {
+		# 命中：刀扫到左前方，腰左拧、上身前压
+		"rgrip": Vector3(-0.10, 0.26, -0.36), "rtip": Vector3(-0.80, -0.12, -0.58), "rflat": Vector3(0.06, 0.92, 0.34),
+		"al": Vector3(-0.50, 0.0, -0.30), "fl": 0.45,
+		"twist": 0.50, "lean": -0.26, "roll": -0.03,
+		"ll": 0.62, "sl": -0.80, "lr": -0.20, "sr": -0.36,
+		"rx": -0.035, "ftl": 0.0, "ftr": -0.28, "hx": -0.10,
+	}, "in"],
+	[0.47, {
+		# 咬住：再往左带一点
+		"rgrip": Vector3(-0.14, 0.22, -0.30), "rtip": Vector3(-0.90, -0.10, -0.40), "rflat": Vector3(0.06, 0.92, 0.34),
+		"al": Vector3(-0.60, 0.0, -0.28), "fl": 0.35,
+		"twist": 0.60, "lean": -0.29, "roll": -0.03,
+		"ll": 0.64, "sl": -0.82, "lr": -0.19, "sr": -0.35,
+		"rx": -0.04, "ftl": 0.0, "ftr": -0.30, "hx": -0.10,
+	}, "out"],
+	[0.72, {
+		"rgrip": Vector3(0.10, 0.26, -0.28), "rtip": Vector3(0.22, -0.28, -0.93), "rflat": Vector3(0.85, 0.25, 0.35),
+		"al": Vector3(0.10, 0.0, -0.30), "fl": 0.60,
+		"twist": 0.16, "lean": -0.18, "roll": 0.0,
+		"ll": 0.56, "sl": -0.72, "lr": -0.22, "sr": -0.38,
+		"rx": -0.02, "ftl": 0.0, "ftr": -0.24, "hx": -0.05,
+	}, "s"],
+	[1.00, SLASH_READY, "s"],
+]
+
+# ———— 单手挥砍变体 C：从左肩上方起手 → 斜劈到右下（反斜劈）————
+const SLASH_BACK := [
+	[0.00, SLASH_READY, "s"],
+	[0.17, {
+		# 左肩上方起手：右手横过胸前抬到左肩上方，刀尖朝左上后，刀面侧向；身子左拧
+		"rgrip": Vector3(-0.08, 0.60, -0.10), "rtip": Vector3(-0.42, 0.86, 0.28), "rflat": Vector3(0.90, 0.02, 0.30),
+		"al": Vector3(-0.30, 0.0, -0.40), "fl": 1.00,
+		"twist": 0.34, "lean": 0.06, "roll": -0.03,
+		"ll": 0.40, "sl": -0.54, "lr": -0.30, "sr": -0.48,
+		"rx": -0.03, "ftl": 0.0, "ftr": -0.24, "hx": -0.04,
+	}, "out"],
+	[0.25, {
+		# 蓄住：再抬高一点、身子再左拧一点
+		"rgrip": Vector3(-0.10, 0.64, -0.08), "rtip": Vector3(-0.36, 0.90, 0.26), "rflat": Vector3(0.90, 0.02, 0.30),
+		"al": Vector3(-0.34, 0.0, -0.42), "fl": 1.05,
+		"twist": 0.40, "lean": 0.09, "roll": -0.035,
+		"ll": 0.38, "sl": -0.52, "lr": -0.31, "sr": -0.49,
+		"rx": -0.035, "ftl": 0.0, "ftr": -0.26, "hx": -0.04,
+	}, "s"],
+	[0.305, {
+		# 中段：腰回扫、刀从左上往身前右下方砍下去
+		"rgrip": Vector3(0.10, 0.40, -0.30), "rtip": Vector3(0.14, -0.20, -0.97), "rflat": Vector3(0.95, 0.02, 0.20),
+		"al": Vector3(0.10, 0.0, -0.30), "fl": 0.60,
+		"twist": 0.05, "lean": -0.10, "roll": 0.0,
+		"ll": 0.50, "sl": -0.66, "lr": -0.28, "sr": -0.44,
+		"rx": 0.01, "ftl": 0.0, "ftr": -0.26, "hx": -0.08,
+	}, "in"],
+	[0.348, {
+		# 命中：劈到右前下方，腰右拧、上身前压
+		"rgrip": Vector3(0.26, 0.16, -0.36), "rtip": Vector3(0.52, -0.68, -0.52), "rflat": Vector3(0.92, -0.04, 0.28),
+		"al": Vector3(0.40, 0.0, -0.20), "fl": 0.35,
+		"twist": -0.32, "lean": -0.30, "roll": 0.03,
+		"ll": 0.60, "sl": -0.78, "lr": -0.20, "sr": -0.36,
+		"rx": 0.03, "ftl": 0.0, "ftr": -0.28, "hx": -0.10,
+	}, "in"],
+	[0.47, {
+		# 咬住
+		"rgrip": Vector3(0.30, 0.10, -0.32), "rtip": Vector3(0.56, -0.76, -0.40), "rflat": Vector3(0.92, -0.05, 0.28),
+		"al": Vector3(0.46, 0.0, -0.18), "fl": 0.30,
+		"twist": -0.38, "lean": -0.34, "roll": 0.03,
+		"ll": 0.62, "sl": -0.80, "lr": -0.19, "sr": -0.35,
+		"rx": 0.035, "ftl": 0.0, "ftr": -0.30, "hx": -0.10,
+	}, "out"],
+	[0.72, {
+		"rgrip": Vector3(0.16, 0.24, -0.30), "rtip": Vector3(0.24, -0.32, -0.91), "rflat": Vector3(0.92, 0.05, 0.30),
+		"al": Vector3(0.12, 0.0, -0.28), "fl": 0.55,
+		"twist": -0.12, "lean": -0.20, "roll": 0.0,
+		"ll": 0.56, "sl": -0.72, "lr": -0.22, "sr": -0.38,
+		"rx": 0.0, "ftl": 0.0, "ftr": -0.24, "hx": -0.05,
+	}, "s"],
+	[1.00, SLASH_READY, "s"],
+]
+
+# ———— 双手挥砍（大砍刀 / 长刀 / 大锤）：双臂握同一把刀的 IK（grip/tip/flat，左手自动贴柄）————
+const S2_READY := {
+	"grip": Vector3(0.16, 0.20, -0.30), "tip": Vector3(0.22, 0.30, -0.93), "flat": Vector3(0.93, 0.0, 0.25),
+	"twist": -0.12, "lean": -0.12, "roll": 0.0,
+	"ll": 0.46, "sl": -0.62, "lr": -0.26, "sr": -0.42,
+	"rx": 0.0, "ftl": 0.0, "ftr": -0.18, "hx": 0.0,
+}
+# 双手大砍刀：过头竖劈（重、过顶最高点，砍到身前下方）
+const SLASH_2H_CHOP := [
+	[0.00, S2_READY, "s"],
+	[0.16, {
+		"grip": Vector3(0.24, 0.52, 0.06), "tip": Vector3(0.28, 0.82, 0.30), "flat": Vector3(0.95, 0.0, 0.25),
+		"twist": -0.36, "lean": 0.06, "roll": 0.03,
+		"ll": 0.36, "sl": -0.52, "lr": -0.34, "sr": -0.52,
+		"rx": 0.03, "ftl": 0.0, "ftr": -0.28, "hx": -0.06,
+	}, "out"],
+	[0.25, {
+		# 蓄住：举到头顶最高
+		"grip": Vector3(0.20, 0.70, 0.04), "tip": Vector3(0.14, 0.95, 0.28), "flat": Vector3(0.96, 0.0, 0.25),
+		"twist": -0.42, "lean": 0.10, "roll": 0.04,
+		"ll": 0.34, "sl": -0.50, "lr": -0.35, "sr": -0.53,
+		"rx": 0.04, "ftl": 0.0, "ftr": -0.30, "hx": -0.06,
+	}, "s"],
+	[0.305, {
+		"grip": Vector3(0.14, 0.52, -0.26), "tip": Vector3(0.04, 0.15, -0.98), "flat": Vector3(0.97, 0.05, 0.12),
+		"twist": -0.12, "lean": -0.08, "roll": 0.0,
+		"ll": 0.50, "sl": -0.66, "lr": -0.28, "sr": -0.44,
+		"rx": 0.0, "ftl": 0.0, "ftr": -0.26, "hx": -0.08,
+	}, "in"],
+	[0.348, {
+		"grip": Vector3(0.05, 0.18, -0.40), "tip": Vector3(0.02, -0.76, -0.65), "flat": Vector3(0.95, -0.06, 0.26),
+		"twist": 0.30, "lean": -0.30, "roll": -0.03,
+		"ll": 0.62, "sl": -0.80, "lr": -0.20, "sr": -0.36,
+		"rx": -0.035, "ftl": 0.0, "ftr": -0.28, "hx": -0.10,
+	}, "in"],
+	[0.47, {
+		"grip": Vector3(0.02, 0.12, -0.37), "tip": Vector3(-0.04, -0.85, -0.52), "flat": Vector3(0.95, -0.08, 0.26),
+		"twist": 0.38, "lean": -0.34, "roll": -0.03,
+		"ll": 0.64, "sl": -0.82, "lr": -0.19, "sr": -0.35,
+		"rx": -0.04, "ftl": 0.0, "ftr": -0.30, "hx": -0.10,
+	}, "out"],
+	[0.72, {
+		"grip": Vector3(0.14, 0.24, -0.30), "tip": Vector3(0.18, -0.28, -0.94), "flat": Vector3(0.90, 0.0, 0.40),
+		"twist": 0.12, "lean": -0.20, "roll": 0.0,
+		"ll": 0.56, "sl": -0.72, "lr": -0.22, "sr": -0.38,
+		"rx": -0.02, "ftl": 0.0, "ftr": -0.24, "hx": -0.05,
+	}, "s"],
+	[1.00, S2_READY, "s"],
+]
+# 双手长刀：右后蓄力 → 大横扫到左前（刀面近水平，扫幅最大）
+const SLASH_2H_LONG := [
+	[0.00, S2_READY, "s"],
+	[0.17, {
+		"grip": Vector3(0.30, 0.34, 0.10), "tip": Vector3(0.60, 0.05, 0.80), "flat": Vector3(0.30, 0.86, 0.32),
+		"twist": -0.52, "lean": 0.04, "roll": 0.03,
+		"ll": 0.38, "sl": -0.54, "lr": -0.32, "sr": -0.50,
+		"rx": 0.03, "ftl": 0.0, "ftr": -0.28, "hx": -0.06,
+	}, "out"],
+	[0.25, {
+		"grip": Vector3(0.32, 0.36, 0.14), "tip": Vector3(0.54, 0.05, 0.84), "flat": Vector3(0.28, 0.86, 0.34),
+		"twist": -0.60, "lean": 0.07, "roll": 0.035,
+		"ll": 0.36, "sl": -0.52, "lr": -0.33, "sr": -0.51,
+		"rx": 0.04, "ftl": 0.0, "ftr": -0.30, "hx": -0.06,
+	}, "s"],
+	[0.305, {
+		"grip": Vector3(0.18, 0.30, -0.22), "tip": Vector3(0.10, 0.02, -0.99), "flat": Vector3(0.10, 0.92, 0.25),
+		"twist": -0.10, "lean": -0.06, "roll": 0.0,
+		"ll": 0.50, "sl": -0.66, "lr": -0.28, "sr": -0.44,
+		"rx": 0.0, "ftl": 0.0, "ftr": -0.26, "hx": -0.08,
+	}, "in"],
+	[0.348, {
+		"grip": Vector3(-0.09, 0.24, -0.34), "tip": Vector3(-0.78, -0.05, -0.62), "flat": Vector3(0.05, 0.92, 0.30),
+		"twist": 0.50, "lean": -0.22, "roll": -0.03,
+		"ll": 0.62, "sl": -0.80, "lr": -0.20, "sr": -0.36,
+		"rx": -0.035, "ftl": 0.0, "ftr": -0.28, "hx": -0.10,
+	}, "in"],
+	[0.47, {
+		"grip": Vector3(-0.13, 0.22, -0.30), "tip": Vector3(-0.90, -0.05, -0.42), "flat": Vector3(0.05, 0.92, 0.30),
+		"twist": 0.60, "lean": -0.26, "roll": -0.03,
+		"ll": 0.64, "sl": -0.82, "lr": -0.19, "sr": -0.35,
+		"rx": -0.04, "ftl": 0.0, "ftr": -0.30, "hx": -0.10,
+	}, "out"],
+	[0.72, {
+		"grip": Vector3(0.08, 0.24, -0.28), "tip": Vector3(0.20, 0.15, -0.96), "flat": Vector3(0.60, 0.50, 0.40),
+		"twist": 0.16, "lean": -0.18, "roll": 0.0,
+		"ll": 0.56, "sl": -0.72, "lr": -0.22, "sr": -0.38,
+		"rx": -0.02, "ftl": 0.0, "ftr": -0.24, "hx": -0.05,
+	}, "s"],
+	[1.00, S2_READY, "s"],
+]
+# 双手大锤：举过头顶 → 狠狠砸到身前地面（身子大幅前压、双膝下沉）
+const SLASH_2H_HAMMER := [
+	[0.00, S2_READY, "s"],
+	[0.17, {
+		"grip": Vector3(0.20, 0.64, 0.08), "tip": Vector3(0.16, 0.94, 0.30), "flat": Vector3(0.95, 0.0, 0.25),
+		"twist": -0.28, "lean": 0.10, "roll": 0.03,
+		"ll": 0.34, "sl": -0.50, "lr": -0.36, "sr": -0.54,
+		"rx": 0.03, "ftl": 0.0, "ftr": -0.30, "hx": -0.08,
+	}, "out"],
+	[0.28, {
+		# 举到最高蓄住
+		"grip": Vector3(0.16, 0.74, 0.10), "tip": Vector3(0.10, 0.97, 0.24), "flat": Vector3(0.96, 0.0, 0.25),
+		"twist": -0.36, "lean": 0.14, "roll": 0.04,
+		"ll": 0.32, "sl": -0.48, "lr": -0.37, "sr": -0.55,
+		"rx": 0.04, "ftl": 0.0, "ftr": -0.32, "hx": -0.10,
+	}, "s"],
+	[0.305, {
+		"grip": Vector3(0.10, 0.52, -0.26), "tip": Vector3(0.02, 0.18, -0.98), "flat": Vector3(0.97, 0.03, 0.15),
+		"twist": -0.10, "lean": -0.10, "roll": 0.0,
+		"ll": 0.52, "sl": -0.70, "lr": -0.28, "sr": -0.46,
+		"rx": 0.0, "ftl": 0.0, "ftr": -0.28, "hx": -0.12,
+	}, "in"],
+	[0.348, {
+		# 命中：砸到身前地面
+		"grip": Vector3(0.06, 0.12, -0.40), "tip": Vector3(0.0, -0.86, -0.50), "flat": Vector3(0.96, -0.05, 0.25),
+		"twist": 0.16, "lean": -0.42, "roll": -0.02,
+		"ll": 0.66, "sl": -0.88, "lr": -0.24, "sr": -0.42,
+		"rx": -0.04, "ftl": 0.0, "ftr": -0.32, "hx": -0.14,
+	}, "in"],
+	[0.47, {
+		"grip": Vector3(0.04, 0.07, -0.38), "tip": Vector3(0.0, -0.93, -0.36), "flat": Vector3(0.96, -0.06, 0.25),
+		"twist": 0.20, "lean": -0.45, "roll": -0.02,
+		"ll": 0.68, "sl": -0.90, "lr": -0.23, "sr": -0.41,
+		"rx": -0.045, "ftl": 0.0, "ftr": -0.34, "hx": -0.14,
+	}, "out"],
+	[0.72, {
+		"grip": Vector3(0.14, 0.22, -0.30), "tip": Vector3(0.18, -0.25, -0.95), "flat": Vector3(0.90, 0.0, 0.40),
+		"twist": 0.08, "lean": -0.22, "roll": 0.0,
+		"ll": 0.56, "sl": -0.72, "lr": -0.22, "sr": -0.38,
+		"rx": -0.02, "ftl": 0.0, "ftr": -0.24, "hx": -0.06,
+	}, "s"],
+	[1.00, S2_READY, "s"],
+]
+
+# 连击顺序：三套单手 → 三套双手（大砍刀/长刀/大锤）；1.6s 不出手则从第一套重新开始
+const SLASH_SETS := [SLASH_KEYS, SLASH_SWEEP, SLASH_BACK, SLASH_2H_CHOP, SLASH_2H_LONG, SLASH_2H_HAMMER]
+const SLASH_KINDS := ["V", "L", "R", "V", "L", "V"]
+
 # 按时间取关键帧姿势（分段平滑插值；"in" = 加速砸下，"out" = 减速收势）
 func _sample_keys(keys: Array, p: float) -> Dictionary:
 	var n := keys.size()
@@ -1210,9 +1456,20 @@ func _box(parent: Node3D, size: Vector3, pos: Vector3, col: Color, metallic: flo
 
 
 func play_attack(dur: float = 0.42, mode: String = "slash") -> void:
+	if mode == "slash" and kind == "player":
+		if _slash_gap > 1.6:
+			slash_v = 0
+		else:
+			slash_v = (slash_v + 1) % SLASH_SETS.size()
+		_slash_gap = 0.0
 	attack_mode = mode
 	attack_t = dur
 	attack_dur = dur
+
+
+# 当前挥砍的刃光类型："V" 竖劈(身前正中) / "L" 往左扫 / "R" 往右斜劈
+func slash_kind() -> String:
+	return SLASH_KINDS[clampi(slash_v, 0, SLASH_KINDS.size() - 1)]
 
 
 func play_hit() -> void:
@@ -1573,6 +1830,7 @@ func _process(delta: float) -> void:
 		lean += 0.22 * sin(clampf(hit_t / 0.20, 0.0, 1.0) * PI)
 
 	var posed := false
+	_slash_gap += delta
 	if attack_t > 0.0:
 		attack_t -= delta
 		var p := 1.0 - clampf(attack_t / attack_dur, 0.0, 1.0)
@@ -1605,7 +1863,7 @@ func _process(delta: float) -> void:
 			else:
 				# 战斗挥砍（v0.17 重做）：主角用关键帧姿势（SLASH_KEYS），首尾用权重淡入淡出回待机/走路姿态
 				var wsl := smoothstep(0.0, 0.10, p) * (1.0 - smoothstep(0.72, 0.995, p))
-				_apply_action_pose(_sample_keys(SLASH_KEYS, p), wsl)
+				_apply_action_pose(_sample_keys(SLASH_SETS[clampi(slash_v, 0, SLASH_SETS.size() - 1)], p), wsl)
 				posed = true
 	elif chop_loop and attack_mode == "chop":
 		# 采集中两刀之间的空帧：保持屈膝前倾的准备站姿，绝不停回笔直待机

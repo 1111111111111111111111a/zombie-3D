@@ -663,7 +663,7 @@ func _run_topidle(delta: float) -> void:
 
 
 # 俯视角挥砍演示（v0.17，--topslash）：正式游戏镜头 + HUD
-# 朝左前下方站定 0.8s → 每 0.70s 挥一刀（战斗挥砍 0.42s 一刀）共 3 刀 → 收尾站 0.5s
+# 朝左前下方站定 0.8s → 每 0.70s 挥一刀共 6 刀（单手：竖劈/横扫/反斜劈 → 双手：大砍刀/长刀/大锤；间隔 0.70s < 1.6s 触发连击轮换）→ 收尾站 0.5s
 func _run_topslash(delta: float) -> void:
 	_topslash_t += delta
 	player.demo_control = true
@@ -673,7 +673,7 @@ func _run_topslash(delta: float) -> void:
 	# 面向屏幕左前下方（3/4 正面朝镜头，右臂拉弓/劈出的轮廓最清楚）
 	player.face_pos(player.global_position + Vector3(-0.62, 0.0, 0.78))
 	var t := _topslash_t
-	if _topslash_swung < 3 and t >= 0.8 + _topslash_swung * 0.70:
+	if _topslash_swung < 6 and t >= 0.8 + _topslash_swung * 0.70:
 		player.try_attack()
 		_topslash_swung += 1
 
