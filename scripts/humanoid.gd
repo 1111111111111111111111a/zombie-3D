@@ -453,7 +453,7 @@ const GAIT_RUN := [
 ]
 
 # 循环三次 Hermite 采样
-func _cyc(keys: Array, u: float) -> Vector4:
+func _cyc(keys: Array, u: float) -> Vector3:
 	var n := keys.size()
 	u = fposmod(u, 1.0)
 	var i := n - 1
@@ -483,7 +483,9 @@ func _cyc(keys: Array, u: float) -> Vector4:
 	var t := (uu - u1) / (u2 - u1)
 	var t2 := t * t
 	var t3 := t2 * t
-	return p1 * (2.0 * t3 - 3.0 * t2 + 1.0) + m1 * (t3 - 2.0 * t2 + t) + p2 * (-2.0 * t3 + 3.0 * t2) + m2 * (t3 - t2)
+	var v := p1 * (2.0 * t3 - 3.0 * t2 + 1.0) + m1 * (t3 - 2.0 * t2 + t) + p2 * (-2.0 * t3 + 3.0 * t2) + m2 * (t3 - t2)
+	# 只返回三个通道：x=髋前摆、y=膝屈、z=踝（第 0 通道是相位 u，丢掉）
+	return Vector3(v.y, v.z, v.w)
 
 # 支撑脚踝：按当前身体高度反解脚掌俯仰，脚跟先着地→全掌→提踵蹬地，脚不穿地不悬空
 func _stance_ankle(hip: float, knee: float, u_leg: float, duty: float, root_y_now: float) -> float:
@@ -630,8 +632,8 @@ func _process(delta: float) -> void:
 		# 左右腿各自的走/跑关键帧姿势，站立→走→跑 逐层混合
 		var pl := _cyc(GAIT_WALK, u).lerp(_cyc(GAIT_RUN, u), run_k)
 		var pr := _cyc(GAIT_WALK, u + 0.5).lerp(_cyc(GAIT_RUN, u + 0.5), run_k)
-		pl = Vector4(0.035, 0.0, 0.0, 0.0).lerp(pl, walk_k)
-		pr = Vector4(-0.025, 0.0, 0.0, 0.0).lerp(pr, walk_k)
+		pl = Vector3(0.035, 0.0, 0.0).lerp(pl, walk_k)
+		pr = Vector3(-0.025, 0.0, 0.0).lerp(pr, walk_k)
 		var duty := lerpf(0.55, 0.36, run_k)
 		var ul := u
 		var ur := fposmod(u + 0.5, 1.0)
@@ -657,8 +659,8 @@ func _process(delta: float) -> void:
 		_gait_y += (target_y - _gait_y) * (1.0 - exp(-18.0 * delta))
 		root_y = _gait_y
 		# 脚踝角度：支撑脚按身体高度反解（脚跟→全掌→脚尖滚），摆动脚用关键帧
-		var fl_a := pl.w
-		var fr_a := pr.w
+		var fl_a := pl.z
+		var fr_a := pr.z
 		if stance_l and walk_k > 0.5:
 			fl_a = _stance_ankle(pl.x, pl.y, ul, duty, _gait_y)
 		if stance_r and walk_k > 0.5:
