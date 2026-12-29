@@ -47,6 +47,8 @@ func _ready() -> void:
 		hud.visible = false
 		if "--gait" in OS.get_cmdline_user_args():
 			_showcase_t = 8.0   # 预览用：直接跳到走/跑跟拍段
+		if "--crouch" in OS.get_cmdline_user_args():
+			_showcase_t = 12.0  # 预览用：直接跳到蹲伏段落
 	if demo_mode:
 		hud.title_alpha = 1.0
 		var tw := create_tween()
@@ -459,29 +461,40 @@ func _update_occlusion() -> void:
 
 func _run_showcase(delta: float) -> void:
 	# 主角展示：0-4.2s 脸部特写慢转 → 4.2-8.4s 全身环绕 + 挥砍 → 8.4s 起沿土路往西先走后跑（跟拍侧前方）
+	# → 12.4s 缓步蹲下蹲走 → 16.3s 蹲定环绕收尾
 	_showcase_t += delta
 	var t := _showcase_t
 	var bust := 1.0 - smoothstep(3.5, 4.2, t)
 	var move_k := smoothstep(8.3, 8.9, t)
 	var run_k := smoothstep(10.2, 10.5, t)
+	var run_off := smoothstep(12.15, 12.4, t)
+	var crouch_k := smoothstep(12.4, 12.95, t)
+	var stop_k := smoothstep(16.0, 16.45, t)
 	# 沿土路往西走（(-3,1)→(-11,2.2)→(-22,3.5) 这一段，空地+路面无遮挡）
 	var dir_a := Vector3(-0.976, 0.0, 0.216).normalized()
 	if move_k > 0.5:
+		# 走/跑/蹲走/蹲定全程由演示接管（demo_control 一交回手动输入就会站起来）
 		player.demo_control = true
-		player.demo_move = dir_a
-		player.demo_run = run_k > 0.5
+		player.demo_move = dir_a if stop_k < 0.5 else Vector3.ZERO
+		player.demo_crouch = crouch_k > 0.5
+		player.demo_run = run_k > 0.5 and run_off < 0.5
 	else:
 		player.demo_control = false
 		player.demo_move = Vector3.ZERO
 		player.demo_run = false
-	# 镜头：站立展示阶段绕圈；移动阶段切到人物右前方侧拍并跟拍
+		player.demo_crouch = false
+	# 镜头：站立展示阶段绕圈；移动阶段切到人物右前方侧拍并跟拍；蹲伏段压低拉近；收尾绕到正面看蹲姿
 	var orbit_ang := PI - 0.75 + 0.38 * minf(t, 4.0) + 0.62 * clampf(t - 4.0, 0.0, 4.6)
 	var yaw := player.yaw
 	var move_ang := atan2(0.85 * cos(yaw) - 0.45 * sin(yaw), -0.85 * sin(yaw) - 0.45 * cos(yaw))
 	var ang := lerp_angle(orbit_ang, move_ang, move_k)
+	ang += 1.25 * smoothstep(16.3, 18.6, t)
 	var dist := lerpf(lerpf(4.1, 0.80, bust), 3.4, move_k)
+	dist = lerpf(dist, 3.1, crouch_k)
 	var target_y := lerpf(lerpf(1.02, 1.70, bust), 0.95, move_k)
+	target_y = lerpf(target_y, 0.62, crouch_k)
 	var cam_y := lerpf(lerpf(1.15, 0.18, bust), 0.80, move_k)
+	cam_y = lerpf(cam_y, 0.52, crouch_k)
 	var target := player.global_position + Vector3(0.0, target_y, 0.0)
 	cam.global_position = target + Vector3(sin(ang) * dist, cam_y, cos(ang) * dist)
 	cam.look_at(target, Vector3.UP)

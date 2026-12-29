@@ -124,7 +124,11 @@ func _physics_process(delta: float) -> void:
 			_atk_cd = ATK_CD
 	else:
 		if state == "idle":
-			if dist < aggro_range or force_chase:
+			# 玩家蹲着潜行时察觉半径打折（站立被追到一半不会因为蹲下就脱战）
+			var detect_range := aggro_range
+			if player.has_method("is_crouching") and player.is_crouching():
+				detect_range *= Player3D.CROUCH_SENSE_MUL
+			if dist < detect_range or force_chase:
 				state = "chase"
 			else:
 				mv = _wander(delta)

@@ -23,6 +23,7 @@ var _gait_y := 0.0
 var weapon: Node3D
 
 var run_ratio := 0.0
+var crouch_ratio := 0.0
 var run_phase := 0.0
 var attack_t := -1.0
 var attack_dur := 0.42
@@ -452,6 +453,24 @@ const GAIT_RUN := [
 	Vector4(0.96, 0.56, 0.32, -0.06),
 ]
 
+# 蹲伏潜行（v0.10）：重心压低（髋高约 0.655，比站立低约 0.25m）、小碎步、脚抬得低（≤11cm）、支撑相 0.56
+# 每个 Vector4 = [相位 u, 髋前摆, 膝屈曲, 踝]；支撑脚踝角由 _stance_ankle 反解（脚掌贴地）
+const GAIT_CROUCH := [
+	Vector4(0.00, 1.18, 1.32, 0.10),
+	Vector4(0.10, 1.12, 1.48, 0.00),
+	Vector4(0.22, 1.05, 1.56, 0.00),
+	Vector4(0.34, 0.97, 1.60, 0.00),
+	Vector4(0.46, 0.89, 1.62, 0.00),
+	Vector4(0.56, 0.83, 1.63, -0.12),
+	Vector4(0.62, 0.80, 1.74, -0.26),
+	Vector4(0.70, 0.84, 1.93, -0.20),
+	Vector4(0.78, 0.94, 1.95, -0.06),
+	Vector4(0.88, 1.06, 1.72, 0.10),
+	Vector4(0.95, 1.14, 1.45, 0.12),
+]
+const CROUCH_IDLE := Vector3(1.05, 1.56, 0.0)   # 原地蹲伏（与 GAIT_CROUCH 中段同高，起步不跳）
+const CROUCH_DUTY := 0.56
+
 # 循环三次 Hermite 采样
 func _cyc(keys: Array, u: float) -> Vector3:
 	var n := keys.size()
@@ -497,7 +516,7 @@ func _stance_ankle(hip: float, knee: float, u_leg: float, duty: float, root_y_no
 		else:
 			psi = acos(clampf(ankle_y / 0.2113, -1.0, 1.0)) - 1.066
 			psi = clampf(psi, -1.12, 0.0)
-	return clampf(psi - (hip - knee), -0.95, 0.45)
+	return clampf(psi - (hip - knee), -0.95, 0.95)
 
 func _node(parent: Node3D, pos: Vector3) -> Node3D:
 	var n := Node3D.new()
@@ -596,6 +615,7 @@ func _process(delta: float) -> void:
 	var phase_speed := 8.5 + 9.5 * r
 	if kind == "player":
 		phase_speed = lerpf(14.0, 17.5, clampf((r - 0.45) / 0.55, 0.0, 1.0))
+		phase_speed = lerpf(phase_speed, 10.6, clampf(crouch_ratio, 0.0, 1.0))
 	else:
 		phase_speed = 7.0 + 5.0 * r
 	if r > 0.03:
@@ -625,25 +645,32 @@ func _process(delta: float) -> void:
 	var root_x := 0.0
 
 	if kind == "player":
-		# walk_k：0 站 → 1 走；run_k：0 走 → 1 跑
+		# walk_k：0 站 → 1 走；run_k：0 走 → 1 跑；ck：0 站 → 1 蹲伏
 		var walk_k := clampf(r / 0.45, 0.0, 1.0)
 		var run_k := clampf((r - 0.45) / 0.55, 0.0, 1.0)
+		var ck := clampf(crouch_ratio, 0.0, 1.0)
 		var u := fposmod(ph / TAU, 1.0)
-		# 左右腿各自的走/跑关键帧姿势，站立→走→跑 逐层混合
+		# 左右腿各自的走/跑关键帧姿势，站立→走→跑 逐层混合；再与蹲伏步态（原地蹲姿 ↔ 蹲走）混合
 		var pl := _cyc(GAIT_WALK, u).lerp(_cyc(GAIT_RUN, u), run_k)
 		var pr := _cyc(GAIT_WALK, u + 0.5).lerp(_cyc(GAIT_RUN, u + 0.5), run_k)
 		pl = Vector3(0.035, 0.0, 0.0).lerp(pl, walk_k)
 		pr = Vector3(-0.025, 0.0, 0.0).lerp(pr, walk_k)
-		var duty := lerpf(0.55, 0.36, run_k)
+		if ck > 0.001:
+			var cl := CROUCH_IDLE.lerp(_cyc(GAIT_CROUCH, u), walk_k)
+			var cr := CROUCH_IDLE.lerp(_cyc(GAIT_CROUCH, u + 0.5), walk_k)
+			pl = pl.lerp(cl, ck)
+			pr = pr.lerp(cr, ck)
+		var duty := lerpf(lerpf(0.55, 0.36, run_k), CROUCH_DUTY, ck)
+		var move_k := maxf(walk_k, ck)
 		var ul := u
 		var ur := fposmod(u + 0.5, 1.0)
 		var stance_l := ul <= duty
 		var stance_r := ur <= duty
-		# 身体高度：让支撑腿“腿长刚好够到地面”决定，脚跟/脚尖滚动时自然起伏；双脚腾空时抛物线弹起
+		# 身体高度：让支撑腿“腿长刚好够到地面”决定（蹲伏时自然压到约 0.655），脚跟/脚尖滚动时自然起伏；双脚腾空时抛物线弹起
 		var drop_l := 0.40 * cos(pl.x) + 0.405 * cos(pl.x - pl.y) + 0.102
 		var drop_r := 0.40 * cos(pr.x) + 0.405 * cos(pr.x - pr.y) + 0.102
 		var target_y := breathe * 0.008
-		if walk_k > 0.001:
+		if move_k > 0.001:
 			var ty := -10.0
 			if stance_l:
 				ty = maxf(ty, drop_l - 0.907)
@@ -655,15 +682,15 @@ func _process(delta: float) -> void:
 				ty = maxf(drop_l, drop_r) - 0.907 + run_k * 0.09 * 4.0 * fl * (1.0 - fl)
 			elif ty < -5.0:
 				ty = maxf(drop_l, drop_r) - 0.907
-			target_y = lerpf(breathe * 0.008, ty, walk_k)
+			target_y = lerpf(breathe * 0.008, ty, move_k)
 		_gait_y += (target_y - _gait_y) * (1.0 - exp(-18.0 * delta))
 		root_y = _gait_y
-		# 脚踝角度：支撑脚按身体高度反解（脚跟→全掌→脚尖滚），摆动脚用关键帧
+		# 脚踝角度：支撑脚按身体高度反解（脚跟→全掌→脚尖滚；蹲伏时=脚掌贴地、胫骨前倾），摆动脚用关键帧
 		var fl_a := pl.z
 		var fr_a := pr.z
-		if stance_l and walk_k > 0.5:
+		if stance_l and move_k > 0.5:
 			fl_a = _stance_ankle(pl.x, pl.y, ul, duty, _gait_y)
-		if stance_r and walk_k > 0.5:
+		if stance_r and move_k > 0.5:
 			fr_a = _stance_ankle(pr.x, pr.y, ur, duty, _gait_y)
 		leg_l_x = pl.x
 		leg_r_x = pr.x
@@ -696,6 +723,23 @@ func _process(delta: float) -> void:
 		root_x = -sin(TAU * u) * (0.035 - 0.02 * run_k) * walk_k
 		# 柴刀随步伐滞后轻晃
 		weapon_rot = Vector3(sin(TAU * (u - 0.10)) * (0.07 + 0.09 * run_k) * walk_k, 0.0, sin(TAU * (u - 0.06)) * 0.05 * walk_k)
+		# 蹲伏潜行：上身前俯压低；手臂相对躯干回正（抵消前俯）并屈肘收在身前，左手护身、右手持刀压低；
+		# 摆臂幅度收小、扭转减半、双腿略外分（蹲得稳）、步点轻
+		if ck > 0.001:
+			var s_lc := -cos(TAU * (u - 0.06)) * walk_k
+			var s_rc := cos(TAU * (u + 0.02)) * walk_k
+			run_lean -= 0.42 * ck
+			run_twist *= 1.0 - 0.45 * ck
+			torso_roll *= 1.0 - 0.30 * ck
+			a_l = lerpf(a_l, 0.42 + 0.14 * s_lc, ck)
+			a_r = lerpf(a_r, 0.62 + 0.08 * s_rc, ck)
+			f_l = lerpf(f_l, 0.85 + 0.14 * s_lc, ck)
+			f_r = lerpf(f_r, 1.05 + 0.08 * s_rc, ck)
+			z_l = lerpf(z_l, -0.12, ck)
+			z_r = lerpf(z_r, 0.14, ck)
+			leg_l_z = lerpf(leg_l_z, -0.07, ck)
+			leg_r_z = lerpf(leg_r_z, 0.07, ck)
+			weapon_rot.x += 0.16 * ck
 	else:
 		# 丧尸：保持原来的僵硬摆臂 + 踮脚小碎步
 		a_l = 1.15

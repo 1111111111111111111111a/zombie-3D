@@ -119,7 +119,7 @@ func _on_draw() -> void:
 		_draw_outlined(c, Vector2(0.0, 52.0), "击杀  %d" % kills, 24, Color(0.97, 0.93, 0.84), HORIZONTAL_ALIGNMENT_CENTER, _w, 6)
 
 	# —— 左下：操作提示 ——
-	c.draw_string(font, Vector2(28.0, _h - 22.0), "WASD 移动  ·  Shift 奔跑  ·  空格 / 鼠标左键 挥砍", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.94, 0.93, 0.88, 0.72))
+	c.draw_string(font, Vector2(28.0, _h - 22.0), "WASD 移动  ·  Shift 奔跑  ·  C 蹲伏潜行  ·  空格 / 鼠标左键 挥砍", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.94, 0.93, 0.88, 0.72))
 
 	# —— 开场标题 ——
 	if title_alpha > 0.002:

@@ -1,6 +1,6 @@
 class_name Player3D
 extends CharacterBody3D
-## 3D 原型主角：WASD 移动 / Shift 跑 / 左键或空格挥砍，自动面向最近目标并劈向面前的丧尸、树或石头。
+## 3D 原型主角：WASD 移动 / Shift 跑 / C 切换蹲伏潜行 / 左键或空格挥砍，自动面向最近目标并劈向面前的丧尸、树或石头。
 
 signal hp_changed(hp: float, max_hp: float)
 signal inv_changed(inv: Dictionary)
@@ -9,6 +9,8 @@ signal hit_landed()
 
 const WALK_SPEED := 3.4
 const RUN_SPEED := 5.8
+const CROUCH_SPEED := 1.8        # 蹲走约为走路的一半，潜行更慢
+const CROUCH_SENSE_MUL := 0.60   # 蹲着时丧尸的察觉半径打六折
 const MAX_HP := 100.0
 const ATTACK_RANGE := 2.45
 const ATTACK_HALF_ARC := 1.15
@@ -33,6 +35,12 @@ var inv := {"wood": 0, "stone": 0}
 var demo_control := false
 var demo_move := Vector3.ZERO
 var demo_run := false
+var demo_crouch := false
+
+# 蹲伏潜行
+var crouched := false
+var crouch_ratio := 0.0
+var _crouch_key_was_down := false
 
 
 func _ready() -> void:
@@ -58,10 +66,12 @@ func _physics_process(delta: float) -> void:
 
 	var mv := Vector3.ZERO
 	var running := false
+	var want_crouch := false
 	var want_attack := false
 	if demo_control:
 		mv = demo_move
-		running = demo_run
+		want_crouch = demo_crouch
+		running = demo_run and not want_crouch
 	else:
 		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
 			mv.z -= 1.0
@@ -71,8 +81,17 @@ func _physics_process(delta: float) -> void:
 			mv.x -= 1.0
 		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
 			mv.x += 1.0
-		running = Input.is_key_pressed(KEY_SHIFT)
+		# C 键切换蹲伏（按一下蹲、再按一下起）
+		var c_down := Input.is_key_pressed(KEY_C)
+		if c_down and not _crouch_key_was_down:
+			crouched = not crouched
+		_crouch_key_was_down = c_down
+		want_crouch = crouched
+		running = Input.is_key_pressed(KEY_SHIFT) and not want_crouch
 		want_attack = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_J)
+
+	crouch_ratio = move_toward(crouch_ratio, 1.0 if want_crouch else 0.0, delta * 5.0)
+	model.crouch_ratio = crouch_ratio
 
 	if want_attack:
 		try_attack()
@@ -81,6 +100,8 @@ func _physics_process(delta: float) -> void:
 		mv = mv.normalized()
 		# 挥砍前摇里站稳不动
 		var sp := RUN_SPEED if running else WALK_SPEED
+		if want_crouch:
+			sp = CROUCH_SPEED
 		if _swing_t > 0.0:
 			sp *= 0.35
 		velocity.x = mv.x * sp
@@ -88,7 +109,7 @@ func _physics_process(delta: float) -> void:
 		if _swing_t <= 0.0:
 			var tyaw := atan2(-mv.x, -mv.z)
 			yaw = lerp_angle(yaw, tyaw, 1.0 - exp(-16.0 * delta))
-		model.run_ratio = move_toward(model.run_ratio, 1.0 if running else 0.45, delta * 4.5)
+		model.run_ratio = move_toward(model.run_ratio, 1.0 if (running and not want_crouch) else 0.45, delta * 4.5)
 	else:
 		velocity.x = move_toward(velocity.x, 0.0, 30.0 * delta)
 		velocity.z = move_toward(velocity.z, 0.0, 30.0 * delta)
@@ -109,6 +130,10 @@ func _physics_process(delta: float) -> void:
 			_do_hit()
 		if _swing_t <= 0.0:
 			_swing_t = -1.0
+
+
+func is_crouching() -> bool:
+	return crouch_ratio > 0.5
 
 
 func face_pos(p: Vector3) -> void:
