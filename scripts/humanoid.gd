@@ -498,23 +498,16 @@ func _process(delta: float) -> void:
 		return
 
 	_t += delta
-	if run_ratio > 0.03:
-		run_phase += delta * (7.0 + 5.0 * run_ratio)
-	var sw := sin(run_phase) * 0.82 * run_ratio
 	var r := run_ratio
-
-	# 腿（玩家站立时左脚略前、右脚略后，配合脚尖外八）
-	var leg_l_base := 0.035 if kind == "player" else 0.0
-	var leg_r_base := -0.025 if kind == "player" else 0.0
-	leg_l.rotation.x = sw + leg_l_base
-	leg_r.rotation.x = -sw + leg_r_base
-	shin_l.rotation.x = -maxf(0.0, -sin(run_phase)) * 0.85 * r
-	shin_r.rotation.x = -maxf(0.0, sin(run_phase)) * 0.85 * r
-
-	# 身体起伏 + 呼吸
+	# 步频随速度上升（走路约 13 rad/s、奔跑约 18 rad/s，脚步跟着移速走、少打滑）
+	var phase_speed := 8.5 + 9.5 * r
+	if kind != "player":
+		phase_speed = 7.0 + 5.0 * r
+	if r > 0.03:
+		run_phase += delta * phase_speed
+	var sw := sin(run_phase) * 0.82 * r
+	var ph := run_phase
 	var breathe := sin(_t * 1.9)
-	root_visual.position.y = absf(sin(run_phase)) * 0.05 * r + breathe * 0.008
-	root_visual.rotation.x = 0.0
 
 	# 手臂基础角（肘只能向前弯：前臂 rotation.x 为正 = 前臂向前）
 	var a_l := 0.05 + breathe * 0.02
@@ -523,21 +516,82 @@ func _process(delta: float) -> void:
 	var f_r := 0.40
 	var z_l := -0.10
 	var z_r := 0.12
-	if kind != "player":
+	var leg_l_x := 0.0
+	var leg_r_x := 0.0
+	var shin_l_x := 0.0
+	var shin_r_x := 0.0
+	var root_y := breathe * 0.008
+	var run_twist := 0.0
+	var run_lean := 0.0
+
+	if kind == "player":
+		# walk_k：0 站 → 1 走；run_k：0 走 → 1 跑
+		var walk_k := clampf(r / 0.45, 0.0, 1.0)
+		var run_k := clampf((r - 0.45) / 0.55, 0.0, 1.0)
+		var leg_amp := (0.36 + 0.18 * run_k) * walk_k
+		var th_l := sin(ph) * leg_amp
+		var th_r := -sin(ph) * leg_amp
+		# 摆腿经过身体下方时屈膝（跑步屈得多、走路屈得少）
+		var knee_amp := (0.42 + 0.48 * run_k) * walk_k
+		var kn_l := 0.12 * walk_k + knee_amp * pow(maxf(0.0, cos(ph)), 1.5)
+		var kn_r := 0.12 * walk_k + knee_amp * pow(maxf(0.0, -cos(ph)), 1.5)
+		leg_l_x = th_l
+		leg_r_x = th_r
+		shin_l_x = -kn_l
+		shin_r_x = -kn_r
+		# 按两腿实际“够到地面”的长度压身体高度：支撑脚贴地，不飘不滑
+		var reach_l := 0.40 * cos(th_l) + 0.507 * cos(th_l - kn_l)
+		var reach_r := 0.40 * cos(th_r) + 0.507 * cos(th_r - kn_r)
+		root_y = maxf(reach_l, reach_r) - 0.907 + breathe * 0.008
+		# 前倾 + 肩膀反向微扭
+		run_lean = -(0.05 + 0.20 * run_k) * walk_k
+		run_twist = -sin(ph) * 0.09 * walk_k
+		# 手臂：走路自然摆；跑步屈肘前后摆（左手自由摆幅大，右手握柴刀摆幅小、肘弯小）
+		var arm_amp := (0.30 + 0.32 * run_k) * walk_k
+		a_l -= sin(ph) * arm_amp
+		a_r += sin(ph) * arm_amp * 0.55
+		f_l = 0.26 + walk_k * (0.85 * run_k + 0.12 * (1.0 - run_k) * maxf(0.0, -sin(ph)))
+		f_r = 0.40 + walk_k * (0.62 * run_k + 0.10 * (1.0 - run_k) * maxf(0.0, sin(ph)))
+		# 加一点呼吸/摆动的肩外张，手臂不贴死躯干
+		z_l = -0.10 - 0.04 * walk_k
+		z_r = 0.12 + 0.04 * walk_k
+	else:
+		# 丧尸：保持原来的僵硬摆臂 + 踮脚小碎步
 		a_l = 1.15
 		a_r = 1.15
 		f_l = -0.22
 		f_r = -0.30
 		z_l = 0.06
 		z_r = -0.06
-	a_l -= sw * 0.72
-	a_r += sw * 0.72
-	fore_l.rotation.x = f_l + maxf(0.0, sw) * 0.35
-	fore_r.rotation.x = f_r + maxf(0.0, -sw) * 0.35
+		a_l -= sw * 0.72
+		a_r += sw * 0.72
+		f_l += maxf(0.0, sw) * 0.35
+		f_r += maxf(0.0, -sw) * 0.35
+		leg_l_x = sw
+		leg_r_x = -sw
+		shin_l_x = -maxf(0.0, -sin(ph)) * 0.85 * r
+		shin_r_x = -maxf(0.0, sin(ph)) * 0.85 * r
+		root_y = absf(sin(ph)) * 0.05 * r + breathe * 0.008
+		run_lean = -0.12 * r
+
+	# 腿（玩家站立时左脚略前、右脚略后，配合脚尖外八）
+	var leg_l_base := 0.035 if kind == "player" else 0.0
+	var leg_r_base := -0.025 if kind == "player" else 0.0
+	leg_l.rotation.x = leg_l_x + leg_l_base
+	leg_r.rotation.x = leg_r_x + leg_r_base
+	shin_l.rotation.x = shin_l_x
+	shin_r.rotation.x = shin_r_x
+
+	# 身体起伏 + 呼吸
+	root_visual.position.y = root_y
+	root_visual.rotation.x = 0.0
+
+	fore_l.rotation.x = f_l
+	fore_r.rotation.x = f_r
 
 	# 躯干
-	var lean := -0.12 * r - hunch
-	var twist := 0.0
+	var lean := run_lean - hunch
+	var twist := run_twist
 	if hit_t > 0.0:
 		hit_t -= delta
 		lean += 0.22 * sin(clampf(hit_t / 0.20, 0.0, 1.0) * PI)

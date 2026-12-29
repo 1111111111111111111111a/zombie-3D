@@ -456,23 +456,38 @@ func _update_occlusion() -> void:
 
 
 func _run_showcase(delta: float) -> void:
-	# 主角模型展示：前 4 秒脸部/上半身特写慢转，之后全身环绕 + 定时挥砍
+	# 主角展示：0-4.2s 脸部特写慢转 → 4.2-8.4s 全身环绕 + 挥砍 → 8.4s 起沿土路往西先走后跑（跟拍侧前方）
 	_showcase_t += delta
 	var t := _showcase_t
-	var bust := 1.0 - smoothstep(3.5, 4.3, t)
-	var ang := PI - 0.75 + 0.38 * minf(t, 4.0) + 0.62 * maxf(t - 4.0, 0.0)
-	var dist := lerpf(4.1, 0.80, bust)
-	var target_y := lerpf(1.02, 1.70, bust)
-	var cam_y := lerpf(1.15, 0.18, bust)
+	var bust := 1.0 - smoothstep(3.5, 4.2, t)
+	var move_k := smoothstep(8.3, 8.9, t)
+	var run_k := smoothstep(10.2, 10.5, t)
+	# 沿土路往西走（(-3,1)→(-11,2.2)→(-22,3.5) 这一段，空地+路面无遮挡）
+	var dir_a := Vector3(-0.976, 0.0, 0.216).normalized()
+	if move_k > 0.5:
+		player.demo_control = true
+		player.demo_move = dir_a
+		player.demo_run = run_k > 0.5
+	else:
+		player.demo_control = false
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+	# 镜头：站立展示阶段绕圈；移动阶段切到人物右前方侧拍并跟拍
+	var orbit_ang := PI - 0.75 + 0.38 * minf(t, 4.0) + 0.62 * clampf(t - 4.0, 0.0, 4.6)
+	var yaw := player.yaw
+	var move_ang := atan2(0.85 * cos(yaw) - 0.45 * sin(yaw), -0.85 * sin(yaw) - 0.45 * cos(yaw))
+	var ang := lerp_angle(orbit_ang, move_ang, move_k)
+	var dist := lerpf(lerpf(4.1, 0.80, bust), 3.4, move_k)
+	var target_y := lerpf(lerpf(1.02, 1.70, bust), 0.95, move_k)
+	var cam_y := lerpf(lerpf(1.15, 0.18, bust), 0.80, move_k)
 	var target := player.global_position + Vector3(0.0, target_y, 0.0)
 	cam.global_position = target + Vector3(sin(ang) * dist, cam_y, cos(ang) * dist)
 	cam.look_at(target, Vector3.UP)
-	if t > 4.3:
+	if t > 4.3 and t < 8.1:
 		_showcase_atk -= delta
 		if _showcase_atk <= 0.0:
 			_showcase_atk = 1.75
 			player.try_attack()
-
 func _process(delta: float) -> void:
 	_time += delta
 	if player != null:
