@@ -24,6 +24,16 @@ const MINE_DUR := 0.60
 const MINE_HIT_DELAY := 0.30
 const GATHER_RANGE := 2.45
 const DMG := 34.0
+# v0.18 踢击 + 后空翻退两步（K 键 / 演示触发）：1.20s 一套
+const KICK_DUR := 1.20
+const KICK_HIT_DELAY := 0.22     # 蹬踢到位、踢中身体的时刻（p≈0.183，与 humanoid._apply_kick_pose 对齐）
+const KICK_DMG := 20.0
+const KICK_RANGE := 2.15
+const KICK_HALF_ARC := 0.90
+const KICK_BACK_DIST := 1.95     # 后空翻后移
+const KICK_STEP_DIST := 0.70     # 落地后再倒退两步
+const KICK_STAG_DIST := 0.95     # 敌人被踢中后趔趄后退两步
+const KICK_STAG_DUR := 0.72
 const ARENA_LIMIT := 40.0
 # 移动手感（v0.13）：起步 0.15s ease-in、停步 0.12s ease-out；转向限速 10 rad/s；转身时身体向内倾 3°~8°
 const ACCEL_TIME := 0.15
@@ -42,6 +52,7 @@ var _swing_delay := ATTACK_HIT_DELAY
 var _swing_mode := "slash"
 var _hit_done := true
 var _hurt_cd := 0.0
+var _kick_key_was_down := false
 
 # 采集状态机（v0.15）：靠近可采集物 → 交互提示 → 按攻击/交互键进入采集状态（移速归零、循环挥动）→ 进度满 → 枯竭掉落 → 待机
 # 中断条件：主动移动 / 受击 → 退出采集，目标进度保留 50%
@@ -123,9 +134,20 @@ func _physics_process(delta: float) -> void:
 		want_crouch = crouched
 		running = Input.is_key_pressed(KEY_SHIFT) and not want_crouch
 		want_attack = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_J)
+		# K 键：踢击 + 后空翻退两步（对面前的丧尸）
+		var k_down := Input.is_key_pressed(KEY_K)
+		if k_down and not _kick_key_was_down and _swing_t <= 0.0 and not gathering:
+			try_kick()
+		_kick_key_was_down = k_down
 
 	crouch_ratio = move_toward(crouch_ratio, 1.0 if want_crouch else 0.0, delta * 5.0)
 	model.crouch_ratio = crouch_ratio
+
+	# 踢击 + 后空翻退两步进行中：锁死位移曲线与朝向，不受摇杆/按键移动影响
+	if _swing_t > 0.0 and _swing_mode == "kick":
+		_kick_physics(delta)
+		gather_prompt = ""
+		return
 
 	if want_attack and not gathering:
 		try_attack()
@@ -352,6 +374,91 @@ func _start_swing(mode: String) -> void:
 	_swing_t = dur
 	_hit_done = false
 	model.play_attack(dur, mode)
+
+
+# —— v0.18 踢击 + 后空翻退两步 ——
+# 触发：玩家按 K（或演示脚本调用）。跑向丧尸 → 一脚踹在它身上 → 后空翻向后落地 → 再倒退两步；被踢中的丧尸趔趄后退两步
+func try_kick() -> bool:
+	if attack_cd > 0.0 or _swing_t > 0.0:
+		return false
+	gathering = false
+	gather_target = null
+	gather_kind = ""
+	speed = 0.0
+	_ramp_mode = 0
+	_swing_mode = "kick"
+	_swing_dur = KICK_DUR
+	_swing_delay = KICK_HIT_DELAY
+	attack_cd = KICK_DUR
+	_swing_t = KICK_DUR
+	_hit_done = false
+	rotation.y = yaw
+	facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
+	model.play_attack(KICK_DUR, "kick")
+	return true
+
+
+func _kick_physics(delta: float) -> void:
+	var dur := _swing_dur
+	var e := clampf(dur - _swing_t, 0.0, dur)
+	# 位移曲线（秒）：0–0.24 前冲送身体 → 0.24–0.36 落脚蓄力不动 → 0.36–0.86 后空翻后移 1.95m → 0.86–1.20 落地倒退两步 0.70m
+	var vf := 0.0
+	var vb := 0.0
+	if e < 0.24:
+		vf = 1.9
+	elif e < 0.36:
+		pass
+	elif e < 0.86:
+		var q := (e - 0.36) / 0.50
+		vb = KICK_BACK_DIST * PI / (2.0 * 0.50) * sin(PI * q)
+	elif e < dur:
+		var q2 := (e - 0.86) / (dur - 0.86)
+		vb = (KICK_STEP_DIST / (dur - 0.86)) * (0.35 + 1.05 * absf(sin(TAU * q2))) / 1.018
+	rotation.y = yaw
+	facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
+	velocity = facing * (vf - vb)
+	velocity.y = 0.0
+	move_and_slide()
+	global_position.x = clampf(global_position.x, -ARENA_LIMIT, ARENA_LIMIT)
+	global_position.z = clampf(global_position.z, -ARENA_LIMIT, ARENA_LIMIT)
+	global_position.y = 0.0
+	model.move_speed = 0.0
+	model.move_input = false
+	model.chop_loop = false
+	model.run_ratio = move_toward(model.run_ratio, 0.2, delta * 6.0)
+	_swing_t -= delta
+	if not _hit_done and _swing_t <= dur - _swing_delay:
+		_hit_done = true
+		_kick_hit()
+	if _swing_t <= 0.0:
+		_swing_t = -1.0
+		speed = 0.0
+		_ramp_mode = 0
+
+
+func _kick_hit() -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	var hit_any := false
+	for z in tree.get_nodes_in_group("zombies"):
+		if z.dead:
+			continue
+		var to: Vector3 = z.global_position - global_position
+		to.y = 0.0
+		var d := to.length()
+		if d > KICK_RANGE + 0.55:
+			continue
+		var ang := facing.angle_to(to.normalized()) if d > 0.05 else 0.0
+		if ang <= KICK_HALF_ARC or d < 1.0:
+			z.take_damage(KICK_DMG, facing, self)
+			if not z.dead and z.has_method("kick_back"):
+				z.kick_back(facing, KICK_STAG_DIST, KICK_STAG_DUR)
+			# 踹中的尘土/闷响（落在对方胸腹高度，向后飞散）
+			FX3D.burst(get_parent(), z.global_position + Vector3(0.0, 1.05, 0.0) + facing * 0.22, Color(0.86, 0.80, 0.66), 9, 3.0, 0.045, 0.26, -8.0, Vector3(0.0, 0.6, 0.0) - facing * 0.5, 70.0)
+			hit_any = true
+	if hit_any:
+		hit_landed.emit()
 
 
 func try_attack() -> void:

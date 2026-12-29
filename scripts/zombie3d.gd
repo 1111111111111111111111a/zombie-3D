@@ -31,6 +31,10 @@ var _swing_hit := false
 var _atk_cd := 0.0
 var _dead_t := 0.0
 var _knock := Vector3.ZERO
+var _stag_t := -1.0          # v0.18 被踢中后的趔趄后退计时
+var _stag_dur := 0.72
+var _stag_dist := 0.95
+var _stag_dir := Vector3.ZERO
 var _wander_t := 0.0
 var _wander_target := Vector3.ZERO
 var _bar: MeshInstance3D
@@ -107,6 +111,22 @@ func _physics_process(delta: float) -> void:
 		return
 
 	_atk_cd = maxf(0.0, _atk_cd - delta)
+	# v0.18 被踢中：趔趄着往后退两步（两段步态速度峰，身体后仰乱抓由 model.play_stagger 演），期间不出手
+	if _stag_t > 0.0:
+		_stag_t -= delta
+		var sq := 1.0 - clampf(_stag_t / _stag_dur, 0.0, 1.0)
+		var w := 0.35 + 1.05 * absf(sin(TAU * sq))
+		var sv := (_stag_dist / _stag_dur) * w / 1.018
+		velocity = Vector3(_stag_dir.x * sv, 0.0, _stag_dir.z * sv)
+		model.run_ratio = move_toward(model.run_ratio, 0.3, delta * 5.0)
+		move_and_slide()
+		global_position.y = 0.0
+		rotation.y = yaw
+		facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
+		if _stag_t <= 0.0:
+			_stag_t = -1.0
+			_knock = Vector3.ZERO
+		return
 	var to_p: Vector3 = player.global_position - global_position
 	to_p.y = 0.0
 	var dist := to_p.length()
@@ -177,6 +197,20 @@ func _wander(delta: float) -> Vector3:
 		_face_dir(to, delta, 4.0)
 		return to.normalized() * 0.42
 	return Vector3.ZERO
+
+
+# v0.18 被踢中：打断出手/前冲，趔趄着沿 dir 方向后退两步（约 dist 米），带后仰踉跄动画
+func kick_back(dir: Vector3, dist: float = 0.95, dur: float = 0.72) -> void:
+	if dead:
+		return
+	_stag_dir = dir.normalized()
+	_stag_dist = dist if kind != "brute" else dist * 0.45
+	_stag_dur = dur if kind != "brute" else dur * 0.8
+	_stag_t = _stag_dur
+	_knock = Vector3.ZERO
+	_swing_t = -1.0
+	state = "chase"
+	model.play_stagger(_stag_dur)
 
 
 func take_damage(amount: float, dir: Vector3, _from: Node3D = null) -> void:

@@ -64,6 +64,8 @@ var attack_mode := "slash"   # slash 战斗挥砍 / chop 横砍树 / mine 竖挖
 var chop_loop := false       # 砍树采集循环进行中（由 player3d 每帧设置）：循环间隙保持准备站姿、不回到笔直待机
 var _act_w := 0.0            # 采集动作姿势权重（平滑过渡：待机 0 ↔ 动作 1）
 var hit_t := -1.0
+var stagger_t := -1.0     # v0.18 敌人被踢中后的趔趄后仰计时（秒，>0 时覆盖上肢/腿做踉跄）
+var stagger_dur := 0.70
 var dead := false
 var _dead_t := 0.0
 var _t := 0.0
@@ -1212,6 +1214,155 @@ func _apply_action_pose(ps: Dictionary, two_w: float = 0.0) -> void:
 	head.rotation.y = -float(ps["twist"]) * 0.55 * bw
 
 # 双手混合权重：起步一小段从单手待机过渡到双手，收尾前一段再放开，保证 p=0/1 与待机完全一致
+# ———— v0.18 踢击 + 后空翻退两步（KICK: 1.20s）————
+# 0.00–0.09 提膝蓄势：重心前压、右膝抬到胸前、左手前摆、右臂（持刀）收在身侧
+# 0.09–0.23 蹬踢：右腿踹直、脚尖绷起、上身反向后仰配重、左腿屈膝撑地；p≈0.183（0.22s）踢中身体
+# 0.23–0.32 收腿落脚、双臂后摆蓄力（起跳前的下蹲）
+# 0.32–0.74 后空翻：绕身体重心后仰翻一整圈（rotation.x 0→TAU）+ 腾空弧线，首尾舒展、中段团身抱膝
+# 0.74–1.00 落地缓冲 + 向后倒两步（右→左各退一步），双臂展开稳住重心，收尾并回站立姿
+func _apply_kick_pose(p: float) -> void:
+	var ll := 0.035
+	var lr := -0.025
+	var sl := 0.0
+	var sr := 0.0
+	var lean := -0.08
+	var twist := 0.0
+	var roll := 0.0
+	var hx := 0.0
+	var al := Vector3(0.05, 0.0, -0.10)
+	var fl := 0.26
+	var ar := Vector3(0.10, 0.0, 0.12)
+	var fr := 0.40
+	var ry := 0.0
+	var toe_r := 0.0
+	var spin := 0.0
+	var arc := 0.0
+	if p < 0.09:
+		var q := smoothstep(0.0, 0.09, p)
+		ll = lerpf(0.035, 0.12, q)
+		sl = lerpf(0.0, -0.26, q)
+		lr = lerpf(-0.025, 1.30, q)
+		sr = lerpf(0.0, -1.70, q)
+		lean = lerpf(-0.08, -0.20, q)
+		twist = -0.10 * q
+		hx = 0.06 * q
+		al = Vector3(lerpf(0.05, 0.95, q), 0.0, -0.16)
+		fl = lerpf(0.26, 1.15, q)
+		ar = Vector3(lerpf(0.10, -0.42, q), 0.0, 0.18)
+		fr = lerpf(0.40, 0.78, q)
+		ry = -0.02 * q
+	elif p < 0.23:
+		var qe := smoothstep(0.09, 0.155, p)
+		ll = 0.20
+		sl = -0.44
+		lr = lerpf(1.30, 1.52, qe)
+		sr = lerpf(-1.70, -0.10, qe)
+		lean = lerpf(-0.20, 0.22, qe)
+		twist = -0.16 * qe
+		roll = -0.07 * qe
+		hx = -0.12 * qe
+		al = Vector3(lerpf(0.95, -0.55, qe), 0.0, lerpf(-0.16, -0.36, qe))
+		fl = lerpf(1.15, 0.45, qe)
+		ar = Vector3(lerpf(-0.42, 0.52, qe), 0.0, lerpf(0.18, 0.34, qe))
+		fr = lerpf(0.78, 0.95, qe)
+		ry = -0.06
+		toe_r = 0.55 * qe
+	elif p < 0.32:
+		var q := smoothstep(0.23, 0.32, p)
+		ll = lerpf(0.20, 0.55, q)
+		sl = lerpf(-0.44, -0.86, q)
+		lr = lerpf(1.52, 0.52, q)
+		sr = lerpf(-0.10, -0.82, q)
+		lean = lerpf(0.22, -0.30, q)
+		twist = lerpf(-0.16, 0.0, q)
+		hx = lerpf(-0.12, -0.24, q)
+		al = Vector3(lerpf(-0.55, -0.80, q), 0.0, -0.26)
+		fl = lerpf(0.45, 0.62, q)
+		ar = Vector3(lerpf(0.52, -0.35, q), 0.0, 0.22)
+		fr = lerpf(0.95, 0.72, q)
+		ry = lerpf(-0.06, -0.15, q)
+	elif p < 0.74:
+		var q := (p - 0.32) / 0.42
+		var qf := q * q * (3.0 - 2.0 * q)
+		var tw := smoothstep(0.0, 0.26, q) * (1.0 - smoothstep(0.80, 1.0, q))
+		var land := smoothstep(0.82, 1.0, q)
+		ll = lerpf(0.50, 0.30, land)
+		sl = lerpf(-0.86, -0.55, land)
+		lr = lerpf(0.58, 0.36, land)
+		sr = lerpf(-0.84, -0.58, land)
+		lean = lerpf(-0.30, -0.10, land)
+		hx = lerpf(-0.24, 0.0, land)
+		al = Vector3(lerpf(-0.80, 0.42, land), 0.0, lerpf(-0.26, -0.42, land))
+		fl = lerpf(0.62, 1.05, land)
+		ar = Vector3(lerpf(-0.30, 0.30, land), 0.0, lerpf(0.22, 0.40, land))
+		fr = lerpf(0.72, 0.95, land)
+		ll = lerpf(ll, 1.15, tw)
+		sl = lerpf(sl, -1.95, tw)
+		lr = lerpf(lr, 1.05, tw)
+		sr = lerpf(sr, -1.90, tw)
+		lean = lerpf(lean, -0.58, tw)
+		hx = lerpf(hx, -0.35, tw)
+		al = Vector3(lerpf(al.x, 0.88, tw), 0.0, lerpf(al.z, -0.22, tw))
+		fl = lerpf(fl, 1.85, tw)
+		ar = Vector3(lerpf(ar.x, 0.78, tw), 0.0, lerpf(ar.z, -0.05, tw))
+		fr = lerpf(fr, 1.85, tw)
+		spin = TAU * qf
+		arc = 0.72 * sin(PI * q)
+	else:
+		var q := clampf((p - 0.74) / 0.26, 0.0, 1.0)
+		var dip := 1.0 - smoothstep(0.0, 0.22, q)
+		var s1 := sin(PI * clampf(q * 2.0, 0.0, 1.0))
+		var s2 := sin(PI * clampf(q * 2.0 - 1.0, 0.0, 1.0))
+		ll = 0.10 - 0.55 * s2
+		sl = -0.32 - 0.80 * s2
+		lr = -0.06 - 0.55 * s1
+		sr = -0.26 - 0.80 * s1
+		ry = -0.10 * dip - 0.04 * (1.0 - q) - 0.02 * (s1 + s2)
+		lean = -0.12 + 0.16 * sin(PI * q)
+		twist = 0.10 * sin(TAU * q)
+		hx = -0.04
+		al = Vector3(0.30 + 0.30 * sin(PI * q), 0.0, -0.42)
+		fl = 1.00
+		ar = Vector3(0.26, 0.0, 0.40)
+		fr = 0.92
+		# 收尾 0.85→1.0 并回站立姿，避免切回待机时跳一下
+		var e := smoothstep(0.85, 1.0, q)
+		ll = lerpf(ll, 0.035, e)
+		sl = lerpf(sl, 0.0, e)
+		lr = lerpf(lr, -0.025, e)
+		sr = lerpf(sr, 0.0, e)
+		ry = lerpf(ry, 0.0, e)
+		lean = lerpf(lean, -0.08, e)
+		twist = lerpf(twist, 0.0, e)
+		hx = lerpf(hx, 0.0, e)
+		al = al.lerp(Vector3(0.05, 0.0, -0.10), e)
+		fl = lerpf(fl, 0.26, e)
+		ar = ar.lerp(Vector3(0.10, 0.0, 0.12), e)
+		fr = lerpf(fr, 0.40, e)
+	arm_l.position = Vector3(-0.254, 0.446, 0.0)
+	arm_r.position = Vector3(0.254, 0.446, 0.0)
+	arm_l.rotation = al
+	fore_l.rotation.x = fl
+	arm_r.rotation = ar
+	fore_r.rotation.x = fr
+	torso.rotation = Vector3(lean, twist, roll)
+	leg_l.rotation = Vector3(ll, 0.0, 0.0)
+	leg_r.rotation = Vector3(lr, 0.0, 0.0)
+	shin_l.rotation.x = sl
+	shin_r.rotation.x = sr
+	foot_l.rotation.x = -(ll + sl)
+	foot_r.rotation.x = -(lr + sr) + toe_r
+	head.rotation = Vector3(hx, 0.0, 0.0)
+	root_visual.position.x = 0.0
+	root_visual.position.y = ry
+	root_visual.rotation.z = 0.0
+	root_visual.rotation.x = spin
+	if spin != 0.0:
+		# 绕身体重心（离脚 0.9m）翻，而不是绕脚底翻：补偿平移让躯干中心在原地翻转
+		root_visual.position.y += 0.9 * (1.0 - cos(spin)) + arc
+		root_visual.position.z = -0.9 * sin(spin)
+
+
 func _twohand_weight(p: float) -> float:
 	return smoothstep(0.0, 0.16, p) * (1.0 - smoothstep(0.82, 0.985, p))
 
@@ -1474,6 +1625,12 @@ func slash_kind() -> String:
 
 func play_hit() -> void:
 	hit_t = 0.20
+
+
+# v0.18 敌人被踢中：往后趔趄两步的踉跄（后仰、双臂前伸乱抓、两脚倒腾着后退）
+func play_stagger(dur: float = 0.70) -> void:
+	stagger_t = dur
+	stagger_dur = maxf(0.05, dur)
 
 
 func die() -> void:
@@ -1816,6 +1973,7 @@ func _process(delta: float) -> void:
 	# 身体起伏 + 呼吸 + 转身内倾（不转时回正）
 	root_visual.position.y = root_y
 	root_visual.position.x = root_x
+	root_visual.position.z = 0.0
 	root_visual.rotation.x = 0.0
 	root_visual.rotation.z = turn_lean
 
@@ -1834,7 +1992,12 @@ func _process(delta: float) -> void:
 	if attack_t > 0.0:
 		attack_t -= delta
 		var p := 1.0 - clampf(attack_t / attack_dur, 0.0, 1.0)
-		if attack_mode == "chop":
+		if attack_mode == "kick" and kind == "player":
+			# v0.18 踢击 + 后空翻退两步：整段动作自带全部关节/根节点姿势，不走 _apply_action_pose
+			_act_w = move_toward(_act_w, 0.0, delta / 0.10)
+			_apply_kick_pose(p)
+			posed = true
+		elif attack_mode == "chop":
 			# 采集循环中（chop_loop）每一刀首尾都停在准备站姿、权重保持 1，不再站直；
 			# 结束/中断后处理下一刀时（chop_loop=false）按关键帧淡回待机
 			var wc := 1.0 if chop_loop else _twohand_weight(p)
@@ -1890,6 +2053,28 @@ func _process(delta: float) -> void:
 				pelvis.rotation = Vector3(0.0, pelvis_yaw - float(_om_hist[1]) * 0.07, pelvis_roll)
 		elif pelvis != null:
 			pelvis.rotation = Vector3.ZERO
+
+		# v0.18 被踢中后的趔趄（丧尸类）：上身后仰、双臂往前乱抓、两脚交替往后倒腾两步
+		if stagger_t > 0.0:
+			stagger_t -= delta
+			var sq := 1.0 - clampf(stagger_t / stagger_dur, 0.0, 1.0)
+			var env := sin(clampf(sq, 0.0, 1.0) * PI)
+			torso.rotation.x = lean + 0.40 * env
+			head.rotation.x -= 0.30 * env
+			arm_l.rotation = Vector3(a_l + 1.10 * env, 0.0, z_l - 0.55 * env)
+			arm_r.rotation = Vector3(a_r + 0.88 * env, 0.0, z_r + 0.62 * env)
+			fore_l.rotation.x = f_l + 0.55 * env
+			fore_r.rotation.x = f_r + 0.40 * env
+			if sq < 0.5:
+				leg_l.rotation.x = leg_l_x - 0.62 * env
+				shin_l.rotation.x = shin_l_x - 0.85 * env
+				leg_r.rotation.x = leg_r_x + 0.14 * env
+				shin_r.rotation.x = shin_r_x - 0.26 * env
+			else:
+				leg_r.rotation.x = leg_r_x - 0.62 * env
+				shin_r.rotation.x = shin_r_x - 0.85 * env
+				leg_l.rotation.x = leg_l_x + 0.14 * env
+				shin_l.rotation.x = shin_l_x - 0.26 * env
 
 	# 接触阴影每帧更新
 	if _shadow != null:

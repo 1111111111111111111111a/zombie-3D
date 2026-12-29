@@ -39,6 +39,10 @@ var _topcrouch_t := 0.0
 var topslash_mode := false    # v0.17 俯视角挥砍演示（--topslash）：正式镜头 + HUD，原地朝左前下方连挥 3 刀，看战斗挥砍的动作与刀光
 var _topslash_t := 0.0
 var _topslash_swung := 0
+var topkick_mode := false    # v0.18 俯视角踢击演示（--topkick）：正式镜头 + HUD，跑向丧尸 → 蹬踢 → 后空翻落地退两步 → 丧尸趔趄退两步
+var _topkick_t := 0.0
+var _topkick_z: Zombie3D = null
+var _topkick_started := false
 var _topg_t := 0.0
 var _topg_stage := 0
 var _sfx_pick: AudioStreamPlayer
@@ -75,12 +79,16 @@ func _ready() -> void:
 	topidle_mode = "--topidle" in OS.get_cmdline_user_args()
 	topcrouch_mode = "--topcrouch" in OS.get_cmdline_user_args()
 	topslash_mode = "--topslash" in OS.get_cmdline_user_args()
+	topkick_mode = "--topkick" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
 	_build_grass()
 	_build_props()
 	_build_scatter()
 	_spawn_player()
+	if topkick_mode:
+		# 沿土路往西 4.6m 处放一只普通游荡丧尸（不强制追击，玩家跑过去它才察觉）
+		_topkick_z = spawn_zombie("walker", Vector3(-4.49, 0.0, -1.01), false)
 	_build_camera()
 	_build_hud()
 	if not showcase_mode:
@@ -678,6 +686,37 @@ func _run_topslash(delta: float) -> void:
 		_topslash_swung += 1
 
 
+# 俯视角踢击演示（v0.18，--topkick）：正式镜头 + HUD
+# 站 0.5s → 朝丧尸起跑 → 贴近到 1.85m 按 K 踢击（跑上去蹬在它身上）→ 后空翻往后退两步 → 站定看丧尸趔趄退两步
+func _run_topkick(delta: float) -> void:
+	_topkick_t += delta
+	player.demo_control = true
+	player.demo_crouch = false
+	var z := _topkick_z
+	if z == null or not is_instance_valid(z):
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+		return
+	var to: Vector3 = z.global_position - player.global_position
+	to.y = 0.0
+	var d := to.length()
+	if _topkick_started:
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+		return
+	if _topkick_t < 0.5:
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+	elif d > 1.85:
+		player.demo_move = to.normalized()
+		player.demo_run = true
+	else:
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+		if player.try_kick():
+			_topkick_started = true
+
+
 # 俯视角蹲伏演示（v0.17，--topcrouch）：正式游戏镜头 + HUD
 # 站 1.2s → 下蹲（0.2s 沉下去）+ 蹲姿待机 2.2s → 蹲走直行 2.6s → 蹲着斜切左 0.7s → 斜切右 0.7s → 直行 0.8s → 停步起身 1.4s
 func _run_topcrouch(delta: float) -> void:
@@ -863,6 +902,8 @@ func _process(delta: float) -> void:
 		_run_topcrouch(delta)
 	if topslash_mode and cam != null and player != null:
 		_run_topslash(delta)
+	if topkick_mode and cam != null and player != null:
+		_run_topkick(delta)
 	if hud != null and player != null and not showcase_mode:
 		hud.prompt = player.gather_prompt
 	if cam != null and player != null:
