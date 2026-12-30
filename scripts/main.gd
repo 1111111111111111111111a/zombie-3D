@@ -49,6 +49,12 @@ var _zdown_t := 0.0
 var _zdown_stage := 0
 var topdown_mode := false   # v0.31 俯视角正式镜头：丧尸倒下→爬起 / 趴下→爬起（--topdown）
 var _topdown_t := 0.0
+var gunpose_mode := false
+var topgun_mode := false
+var _gunpose_t := 0.0
+var _topgun_t := 0.0
+var _gun_step := 0
+var _gun_targets: Array = []
 var _topdown_stage := 0
 var _zwalk_t := 0.0
 var zomidle_mode := false   # 怪物待机姿态近景（--zomidle）
@@ -106,6 +112,8 @@ func _ready() -> void:
 	zomwalk_mode = "--zomwalk" in OS.get_cmdline_user_args()
 	zomdown_mode = "--zomdown" in OS.get_cmdline_user_args()
 	topdown_mode = "--topdown" in OS.get_cmdline_user_args()
+	gunpose_mode = "--gunpose" in OS.get_cmdline_user_args()
+	topgun_mode = "--topgun" in OS.get_cmdline_user_args()
 	topwalk_mode = "--topwalk" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
@@ -158,6 +166,22 @@ func _ready() -> void:
 			_tw_z.rotation.y = PI
 			if _tw_z._bar != null:
 				_tw_z._bar.visible = false
+	if gunpose_mode:
+		player.demo_control = true
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+		player.global_position = Vector3(0.0, 0.0, 14.0)
+		player.model.equip_weapon("rifle")
+		player.model.set_gun_aim(false)
+	if topgun_mode:
+		player.demo_control = true
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+		player.yaw = 0.0
+		player.rotation.y = 0.0
+		player.model.equip_weapon("rifle")
+		player.model.set_gun_aim(false)
+		_top_spawn_wave(player.global_position, [Vector3(-1.5, 0.0, -4.5), Vector3(0.6, 0.0, -5.3), Vector3(-0.5, 0.0, -6.0)])
 	if zomdown_mode:
 		player.demo_control = true
 		player.demo_move = Vector3.ZERO
@@ -185,7 +209,7 @@ func _ready() -> void:
 		_zom_w.model.run_ratio = 0.40
 	_build_camera()
 	_build_hud()
-	if zomdemo_mode or mapdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode:
+	if zomdemo_mode or mapdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode or gunpose_mode:
 		hud.visible = false
 	if not showcase_mode:
 		_sfx_pick = AudioStreamPlayer.new()
@@ -1447,6 +1471,159 @@ func _run_showcase_gather(gt: float, delta: float) -> void:
 	# 展示段不让树变半透明（侧拍时树挡不住人，留着实心看得清）
 	if is_instance_valid(tree_demo) and not tree_demo.dead:
 		tree_demo.set_opacity(1.0)
+# 近景持枪姿势演示（--gunpose）：步枪低戒备→抵肩瞄准→点射，手枪低戒备→双手据枪→点射，最后演示走/跑持枪携行
+func _run_gunpose(delta: float) -> void:
+	_gunpose_t += delta
+	var t := _gunpose_t
+	player.demo_control = true
+	player.demo_crouch = false
+	player.demo_run = false
+	player.demo_move = Vector3.ZERO
+	var m: Humanoid = player.model
+	if t >= 3.2 and t < 6.4:
+		m.set_gun_aim(true)
+	if t >= 6.4 and _gun_step < 1:
+		_gun_step = 1
+	if t >= 6.4 and t < 9.0:
+		# 步枪点射两串
+		for st in [6.55, 6.70, 6.85, 7.65, 7.80, 7.95, 8.40]:
+			if absf(t - st) < delta * 0.6:
+				m.fire_gun()
+	if t >= 9.0 and _gun_step < 2:
+		_gun_step = 2
+		m.set_gun_aim(false)
+		m.equip_weapon("pistol")
+	if t >= 10.0 and _gun_step < 3:
+		_gun_step = 3
+		m.set_gun_aim(true)
+	if t >= 12.0 and t < 14.2:
+		for st in [12.10, 12.32, 12.54, 13.20, 13.42]:
+			if absf(t - st) < delta * 0.6:
+				m.fire_gun()
+	if t >= 14.2 and _gun_step < 4:
+		_gun_step = 4
+		m.set_gun_aim(false)
+		m.equip_weapon("rifle")
+	if t >= 14.8 and t < 16.4:
+		player.demo_move = Vector3(0.35, 0.0, -1.0).normalized() * 0.9
+	if t >= 16.4 and t < 18.3:
+		player.demo_move = Vector3(-0.45, 0.0, -1.0).normalized()
+		player.demo_run = true
+
+	# 朝向：14.2s 前固定略朝镜头方向站立展示；走跑段由 demo_move 自然带动朝向
+	if t < 14.2:
+		player.look_at_pos(player.global_position + Vector3(0.45, 0.0, -5.0))
+	elif t >= 18.3:
+		player.look_at_pos(player.global_position + Vector3(0.4, 0.0, -5.0))
+
+	# 镜头：不同段换机位看清握持与抵肩细节
+	var basis_p := Basis(Vector3.UP, player.rotation.y)
+	var target := player.global_position + Vector3(0.0, 1.26, 0.0)
+	var off := Vector3(1.55, 0.45, -1.85)
+	if t < 3.2:
+		# 右前 3/4 看低位持枪
+		off = Vector3(1.55, 0.45, -1.85)
+	elif t < 6.4:
+		# 先看左前 3/4 看左手托护木，再绕到右侧看抵肩与瞄具高度
+		var u := smoothstep(3.2, 5.0, t)
+		off = Vector3(lerpf(-1.75, 2.10, u), 0.40, lerpf(-1.65, -0.35, u))
+	elif t < 9.0:
+		# 左前 3/4 看枪口火光与后坐
+		var u2 := smoothstep(6.4, 7.0, t)
+		off = Vector3(lerpf(2.35, -2.05, u2), 0.48, lerpf(-0.55, -1.55, u2))
+	elif t < 14.2:
+		# 手枪近景正侧 3/4，稍后拉近看双手包握
+		var u3 := smoothstep(9.0, 10.5, t)
+		var dist_scale := lerpf(1.0, 0.84, u3)
+		var u4 := smoothstep(11.6, 12.6, t)
+		off = Vector3(lerpf(-1.75, 0.85, u4), 0.38, -2.15) * dist_scale
+	else:
+		# 走跑携行：侧面偏前跟拍
+		target = player.global_position + Vector3(0.0, 1.15, 0.0)
+		off = Vector3(2.30, 0.35, -1.40)
+	var want_cam := player.global_position + basis_p * off
+	cam.global_position = cam.global_position.lerp(want_cam, clampf(delta * 5.0, 0.0, 1.0)) if cam.global_position.length() > 0.01 else want_cam
+	cam.look_at(target, Vector3.UP)
+
+# 俯视角正式游戏镜头 + HUD 持枪演示（--topgun）
+func _top_spawn_wave(center: Vector3, offsets: Array) -> void:
+	# 只追加新靶子、不清除旧尸体（避免释放实例导致外部引用报错），全部放在世界 -Z 前方镜头可见带内
+	for off_v in offsets:
+		var off: Vector3 = off_v
+		var tz := spawn_zombie("walker", center + off, false)
+		if tz != null:
+			tz.player = null
+			tz.aggro_range = 0.0
+			_gun_targets.append(tz)
+
+func _run_topgun(delta: float) -> void:
+	_topgun_t += delta
+	var t := _topgun_t
+	player.demo_control = true
+	player.demo_crouch = false
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	var m: Humanoid = player.model
+	# 最近活着的目标点
+	var aim_pt := player.global_position + Vector3(0.0, 0.0, -5.0)
+	var best_d := 999.0
+	for tz in _gun_targets:
+		if is_instance_valid(tz) and not tz.dead:
+			var dd: float = tz.global_position.distance_squared_to(player.global_position)
+			if dd < best_d:
+				best_d = dd
+				aim_pt = tz.global_position
+
+	if t < 1.6:
+		# 低戒备站姿端枪
+		player.look_at_pos(aim_pt)
+	elif t < 4.6:
+		# 步枪举枪瞄准 + 点射
+		m.set_gun_aim(true)
+		player.look_at_pos(aim_pt)
+		for st in [2.3, 2.48, 3.35, 3.50, 3.65, 4.05]:
+			if absf(t - st) < delta * 0.6:
+				m.fire_gun()
+	elif t < 7.0:
+		# 步枪低戒备向左横走一小段再停（不出画面）
+		m.set_gun_aim(false)
+		if t >= 4.8 and t < 5.65:
+			player.demo_move = Vector3(-1.0, 0.0, -0.15).normalized() * 0.85
+		else:
+			player.look_at_pos(aim_pt)
+	elif t < 9.4:
+		# 步枪跑步携行（向右前方跑回中路，枪收稳不甩臂）再停步面向前方
+		if t < 8.2:
+			player.demo_move = Vector3(1.0, 0.0, -0.2).normalized()
+			player.demo_run = true
+		else:
+			player.look_at_pos(player.global_position + Vector3(0.0, 0.0, -10.0))
+	elif t < 13.0:
+		# 换手枪：前方补一波靶子，低戒备→双手据枪瞄准→射击
+		if _gun_step < 20:
+			_gun_step = 20
+			m.set_gun_aim(false)
+			m.equip_weapon("pistol")
+			_top_spawn_wave(player.global_position, [Vector3(-1.4, 0.0, -4.5), Vector3(1.2, 0.0, -5.0), Vector3(-0.2, 0.0, -5.8)])
+		if t >= 10.2:
+			m.set_gun_aim(true)
+		player.look_at_pos(aim_pt)
+		for st in [11.0, 11.24, 11.48, 12.15, 12.39]:
+			if absf(t - st) < delta * 0.6:
+				m.fire_gun()
+	else:
+		# 换步枪蹲姿据枪点射（前方再补两个靶子保证有活靶）
+		if _gun_step < 22:
+			_gun_step = 22
+			m.equip_weapon("rifle")
+			m.set_gun_aim(true)
+			_top_spawn_wave(player.global_position, [Vector3(1.3, 0.0, -4.5), Vector3(-1.1, 0.0, -5.0)])
+		player.demo_crouch = true
+		player.look_at_pos(aim_pt)
+		for st in [14.05, 14.20, 14.35, 14.85, 15.0]:
+			if absf(t - st) < delta * 0.6:
+				m.fire_gun()
+
 func _process(delta: float) -> void:
 	_time += delta
 	if player != null:
@@ -1491,6 +1668,11 @@ func _process(delta: float) -> void:
 		_run_topwalk(delta)
 	if topdown_mode and cam != null and player != null:
 		_run_topdown(delta)
+	if gunpose_mode and cam != null and player != null:
+		_run_gunpose(delta)
+		return
+	if topgun_mode and cam != null and player != null:
+		_run_topgun(delta)
 	if hud != null and player != null and not showcase_mode:
 		hud.prompt = player.gather_prompt
 	if cam != null and player != null:

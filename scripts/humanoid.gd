@@ -3,6 +3,7 @@ extends Node3D
 
 const FaceMesh = preload("res://scripts/face_mesh.gd")
 const HairMesh = preload("res://scripts/hair_mesh.gd")
+const FX3D = preload("res://scripts/fx3d.gd")
 ## 程序化低模人形：用方盒拼出躯干/头/四肢，关节为 Node3D 枢轴，动作全靠代码驱动。
 ## 模型正面朝 -Z（与 Godot 的 look_at 一致）：肩膀旋转 x 为正 = 手臂向前摆。
 
@@ -24,6 +25,24 @@ var foot_l: Node3D
 var foot_r: Node3D
 var _gait_y := 0.0
 var weapon: Node3D
+# —— 枪械装备与持枪姿势（v0.34）：machete 柴刀（默认）/ rifle 双手步枪 / pistol 双手手枪 ——
+var weapon_kind := "machete"
+var machete_node: Node3D
+var rifle_node: Node3D
+var pistol_node: Node3D
+var _rifle_flash: Node3D
+var _pistol_flash: Node3D
+var gun_aim_target := 0.0      # 目标瞄准权重：0=低位持枪戒备，1=举枪瞄准（抵肩/双手据枪）
+var _gun_aim := 0.0
+var _gun_w := 0.0              # 持枪姿势覆盖权重（换枪/收枪平滑过渡）
+var _gun_cd := 0.0
+var _gun_recoil := 0.0         # 后坐力弹性余量（0~1）
+var _gun_flash_t := 0.0
+var _gun_kick_roll := 0.0
+var _gun_rng := RandomNumberGenerator.new()
+var _tracers: Array = []
+var _left_palm_meshes: Array = []
+var _skin_col := Color(0.76, 0.56, 0.40)
 var hair_locks: Array = []   # v0.17 发束/发片枢轴（发尾滞后摆动用）
 var _hair_lag := 0.0
 var _hair_lag_z := 0.0
@@ -700,8 +719,9 @@ func _build_player(p: Dictionary) -> void:
 		Vector4(0.0, 0.0, -0.050, 0.0),
 	], 12), p["sleeve_light"])
 	_smooth(fore_l, ModelKit.bone(0.052, 0.042, 0.22, 12), p["skin"])
-	_smooth(fore_l, ModelKit.ellipsoid(0.042, 0.055, 0.050, Vector3(0.0, -0.262, -0.008), 6, 12), p["skin"])
-	_smooth(fore_l, ModelKit.ellipsoid(0.020, 0.032, 0.024, Vector3(0.042, -0.245, -0.030), 5, 8), p["skin"])
+	_skin_col = p["skin"]
+	_left_palm_meshes.append(_smooth(fore_l, ModelKit.ellipsoid(0.042, 0.055, 0.050, Vector3(0.0, -0.262, -0.008), 6, 12), p["skin"]))
+	_left_palm_meshes.append(_smooth(fore_l, ModelKit.ellipsoid(0.020, 0.032, 0.024, Vector3(0.042, -0.245, -0.030), 5, 8), p["skin"]))
 
 	# ———————— 右臂 + 手 + 柴刀 ————————
 	arm_r = _node(torso, Vector3(0.254, 0.446, 0.0))
@@ -740,11 +760,12 @@ func _build_player(p: Dictionary) -> void:
 		_fseg(weapon, fm, ft, frad * 0.95, frad * 0.82, p["skin"])
 	_fseg(weapon, Vector3(0.052, -0.036, 0.022), Vector3(0.032, -0.050, 0.046), 0.0125, 0.0118, p["skin"])
 	_fseg(weapon, Vector3(0.032, -0.050, 0.046), Vector3(0.002, -0.048, 0.052), 0.0115, 0.010, p["skin"])
-	_cbox(weapon, Vector3(0.054, 0.055, 0.078), Vector3(0.0, 0.135, 0.0), p["grip"], 0.015)
-	_cbox(weapon, Vector3(0.05, 0.21, 0.058), Vector3(0.0, 0.025, 0.0), p["grip"], 0.018)
+	machete_node = _node(weapon, Vector3.ZERO)
+	_cbox(machete_node, Vector3(0.054, 0.055, 0.078), Vector3(0.0, 0.135, 0.0), p["grip"], 0.015)
+	_cbox(machete_node, Vector3(0.05, 0.21, 0.058), Vector3(0.0, 0.025, 0.0), p["grip"], 0.018)
 	for gy in [-0.03, 0.03, 0.09]:
-		_cbox(weapon, Vector3(0.056, 0.022, 0.064), Vector3(0.0, gy, 0.0), p["wrap"], 0.008)
-	_cbox(weapon, Vector3(0.048, 0.042, 0.155), Vector3(0.0, -0.085, 0.0), p["metal"], 0.015, 0.5, 0.45)
+		_cbox(machete_node, Vector3(0.056, 0.022, 0.064), Vector3(0.0, gy, 0.0), p["wrap"], 0.008)
+	_cbox(machete_node, Vector3(0.048, 0.042, 0.155), Vector3(0.0, -0.085, 0.0), p["metal"], 0.015, 0.5, 0.45)
 	var blade := MeshInstance3D.new()
 	blade.mesh = ModelKit.extrude_polygon(PackedVector2Array([
 		Vector2(0.05, 0.0), Vector2(0.056, -0.44), Vector2(0.03, -0.60), Vector2(-0.04, -0.665),
@@ -753,7 +774,16 @@ func _build_player(p: Dictionary) -> void:
 	blade.material_override = _mat(p["blade"], 0.30, 0.65)
 	blade.rotation.y = PI * 0.5
 	blade.position = Vector3(0.0, -0.105, 0.0)
-	weapon.add_child(blade)
+	machete_node.add_child(blade)
+
+	# 枪械模型（同样挂在 weapon 下，随右手移动；坐标口径：-Z = 枪口方向，+Y = 枪身上方/瞄具方向，握把沿 Y 穿过拳心）
+	rifle_node = _node(weapon, Vector3.ZERO)
+	pistol_node = _node(weapon, Vector3.ZERO)
+	_build_rifle(rifle_node)
+	_build_pistol(pistol_node)
+	_build_sup_hand_rifle(rifle_node)
+	_build_sup_hand_pistol(pistol_node)
+	_update_weapon_vis()
 
 	# ———————— 腿（圆头大腿 + 膝球 + 小腿 + 放样靴子 + 靴口 + 鞋底）————————
 	for side in [-1, 1]:
@@ -1908,6 +1938,375 @@ func _apply_twohand(ps: Dictionary, w: float) -> void:
 	arm_l.basis = Basis(ql_idle.slerp(Quaternion(bl), w))
 	fore_l.rotation.x = lerpf(float(POSE_IDLE["fl"]), frl, w)
 
+# ———————— v0.34 枪械模型 + 持枪姿势（步枪双手抵肩 / 手枪双手据枪）————————
+# 左手辅助握持模型：直接挂在枪上（随枪走，永不脱手/悬浮），左臂 IK 把左前臂末端送到手腕锚点 wrist_anchor
+# 枪局部空间手腕锚点常量（左手 IK 目标与桥接管共用，保证严丝合缝）
+const SUP_WRIST_RIFLE := Vector3(-0.008, 0.012, -0.202)
+const SUP_WRIST_PISTOL := Vector3(-0.066, -0.056, 0.018)
+
+# 步枪：掌心托在护木下方，四指从护木左侧绕上去扣住护木上沿，拇指按在护木右侧
+func _build_sup_hand_rifle(parent: Node3D) -> void:
+	var sh := _node(parent, Vector3.ZERO)
+	var wrist: Vector3 = SUP_WRIST_RIFLE
+	var palm := Vector3(0.012, 0.040, -0.235)
+	# 腕→掌桥接骨段（左前臂末端正好落在 wrist 上）
+	_fseg(sh, wrist, palm, 0.024, 0.028, _skin_col)
+	# 掌块（贴在护木底面下方，护木底 y=0.056）
+	_cbox(sh, Vector3(0.060, 0.028, 0.080), palm, _skin_col, 0.010, 0.0, 0.85)
+	# 四指：从掌左下 → 护木左侧 → 翻过护木上沿
+	for i in 4:
+		var fz := -0.198 - float(i) * 0.024
+		_fseg(sh, Vector3(-0.014, 0.038, fz), Vector3(-0.021, 0.078, fz), 0.0105, 0.0100, _skin_col)
+		_fseg(sh, Vector3(-0.021, 0.078, fz), Vector3(0.004, 0.114, fz), 0.0100, 0.0085, _skin_col)
+	# 拇指：按在护木右侧/右下侧
+	_fseg(sh, Vector3(0.034, 0.034, -0.214), Vector3(0.049, 0.062, -0.232), 0.0115, 0.0100, _skin_col)
+
+# 手枪：左手掌贴在右手手指外侧，四指绕过握把左前方扣住（避开扳机护圈），左拇指前伸贴握把侧
+func _build_sup_hand_pistol(parent: Node3D) -> void:
+	var sh := _node(parent, Vector3.ZERO)
+	var wrist: Vector3 = SUP_WRIST_PISTOL
+	var palm := Vector3(-0.044, -0.032, -0.012)
+	_fseg(sh, wrist, palm, 0.025, 0.029, _skin_col)
+	_cbox(sh, Vector3(0.028, 0.078, 0.062), palm, _skin_col, 0.010, 0.0, 0.85)
+	# 四指：从掌内侧绕过握把左前角（y 集中在 -0.052~+0.006，全部在扳机护圈下方）
+	for i in 4:
+		var fy := -0.052 + float(i) * 0.019
+		_fseg(sh, Vector3(-0.034, fy, -0.024), Vector3(-0.006, fy + 0.002, -0.048), 0.0100, 0.0090, _skin_col)
+	# 左拇指：沿套筒座左侧前伸
+	_fseg(sh, Vector3(-0.042, 0.008, 0.008), Vector3(-0.020, 0.014, -0.026), 0.0110, 0.0095, _skin_col)
+
+func _gcyl(parent: Node3D, center: Vector3, length: float, radius: float, col: Color, metallic: float = 0.4, rough: float = 0.45) -> MeshInstance3D:
+	var cm := CylinderMesh.new()
+	cm.top_radius = radius
+	cm.bottom_radius = radius
+	cm.height = length
+	cm.radial_segments = 12
+	cm.rings = 1
+	var mi := MeshInstance3D.new()
+	mi.mesh = cm
+	mi.material_override = _mat(col, rough, metallic)
+	mi.position = center
+	mi.rotation.x = PI * 0.5   # 圆柱默认沿 Y，转到沿 Z（枪管方向）
+	parent.add_child(mi)
+	return mi
+
+func _build_rifle(root: Node3D) -> void:
+	var metal := Color(0.20, 0.21, 0.23)
+	var dark := Color(0.11, 0.11, 0.12)
+	var furn := Color(0.30, 0.31, 0.22)   # 橄榄绿护木/枪托
+	var furn_dk := Color(0.22, 0.23, 0.16)
+	var body := _node(root, Vector3(0.016, 0.0, -0.020))
+	# 握把（穿过拳心指环隧道中心，食指在 y≈0.05、小指 y≈-0.04，底部略向后倾）
+	_cbox(body, Vector3(0.036, 0.135, 0.048), Vector3(0.0, -0.024, -0.002), dark, 0.010, 0.1, 0.75, Vector3(-0.14, 0.0, 0.0))
+	# 机匣 + 上机匣/防尘盖 + 弹匣（弹匣在右手前方，不插手）
+	_cbox(body, Vector3(0.052, 0.072, 0.235), Vector3(0.0, 0.080, -0.030), metal, 0.010, 0.55, 0.42)
+	_cbox(body, Vector3(0.044, 0.018, 0.230), Vector3(0.0, 0.124, -0.030), dark, 0.004, 0.6, 0.4)   # 顶部导轨
+	_cbox(body, Vector3(0.034, 0.155, 0.066), Vector3(0.0, -0.018, -0.125), furn_dk, 0.010, 0.2, 0.65, Vector3(-0.28, 0.0, 0.0))  # 弯弹匣
+	_cbox(body, Vector3(0.036, 0.016, 0.068), Vector3(0.0, -0.092, -0.147), dark, 0.004, 0.3, 0.5, Vector3(-0.28, 0.0, 0.0))     # 弹匣底板
+	# 护木（左手托在下方）+ 散热孔细节
+	_cbox(body, Vector3(0.050, 0.056, 0.235), Vector3(0.0, 0.084, -0.260), furn, 0.012, 0.05, 0.8)
+	for zi in [-0.19, -0.25, -0.31]:
+		_cbox(body, Vector3(0.054, 0.016, 0.028), Vector3(0.0, 0.084, zi), dark, 0.003, 0.2, 0.7)
+	# 枪管 + 枪口制退器 + 准星
+	_gcyl(body, Vector3(0.0, 0.088, -0.435), 0.14, 0.013, metal, 0.65, 0.35)
+	_gcyl(body, Vector3(0.0, 0.088, -0.512), 0.036, 0.017, dark, 0.5, 0.4)
+	_cbox(body, Vector3(0.016, 0.026, 0.016), Vector3(0.0, 0.120, -0.375), dark, 0.003, 0.5, 0.4)
+	# 瞄具（紧凑型光学镜/红点镜筒 + 镜架）
+	_cbox(body, Vector3(0.034, 0.024, 0.052), Vector3(0.0, 0.138, -0.010), dark, 0.005, 0.4, 0.5)
+	_gcyl(body, Vector3(0.0, 0.158, -0.012), 0.095, 0.020, metal, 0.55, 0.4)
+	_gcyl(body, Vector3(0.0, 0.158, -0.061), 0.006, 0.015, Color(0.45, 0.62, 0.58), 0.2, 0.2)
+	# 枪托（贴右肩）+ 托腮板 + 橡胶枪托底板
+	_cbox(body, Vector3(0.046, 0.092, 0.195), Vector3(0.0, 0.066, 0.190), furn, 0.012, 0.05, 0.8)
+	_cbox(body, Vector3(0.048, 0.105, 0.020), Vector3(0.0, 0.062, 0.292), dark, 0.005, 0.1, 0.85)
+	# 抛壳窗小块（右侧 +X）
+	_cbox(body, Vector3(0.006, 0.022, 0.065), Vector3(0.027, 0.090, -0.035), Color(0.32, 0.30, 0.25), 0.002, 0.7, 0.35)
+	# 枪口火光（平时隐藏）
+	_rifle_flash = _make_flash(body, Vector3(0.0, 0.088, -0.575))
+
+func _build_pistol(root: Node3D) -> void:
+	var metal := Color(0.20, 0.21, 0.23)
+	var dark := Color(0.11, 0.11, 0.12)
+	var poly := Color(0.24, 0.23, 0.20)   # 深色聚合物套筒座
+	var body := _node(root, Vector3(0.016, 0.0, -0.020))
+	# 握把（食指 y=+0.05 在扳机护圈处，四指沿握把向下包握）
+	_cbox(body, Vector3(0.040, 0.142, 0.052), Vector3(0.0, -0.024, -0.002), poly, 0.010, 0.05, 0.8, Vector3(-0.14, 0.0, 0.0))
+	_cbox(body, Vector3(0.046, 0.016, 0.062), Vector3(0.0, -0.093, 0.011), dark, 0.004, 0.1, 0.8, Vector3(-0.14, 0.0, 0.0))
+	# 套筒座（frame）+ 套筒（slide）+ 枪口
+	_cbox(body, Vector3(0.042, 0.030, 0.165), Vector3(0.0, 0.062, -0.022), poly, 0.007, 0.05, 0.75)
+	_cbox(body, Vector3(0.045, 0.036, 0.190), Vector3(0.0, 0.094, -0.032), metal, 0.008, 0.55, 0.4)
+	_gcyl(body, Vector3(0.0, 0.094, -0.130), 0.014, 0.012, dark, 0.6, 0.35)
+	# 准星/照门 + 防滑纹
+	_cbox(body, Vector3(0.030, 0.011, 0.014), Vector3(0.0, 0.117, 0.048), dark, 0.002, 0.5, 0.4)
+	_cbox(body, Vector3(0.008, 0.012, 0.012), Vector3(0.0, 0.117, -0.114), dark, 0.002, 0.5, 0.4)
+	for zz in [0.020, 0.032, 0.044]:
+		_cbox(body, Vector3(0.048, 0.022, 0.004), Vector3(0.0, 0.094, zz), dark, 0.001, 0.3, 0.6)
+	# 扳机护圈（食指前下方：前竖条 + 底横条）
+	_cbox(body, Vector3(0.012, 0.038, 0.010), Vector3(0.0, 0.032, -0.072), poly, 0.003, 0.05, 0.75)
+	_cbox(body, Vector3(0.012, 0.010, 0.058), Vector3(0.0, 0.016, -0.044), poly, 0.003, 0.05, 0.75)
+	_pistol_flash = _make_flash(body, Vector3(0.0, 0.094, -0.178))
+
+func _make_flash(parent: Node3D, pos: Vector3) -> Node3D:
+	var f := _node(parent, pos)
+	_cbox(f, Vector3(0.062, 0.062, 0.030), Vector3.ZERO, Color(1.0, 0.62, 0.14), 0.012, 0.0, 0.5, Vector3(0.0, 0.0, PI * 0.25))
+	_cbox(f, Vector3(0.032, 0.032, 0.13), Vector3(0.0, 0.0, -0.055), Color(1.0, 0.86, 0.36), 0.008)
+	f.visible = false
+	return f
+
+func _update_weapon_vis() -> void:
+	for m in _left_palm_meshes:
+		if is_instance_valid(m):
+			(m as Node3D).visible = not is_gun_equipped()
+	if machete_node != null:
+		machete_node.visible = weapon_kind == "machete"
+	if rifle_node != null:
+		rifle_node.visible = weapon_kind == "rifle"
+	if pistol_node != null:
+		pistol_node.visible = weapon_kind == "pistol"
+
+func equip_weapon(kind: String) -> void:
+	var k := kind
+	if k == "gun":
+		k = "rifle"
+	if k != "rifle" and k != "pistol":
+		k = "machete"
+	weapon_kind = k
+	_update_weapon_vis()
+	if kind != "machete":
+		attack_t = -1.0
+		chop_loop = false
+
+func set_gun_aim(on: bool) -> void:
+	gun_aim_target = 1.0 if on else 0.0
+
+func is_gun_equipped() -> bool:
+	return weapon_kind != "machete"
+
+# 开火：后坐力回弹 + 枪口火光 + 曳光弹线 + 少量枪口烟/弹壳（纯表现层，供动作验收与后续射击系统调用）
+func fire_gun() -> bool:
+	if weapon_kind == "machete" or _gun_cd > 0.0:
+		return false
+	var is_r := weapon_kind == "rifle"
+	_gun_cd = 0.125 if is_r else 0.19
+	_gun_recoil = minf(1.3, _gun_recoil + (0.85 if is_r else 1.05))
+	_gun_flash_t = 0.05
+	_gun_kick_roll = _gun_rng.randf_range(-1.0, 1.0)
+	# 当前枪口在模型空间的位置与朝向：由右手当前姿态推 weapon 的全局变换
+	if weapon == null or not is_inside_tree():
+		return true
+	var m_dir_local := Vector3(0.0, 0.0, -1.0)
+	var muzzle_local := Vector3(0.016, 0.088, -0.575) if is_r else Vector3(0.016, 0.094, -0.198)
+	var wb := weapon.global_transform.basis.orthonormalized()
+	var mw := weapon.global_position + wb * muzzle_local
+	var mdir := (-wb.z).normalized()
+	# 简单直射命中判定（主角用）：前方约 6° 内、24m 内最近的丧尸受击；弹道线画到命中点或远处
+	var end_p := mw + mdir * 22.0
+	if kind == "player":
+		var best_d := 999.0
+		var best_z: Node3D = null
+		for z in get_tree().get_nodes_in_group("zombies"):
+			if z.get("dead") == true:
+				continue
+			var chest: Vector3 = z.global_position + Vector3(0.0, 1.12, 0.0)
+			var to := chest - mw
+			var dist := to.length()
+			if dist > 24.0 or dist < 0.2:
+				continue
+			var proj := to.dot(mdir)
+			if proj <= 0.0:
+				continue
+			var perp := (to - mdir * proj).length()
+			if perp < 0.55 and dist < best_d:
+				best_d = dist
+				best_z = z
+		if best_z != null:
+			var hit_pos := mw + mdir * best_d
+			end_p = hit_pos
+			if best_z.has_method("take_damage"):
+				best_z.take_damage(28.0 if is_r else 20.0, Vector3(mdir.x, 0.0, mdir.z).normalized(), get_parent())
+			var scene_h := get_tree().current_scene
+			if scene_h is Node3D:
+				FX3D.burst(scene_h as Node3D, hit_pos, Color(0.62, 0.14, 0.11), 12, 3.5, 0.055, 0.4, -10.0, mdir, 55.0)
+	_spawn_tracer(mw, mdir, (end_p - mw).length())
+	var scene := get_tree().current_scene
+	if scene is Node3D and _gun_rng.randf() < 0.8:
+		FX3D.burst(scene as Node3D, mw, Color(0.38, 0.36, 0.33), 3, 0.9, 0.020, 0.28, 1.0, mdir, 18.0)
+	return true
+
+func _spawn_tracer(muzzle_world: Vector3, dir: Vector3, travel: float = 22.0) -> void:
+	var scene := get_tree().current_scene
+	if scene == null:
+		return
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.022, 0.022, 1.05)
+	mi.mesh = bm
+	mi.material_override = _mat(Color(1.0, 0.86, 0.42), 0.4, 0.0, Color(1.0, 0.76, 0.28))
+	scene.add_child(mi)
+	mi.global_position = muzzle_world + dir * 0.45
+	var look_tgt := mi.global_position + dir
+	mi.look_at(look_tgt, Vector3.UP)
+	_tracers.append({"node": mi, "vel": dir * 58.0, "life": minf(0.32, travel / 58.0)})
+
+func _update_gun_fx(delta: float) -> void:
+	_gun_cd = maxf(0.0, _gun_cd - delta)
+	_gun_recoil *= exp(-13.0 * delta)
+	_gun_flash_t = maxf(0.0, _gun_flash_t - delta)
+	if _rifle_flash != null:
+		_rifle_flash.visible = _gun_flash_t > 0.0 and weapon_kind == "rifle"
+		if _rifle_flash.visible:
+			_rifle_flash.scale = Vector3.ONE * _gun_rng.randf_range(0.85, 1.25)
+	if _pistol_flash != null:
+		_pistol_flash.visible = _gun_flash_t > 0.0 and weapon_kind == "pistol"
+		if _pistol_flash.visible:
+			_pistol_flash.scale = Vector3.ONE * _gun_rng.randf_range(0.85, 1.2)
+	for i in range(_tracers.size() - 1, -1, -1):
+		var tr: Dictionary = _tracers[i]
+		var nd: Node3D = tr["node"]
+		if not is_instance_valid(nd):
+			_tracers.remove_at(i)
+			continue
+		tr["life"] = float(tr["life"]) - delta
+		if float(tr["life"]) <= 0.0:
+			nd.queue_free()
+			_tracers.remove_at(i)
+		else:
+			nd.global_position += (tr["vel"] as Vector3) * delta
+
+# 双臂解析 IK（手枪/步枪用）：肩（torso 局部）→ 手掌/握点位置，返回 [arm_basis, fore_angle]；hint 控制肘部朝向
+func _gun_arm_ik(sh: Vector3, target: Vector3, side: float, hint: Vector3) -> Array:
+	var l1 := ARM_UPPER
+	var l2 := 0.262
+	var to := target - sh
+	var dc := clampf(to.length(), absf(l1 - l2) + 0.03, l1 + l2 - 0.004)
+	var cf := clampf((dc * dc - l1 * l1 - l2 * l2) / (2.0 * l1 * l2), -1.0, 1.0)
+	var fr := acos(cf)
+	var v := Vector3(0.0, -(l1 + l2 * cos(fr)), -l2 * sin(fr))
+	var vn := v.normalized()
+	var w := to.normalized()
+	var q0 := Quaternion.IDENTITY
+	var axis := vn.cross(w)
+	if axis.length() > 1e-6:
+		q0 = Quaternion(axis.normalized(), atan2(axis.length(), vn.dot(w)))
+	var e0 := q0 * Vector3(0.0, -l1, 0.0)
+	var e0p := e0 - w * e0.dot(w)
+	var des := hint
+	var dp := des - w * des.dot(w)
+	if dp.length() < 1e-4:
+		dp = Vector3(0.0, 0.0, 1.0)
+	var psi := atan2(e0p.cross(dp).dot(w), e0p.dot(dp))
+	return [Basis(Quaternion(w, psi) * q0), fr]
+
+# 每帧持枪姿势覆盖（在普通走跑/蹲/待机姿势之后执行，把上半身平滑切到持枪姿态，双腿保留原步态）
+func _apply_gun_stance(delta: float) -> void:
+	var target_w := 1.0 if is_gun_equipped() else 0.0
+	_gun_w = move_toward(_gun_w, target_w, delta / 0.22)
+	_gun_aim = move_toward(_gun_aim, gun_aim_target, delta / 0.28)
+	if _gun_w <= 0.0005 or weapon == null:
+		return
+	var w := _gun_w
+	var is_r := weapon_kind == "rifle"
+	var walk_k := clampf(run_ratio / 0.45, 0.0, 1.0)
+	var run_k := clampf((run_ratio - 0.45) / 0.55, 0.0, 1.0)
+	var a := _gun_aim
+
+	# 1) 躯干/头部姿态：低戒备微前倾、瞄准抵肩拧身（步枪转肩让左手够护木、头回正盯瞄具）
+	var t_lean := 0.0
+	var t_twist := 0.0
+	var t_roll := 0.0
+	var h_pitch := 0.0
+	var h_yaw := 0.0
+	var gr := Vector3.ZERO
+	var mdir := Vector3.FORWARD
+	var cant := 0.0
+	if is_r:
+		t_lean = lerpf(-0.12, -0.07, a)
+		t_twist = lerpf(-0.30, -0.48, a)
+		t_roll = lerpf(0.02, 0.01, a)
+		h_pitch = lerpf(-0.04, -0.12, a)
+		h_yaw = lerpf(0.14, 0.05, a)
+		gr = Vector3(0.20, 1.10, -0.28).lerp(Vector3(0.165, 1.285, -0.27), a)
+		mdir = Vector3(-0.16, -0.44, -0.885).lerp(Vector3(-0.02, -0.008, -0.9998), a).normalized()
+		cant = lerpf(0.10, 0.04, a)
+	else:
+		t_lean = lerpf(-0.09, -0.11, a)
+		t_twist = lerpf(-0.06, -0.05, a)
+		t_roll = 0.0
+		h_pitch = lerpf(-0.06, -0.11, a)
+		h_yaw = lerpf(0.05, 0.03, a)
+		gr = Vector3(0.15, 1.10, -0.30).lerp(Vector3(0.048, 1.33, -0.42), a)
+		mdir = Vector3(-0.08, -0.48, -0.87).lerp(Vector3(-0.015, 0.0, -1.0), a).normalized()
+		cant = lerpf(0.05, 0.0, a)
+
+	# 跑步持枪：枪收得更稳更低，不随手臂前后甩动；瞄准时跑步则回到低戒备携行
+	if run_k > 0.01:
+		var rk := run_k * (1.0 - a * 0.0)
+		var run_gr := Vector3(0.20, 1.14, -0.27) if is_r else Vector3(0.15, 1.10, -0.29)
+		var run_mdir := Vector3(-0.16, -0.54, -0.82).normalized() if is_r else Vector3(-0.08, -0.56, -0.82).normalized()
+		gr = gr.lerp(run_gr, rk)
+		mdir = mdir.lerp(run_mdir, rk).normalized()
+		t_twist = lerpf(t_twist, -0.22, rk)
+		h_yaw = lerpf(h_yaw, 0.12, rk)
+	# 待机呼吸与走路轻微起伏（不甩臂，只是整把枪很轻地浮动）
+	var br := sin(_t * TAU / BREATHE_T)
+	var bob := sin(run_phase * 2.0) * 0.012 * walk_k
+	gr.y += br * 0.004 * (1.0 - walk_k) + bob
+	mdir = (mdir + Vector3(0.0, br * 0.008 * (1.0 - walk_k), 0.0)).normalized()
+
+	# 后坐力：枪口上跳 + 握把往肩方向小幅后顶
+	var rec := _gun_recoil
+	var kick_ang := rec * (0.11 if is_r else 0.15)
+	var zc := (-mdir).normalized()
+	gr += zc * (rec * 0.028) + Vector3(_gun_kick_roll * rec * 0.006, rec * 0.010, 0.0)
+
+	# 先写躯干和头（下面用最新的躯干局部矩阵换算手臂 IK）
+	var cur_lean := torso.rotation.x
+	var cur_tw := torso.rotation.y
+	var cur_rl := torso.rotation.z
+	torso.rotation = Vector3(lerpf(cur_lean, t_lean, w), lerp_angle(cur_tw, t_twist, w), lerpf(cur_rl, t_roll, w))
+	head.rotation = Vector3(lerpf(head.rotation.x, h_pitch, w), lerp_angle(head.rotation.y, h_yaw, w), lerpf(head.rotation.z, 0.0, w))
+
+	# root_visual（模型空间相对父节点的变换）与 torso 的合成：torso 在模型空间的位置与朝向
+	var r_basis := root_visual.basis
+	var r_pos := root_visual.position
+	var t_in_model_b := (r_basis * torso.basis).orthonormalized()
+	var t_in_model_p := r_pos + r_basis * torso.position
+	var m2t_b := t_in_model_b.transposed()
+
+	# 枪在模型空间的目标基：m_dir 对应枪局部 -Z（枪口），up 对应局部 +Y（瞄具方向）
+	var tmp_z := (-mdir).normalized()
+	var tmp_y := (Vector3.UP - tmp_z * Vector3.UP.dot(tmp_z)).normalized()
+	var tmp_x := tmp_y.cross(tmp_z).normalized()
+	# 绕枪局部 X 抬枪口（枪口是局部 -Z，正角度绕局部 X 把 -Z 往 +Y 抬），绕局部 Z 给一点内倾角 cant
+	var bg0 := Basis(tmp_x, tmp_y, tmp_z) * Basis(Vector3(1, 0, 0), kick_ang) * Basis(Vector3(0, 0, 1), cant)
+	# 高度跟随胸口/躯干下沉（蹲下持枪时枪也跟着胸口下移，不会举在头顶）
+	gr.y += t_in_model_p.y - 1.0
+	var bg_t := (m2t_b * bg0).orthonormalized()
+	var gr_t := m2t_b * (gr - t_in_model_p)
+
+	# 右臂 IK 到主握把位置
+	var hint_r := Vector3(0.55, -1.0, 0.25) if not is_r else Vector3(0.68, -0.82, 0.22)
+	var rr := _gun_arm_ik(arm_r.position, gr_t, 1.0, hint_r)
+	var br_full: Basis = rr[0]
+	var frr_full: float = rr[1]
+	var qr := arm_r.basis.get_rotation_quaternion().slerp(br_full.get_rotation_quaternion(), w)
+	arm_r.basis = Basis(qr)
+	fore_r.rotation = Vector3(lerpf(fore_r.rotation.x, frr_full, w), 0.0, 0.0)
+	# 用混合后的实际上臂/前臂朝向摆 weapon，保证枪口指向精确
+	var hand_r_t := (arm_r.basis * Basis(Vector3(1, 0, 0), fore_r.rotation.x)).orthonormalized()
+	var wb_full := hand_r_t.transposed() * bg_t
+	weapon.basis = Basis(wb_full.get_rotation_quaternion())
+
+	# 左手腕锚点（枪局部空间）：对应 support_hand 模型的手腕位置，左臂 IK 把左前臂末端送到这里
+	var sup_local := SUP_WRIST_RIFLE if is_r else SUP_WRIST_PISTOL
+	var gl_t := gr_t + bg_t * sup_local
+	var hint_l := Vector3(-0.58, -1.0, 0.05) if is_r else Vector3(-0.34, -1.0, -0.05)
+	var rl := _gun_arm_ik(arm_l.position, gl_t, -1.0, hint_l)
+	var bl_full: Basis = rl[0]
+	var frl_full: float = rl[1]
+	var ql := arm_l.basis.get_rotation_quaternion().slerp(bl_full.get_rotation_quaternion(), w)
+	arm_l.basis = Basis(ql)
+	fore_l.rotation = Vector3(lerpf(fore_l.rotation.x, frl_full, w), 0.0, 0.0)
+
 # 脚下接触阴影（v0.14）：软边圆斑，随步伐微调大小/浓淡/位置（由 _process 每帧更新）
 func _build_shadow() -> void:
 	_shadow_mat = ShaderMaterial.new()
@@ -2523,6 +2922,7 @@ func _process(delta: float) -> void:
 		return
 
 	_t += delta
+	_update_gun_fx(delta)
 	var r := run_ratio
 
 	# —— 起步 / 停步过渡状态机（v0.14）：有方向输入才开始起步，没输入持续 0.12s 收脚 ——
@@ -3050,6 +3450,8 @@ func _process(delta: float) -> void:
 				shin_r.rotation.x = shin_r_x - 0.85 * env
 				leg_l.rotation.x = leg_l_x + 0.14 * env
 				shin_l.rotation.x = shin_l_x - 0.26 * env
+
+	_apply_gun_stance(delta)
 
 	# 接触阴影每帧更新
 	if _shadow != null:
