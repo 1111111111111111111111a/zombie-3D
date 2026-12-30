@@ -5,7 +5,8 @@ extends RefCounted
 ##    嘴部 4 圈环线（唇外→唇峰→唇缝→唇内）+ 口腔底，全部四边面，嘴角和内眼角都是四边面转角、没有极点；
 ##    CC 细分后依然全是四边面，主要形变区没有三角面（唯一三角扇在口腔内部的暗腔底，看不见也不形变）。
 ## 3) 块面比例（设定图口径）：眼窝内凹、眉弓明确、鼻梁宽约内眼角间距的一半（整体鼻孔底宽≈内眼角间距）、下唇略厚于上唇。
-## 4) 最后才是一级 Catmull-Clark 细分 + 平滑法线（细节）。
+## 4) 最后两级 Catmull-Clark 细分 + 平滑法线（细节）。
+##    v0.36 P0 修复：环线内环与口腔底也走同一 _sculpt 位移场，消除区块边界 4~26mm 的雕刻落差（脸部横带）。
 
 const ROWS := [
 	# [y, rx(半宽), rz(半深), cz(截面中心z)]   y 从下巴底到头顶；正脸在 -z；眼线在 0.1935，下半脸压缩成鹅蛋比例
@@ -172,7 +173,7 @@ static func build_head() -> Dictionary:
 				var nx := cx + dirx * rhx
 				var q := clampf(nx / erx, -0.999, 0.999)
 				var zf := ecz - erz * sqrt(1.0 - q * q)
-				var np := Vector3(nx, cy + diry * hy, zf + rz)
+				var np := _sculpt(Vector3(nx, cy + diry * hy, zf + rz))
 				cur.append(verts.size())
 				verts.append(np)
 			for k in prev.size():
@@ -181,7 +182,7 @@ static func build_head() -> Dictionary:
 			prev = cur
 		if pt["cap"] != null:
 			var ci := verts.size()
-			verts.append(pt["cap"])
+			verts.append(_sculpt(pt["cap"]))
 			for k in prev.size():
 				var k2 := (k + 1) % prev.size()
 				mouth_cavity.append([prev[k], prev[k2], ci])
