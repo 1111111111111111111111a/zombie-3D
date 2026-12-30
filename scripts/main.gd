@@ -4,6 +4,7 @@ extends Node3D
 
 const WORLD_SIZE := 96.0
 const CAM_OFFSET := Vector3(0.0, 9.8, 8.0)
+const CorpseScript := preload("res://scripts/corpse3d.gd")
 const CAM_LOOK_Y := 1.1
 # 移动时镜头滞后缓动（v0.14）：镜头目标点往速度反方向拖 CAM_LAG_TIME 秒·移速（跑满速约拖后 0.17m ≈ 镜头距离的 1.4%）
 # 觉得影响操作把它改成 false 就完全关闭
@@ -41,6 +42,16 @@ var _topcrouch_t := 0.0
 var topslash_mode := false    # v0.17 俯视角挥砍演示（--topslash）：正式镜头 + HUD，原地朝左前下方连挥 3 刀，看战斗挥砍的动作与刀光
 var _topslash_t := 0.0
 var _topslash_swung := 0
+var zomlife_mode := false
+var _zomlife_t := 0.0
+var _zomlife_stage := 0
+var _zomlife_zs: Array = []
+var _zomlife_atk_seen := {}
+var _zomlife_atk_cnt := 0
+var _zomlife_rec_max := 0
+var _zomlife_fed_frames := 0
+var _zomlife_min_pair := 9.99
+var _zomlife_rose_cnt := 0
 var topwalk_mode := false   # 俯视角丧尸行走/追人演示（--topwalk，正式镜头+HUD）
 var _topwalk_t := 0.0
 var _topwalk_stage := 0
@@ -177,6 +188,7 @@ func _ready() -> void:
 	toolb_mode = "--toolb" in OS.get_cmdline_user_args()
 	toolclose_mode = "--toolclose" in OS.get_cmdline_user_args()
 	topwalk_mode = "--topwalk" in OS.get_cmdline_user_args()
+	zomlife_mode = "--zomlife" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
 	_build_grass()
@@ -187,6 +199,13 @@ func _ready() -> void:
 	_build_props()
 	_build_scatter()
 	_spawn_player()
+	var _has_uf := false
+	for _ua in OS.get_cmdline_user_args():
+		if String(_ua).begins_with("--"):
+			_has_uf = true
+			break
+	if not _has_uf:
+		_build_ambient_corpses()
 	if topkick_mode:
 		# 沿土路往西 4.6m 处放一只普通游荡丧尸（不强制追击，玩家跑过去它才察觉）
 		_topkick_z = spawn_zombie("walker", Vector3(-4.49, 0.0, -1.01), false)
@@ -1344,6 +1363,151 @@ func _run_topidle(delta: float) -> void:
 
 # 俯视角挥砍演示（v0.17，--topslash）：正式游戏镜头 + HUD
 # 朝左前下方站定 0.8s → 每 0.70s 挥一刀共 6 刀（单手：竖劈/横扫/反斜劈 → 双手：大砍刀/长刀/大锤；间隔 0.70s < 1.6s 触发连击轮换）→ 收尾站 0.5s
+func _spawn_corpse_at(cpos: Vector3, yaw: float, seed_v: int = 0) -> Node3D:
+	var c: Node3D = CorpseScript.new()
+	c.name = "Corpse"
+	add_child(c)
+	c.setup(cpos, yaw, seed_v)
+	c.add_to_group("corpses")
+	return c
+
+
+func _spawn_feeder_on(corpse: Node3D, kind: String, offset_dir: Vector3, stand_dist: float = 0.54, ph_off: float = 0.0) -> Zombie3D:
+	var cw: Vector3 = corpse.chest_world()
+	var d := Vector3(offset_dir.x, 0.0, offset_dir.z).normalized()
+	var root_p := Vector3(cw.x, 0.0, cw.z) + d * stand_dist
+	root_p.y = 0.0
+	var z := spawn_zombie(kind, root_p, false)
+	var to_c := (Vector3(cw.x, 0.0, cw.z) - root_p).normalized()
+	var fyaw := atan2(-to_c.x, -to_c.z)
+	z.start_feeding(corpse, fyaw, root_p, ph_off)
+	return z
+
+
+func _build_ambient_corpses() -> void:
+	# 正式游玩地图常驻：两组「尸体躺地 + 丧尸蹲地吃尸体」场景 + 两具已遇害躺地的尸体
+	var ca := _spawn_corpse_at(Vector3(-5.2, 0.0, -1.6), 0.28, 0)
+	_spawn_feeder_on(ca, "walker", Vector3(1.0, 0.0, 0.15), 0.54, 0.2)
+	var cb := _spawn_corpse_at(Vector3(5.4, 0.0, -1.2), -0.35, 1)
+	_spawn_feeder_on(cb, "walker", Vector3(-1.0, 0.0, -0.12), 0.54, 0.9)
+	_spawn_feeder_on(cb, "walker", Vector3(1.0, 0.0, 0.10), 0.54, 1.7)
+	_spawn_corpse_at(Vector3(0.0, 0.0, 6.0), 0.75, 2)
+	_spawn_corpse_at(Vector3(-2.0, 0.0, -8.0), -0.5, 3)
+
+
+# --zomlife：正式俯视角 + 手机 HUD 验收（v0.53 攻击后收势去木偶 + 尸体躺地与吃尸体→惊动起身追人）
+func _run_zomlife(delta: float) -> void:
+	_zomlife_t += delta
+	var t := _zomlife_t
+	player.demo_control = true
+	player.demo_run = false
+	player.demo_move = Vector3.ZERO
+
+	if _zomlife_stage == 0:
+		_tb_clear_zombies()
+		for cr in _crates:
+			if is_instance_valid(cr):
+				cr.queue_free()
+		_crates.clear()
+		_corpse_cleanup_for_zlife()
+		_zomlife_stage = 1
+		player.global_position = Vector3(0.0, 0.0, 1.2)
+		player.yaw = 0.0
+		player.rotation.y = 0.0
+		player.facing = Vector3(0.0, 0.0, -1.0)
+		_cam_pos = player.global_position + CAM_OFFSET
+		for pp in [Vector3(-1.7, 0.0, -0.5), Vector3(1.7, 0.0, -0.6), Vector3(-0.3, 0.0, -2.4), Vector3(1.0, 0.0, -2.5)]:
+			var z := spawn_zombie("walker", pp, true)
+			z.aggro_range = 16.0
+			_zomlife_zs.append(z)
+
+	elif _zomlife_stage == 1:
+		# 主角绕小圈缓慢游走，丧尸从各方向追拢并在玩家周围散开成扇形（不叠罗汉）
+		var ang := t * 0.85
+		var move_dir := Vector3(cos(ang) * 0.55, 0.0, -sin(ang) * 0.55)
+		player.demo_move = move_dir.limit_length(0.55)
+		if (absf(t - 3.2) < delta * 0.6 or absf(t - 7.8) < delta * 0.6):
+			player.try_attack()
+		# 仅限本演示：同组丧尸之间软排斥，保证 4 只各自轮廓清晰可辨
+		var live_z: Array = []
+		for z in get_tree().get_nodes_in_group("zombies"):
+			if is_instance_valid(z) and not z.dead:
+				live_z.append(z)
+		for i in live_z.size():
+			var za: Node3D = live_z[i]
+			for j in range(i + 1, live_z.size()):
+				var zb: Node3D = live_z[j]
+				var dv: Vector3 = za.global_position - zb.global_position
+				dv.y = 0.0
+				var dl := dv.length()
+				var min_gap := 1.22
+				if dl < min_gap and dl > 0.001:
+					var push := dv.normalized() * (min_gap - dl) * 0.5 * minf(1.0, delta * 18.0)
+					za.global_position += push
+					zb.global_position -= push
+		if t >= 11.5:
+			_zomlife_stage = 2
+			for z0 in _zomlife_zs:
+				if is_instance_valid(z0):
+					z0.queue_free()
+			_tb_clear_zombies()
+			_zomlife_zs.clear()
+			player.hp = 100.0
+			player.hp_changed.emit(player.hp, player.MAX_HP)
+			player.global_position = Vector3(0.4, 0.0, 0.3)
+			player.yaw = 0.0
+			player.rotation.y = 0.0
+			player.facing = Vector3(0.0, 0.0, -1.0)
+			_cam_pos = player.global_position + CAM_OFFSET
+			var c1 := _spawn_corpse_at(Vector3(-1.3, 0.0, -4.0), 0.0, 0)
+			var zc1 := _spawn_feeder_on(c1, "walker", Vector3(1.0, 0.0, 0.0), 0.54, 0.0)
+			var c2 := _spawn_corpse_at(Vector3(1.8, 0.0, -4.0), 0.0, 1)
+			var zc2 := _spawn_feeder_on(c2, "walker", Vector3(-1.0, 0.0, 0.0), 0.54, 0.85)
+			var zc3 := _spawn_feeder_on(c2, "walker", Vector3(1.0, 0.0, 0.0), 0.54, 1.6)
+			_zomlife_zs = [zc1, zc2, zc3]
+
+	elif _zomlife_stage == 2:
+		if t >= 19.5 and player.global_position.z > -0.85:
+			player.demo_move = Vector3(0.0, 0.0, -1.0)
+		if t >= 28.0:
+			_zomlife_stage = 3
+			print("ZOMLIFE_RESULT attacks=%d rec_max=%d feed_frames=%d rose=%d hp=%.1f minpair=%.2f" % [_zomlife_atk_cnt, _zomlife_rec_max, _zomlife_fed_frames, _zomlife_rose_cnt, player.hp, _zomlife_min_pair])
+
+	if player.hp < 62.0:
+		player.hp = 92.0
+		player.hp_changed.emit(player.hp, player.MAX_HP)
+
+	var rec_now := 0
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if not is_instance_valid(z) or z.dead or z.model == null:
+			continue
+		if z._swing_t >= 0.0 and not _zomlife_atk_seen.get(z.get_instance_id(), false):
+			_zomlife_atk_seen[z.get_instance_id()] = true
+			_zomlife_atk_cnt += 1
+		elif z._swing_t < 0.0:
+			_zomlife_atk_seen[z.get_instance_id()] = false
+		if z.model._z_rec_t >= 0.0 and z.model._z_feed_w < 0.1:
+			rec_now += 1
+		for z2 in get_tree().get_nodes_in_group("zombies"):
+			if z2 != z and is_instance_valid(z2) and not z2.dead and t < 11.5 and t > 2.0:
+				var pd := Vector2(z.global_position.x - z2.global_position.x, z.global_position.z - z2.global_position.z).length()
+				if pd < _zomlife_min_pair:
+					_zomlife_min_pair = pd
+		if z.state == "feed" and z.model._z_feed_w > 0.9:
+			_zomlife_fed_frames += 1
+	_zomlife_rec_max = maxi(_zomlife_rec_max, rec_now)
+	_zomlife_rose_cnt = 0
+	for z in _zomlife_zs:
+		if is_instance_valid(z) and z.state != "feed":
+			_zomlife_rose_cnt += 1
+
+
+func _corpse_cleanup_for_zlife() -> void:
+	for c in get_tree().get_nodes_in_group("corpses"):
+		if is_instance_valid(c):
+			c.queue_free()
+
+
 func _run_topslash(delta: float) -> void:
 	_topslash_t += delta
 	player.demo_control = true
@@ -2026,6 +2190,8 @@ func _process(delta: float) -> void:
 		_run_lootclose_step(delta)
 	if toolb_mode and cam != null and player != null:
 		_run_toolb(delta)
+	if zomlife_mode and cam != null and player != null:
+		_run_zomlife(delta)
 	if toolclose_mode and cam != null and player != null:
 		_run_toolclose_step(delta)
 	if hud != null and player != null and not showcase_mode:

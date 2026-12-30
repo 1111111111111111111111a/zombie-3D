@@ -33,6 +33,10 @@ var model: Humanoid
 var _swing_t := -1.0
 var _swing_hit := false
 var _atk_cd := 0.0
+var feed_target: Node3D = null
+var _feed_yaw := 0.0
+var _feed_burst_t := 0.3
+var _feed_ph_off := 0.0
 var _dead_t := 0.0
 var _knock := Vector3.ZERO
 var _stag_t := -1.0          # v0.18 被踢中后的趔趄后退计时
@@ -134,6 +138,44 @@ func _physics_process(delta: float) -> void:
 		return
 
 	_atk_cd = maxf(0.0, _atk_cd - delta)
+
+	# v0.53 蹲地吃尸体（LDoE 口径：吃东西分神，玩家靠近约 3.8m / 蹲伏 2.6m 内或被打才惊动它起身追击）
+	if state == "feed":
+		if model == null:
+			return
+		var disturb := force_chase or hp < max_hp - 0.01
+		if player != null and is_instance_valid(player):
+			var to_pf: Vector3 = player.global_position - global_position
+			to_pf.y = 0.0
+			var df := to_pf.length()
+			var ad := 2.6 if (player.has_method("is_crouching") and player.is_crouching()) else 3.8
+			if df < ad:
+				disturb = true
+		if disturb:
+			state = "chase"
+			model.z_feeding = false
+		else:
+			yaw = lerp_angle(yaw, _feed_yaw, 1.0 - exp(-10.0 * delta))
+			rotation.y = yaw
+			facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
+			velocity = Vector3.ZERO
+			_knock = Vector3.ZERO
+			model.run_ratio = 0.0
+			model.chase_target = 0.0
+			model.ground_speed = 0.0
+			model.z_feeding = true
+			if feed_target != null and is_instance_valid(feed_target):
+				model.feed_corpse = feed_target
+			_feed_burst_t -= delta
+			if _feed_burst_t <= 0.0:
+				_feed_burst_t = 1.0 + fmod(absf(_feed_yaw) * 0.37, 0.3)
+				if feed_target != null and is_instance_valid(feed_target) and feed_target.has_method("chest_world"):
+					var fp: Vector3 = feed_target.chest_world() + Vector3(0.0, 0.10, 0.0)
+					FX3D.burst(get_parent(), fp, Color(0.36, 0.04, 0.05), 6, 1.5, 0.042, 0.48, -8.0, Vector3.UP, 35.0)
+					FX3D.burst(get_parent(), fp, Color(0.56, 0.19, 0.15), 3, 1.1, 0.03, 0.40, -7.0, Vector3.UP, 35.0)
+			return
+	elif model != null and model.z_feeding:
+		model.z_feeding = false
 	# v0.18 被踢中：趔趄着往后退两步（两段步态速度峰，身体后仰乱抓由 model.play_stagger 演），期间不出手
 	if _stag_t > 0.0:
 		_stag_t -= delta
@@ -207,6 +249,23 @@ func _physics_process(delta: float) -> void:
 	facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
 
 
+func start_feeding(target: Node3D, face_yaw: float, anchor_pos: Vector3, ph_off: float = 0.0) -> void:
+	feed_target = target
+	_feed_yaw = face_yaw
+	_feed_ph_off = ph_off
+	state = "feed"
+	_swing_t = -1.0
+	_swing_hit = false
+	yaw = face_yaw
+	rotation.y = yaw
+	facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
+	global_position = Vector3(anchor_pos.x, 0.0, anchor_pos.z)
+	if model != null:
+		model.z_feeding = true
+		model.feed_corpse = target
+		model._z_feed_t = ph_off
+
+
 func _face_dir(to: Vector3, delta: float, spd: float) -> void:
 	if to.length() > 0.01:
 		var tyaw := atan2(-to.x, -to.z)
@@ -250,6 +309,8 @@ func take_damage(amount: float, dir: Vector3, _from: Node3D = null) -> void:
 	_bar_mat.set_shader_parameter("ratio", clampf(hp / max_hp, 0.0, 1.0))
 	if state == "idle":
 		state = "chase"
+	if model != null:
+		model.z_feeding = false
 	var d := dir.normalized()
 	var hit_pos := global_position + Vector3(0.0, 1.3 * scale_f, 0.0) + d * 0.28
 	FX3D.burst(get_parent(), hit_pos, Color(0.50, 0.05, 0.04), 13, 3.6, 0.048, 0.40, -16.0, Vector3(0.0, 0.8, 0.0) + d * 0.4, 65.0)

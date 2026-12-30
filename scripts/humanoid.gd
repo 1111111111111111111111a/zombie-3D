@@ -179,6 +179,15 @@ var _down_dur := 0.70
 var _lie_seed := 0.0
 var _t := 0.0
 var hunch := 0.0
+# v0.53 丧尸去木偶收势 + 吃尸体
+var hide_backpack := false
+var z_feeding := false
+var feed_corpse: Node3D = null
+var _z_feed_w := 0.0
+var _z_feed_t := 0.0
+var _z_rec_t := -1.0
+var _z_rec_dur := 1.08
+var _z_rec_ph := 0.0
 # 丧尸站立/行走（v0.21）：不对称拖步、卡顿节奏、站↔走缓冲
 var _z_init := false
 var _z_asym := 1.0
@@ -1027,44 +1036,45 @@ func _build_player(p: Dictionary) -> void:
 			shin_r = shin
 			foot_r = foot
 
-	# ———————— 背包（贴着后背，倒角方盒 + 圆柱）————————
-	_cbox(torso, Vector3(0.32, 0.40, 0.19), Vector3(0.0, 0.27, 0.185), p["pack"], 0.055)
-	_cbox(torso, Vector3(0.345, 0.10, 0.21), Vector3(0.0, 0.48, 0.185), p["pack_dark"], 0.04)
-	_cbox(torso, Vector3(0.22, 0.16, 0.06), Vector3(0.0, 0.17, 0.30), p["pack_dark"], 0.03)
-	_cbox(torso, Vector3(0.055, 0.20, 0.12), Vector3(-0.185, 0.20, 0.19), p["pack_dark"], 0.025)
-	_cbox(torso, Vector3(0.055, 0.20, 0.12), Vector3(0.185, 0.20, 0.19), p["pack_dark"], 0.025)
-	for i in 3:
-		var cyl_mesh := CylinderMesh.new()
-		var rad := 0.070 if i == 0 else 0.074
-		cyl_mesh.top_radius = rad
-		cyl_mesh.bottom_radius = rad
-		cyl_mesh.height = 0.42 if i == 0 else 0.04
-		cyl_mesh.radial_segments = 14
-		cyl_mesh.rings = 1
-		var mi := MeshInstance3D.new()
-		mi.mesh = cyl_mesh
-		mi.material_override = _mat(p["roll"] if i == 0 else p["pack_dark"], 0.95)
-		mi.rotation.z = PI * 0.5
-		mi.position = Vector3(0.0 if i == 0 else (-0.12 if i == 1 else 0.12), 0.575, 0.185)
-		torso.add_child(mi)
-	_cbox(torso, Vector3(0.055, 0.045, 0.30), Vector3(-0.118, 0.542, 0.02), p["pack_dark"], 0.018)
-	_cbox(torso, Vector3(0.055, 0.045, 0.30), Vector3(0.118, 0.542, 0.02), p["pack_dark"], 0.018)
-	_cbox(torso, Vector3(0.048, 0.30, 0.024), Vector3(-0.114, 0.385, -0.172), p["pack_dark"], 0.01)
-	_cbox(torso, Vector3(0.048, 0.30, 0.024), Vector3(0.114, 0.385, -0.172), p["pack_dark"], 0.01)
-	_cbox(torso, Vector3(0.056, 0.036, 0.03), Vector3(-0.114, 0.31, -0.180), p["metal"], 0.01, 0.5, 0.5)
-	_cbox(torso, Vector3(0.056, 0.036, 0.03), Vector3(0.114, 0.31, -0.180), p["metal"], 0.01, 0.5, 0.5)
-	var can_mesh := CylinderMesh.new()
-	can_mesh.top_radius = 0.046
-	can_mesh.bottom_radius = 0.046
-	can_mesh.height = 0.14
-	can_mesh.radial_segments = 12
-	can_mesh.rings = 1
-	var canteen := MeshInstance3D.new()
-	canteen.mesh = can_mesh
-	canteen.material_override = _mat(p["metal"], 0.45, 0.55)
-	canteen.position = Vector3(0.240, 0.12, 0.205)
-	torso.add_child(canteen)
-	_cbox(torso, Vector3(0.04, 0.035, 0.04), Vector3(0.240, 0.205, 0.205), p["pack_dark"], 0.012)
+	if not hide_backpack:
+		# ———————— 背包（贴着后背，倒角方盒 + 圆柱）————————
+		_cbox(torso, Vector3(0.32, 0.40, 0.19), Vector3(0.0, 0.27, 0.185), p["pack"], 0.055)
+		_cbox(torso, Vector3(0.345, 0.10, 0.21), Vector3(0.0, 0.48, 0.185), p["pack_dark"], 0.04)
+		_cbox(torso, Vector3(0.22, 0.16, 0.06), Vector3(0.0, 0.17, 0.30), p["pack_dark"], 0.03)
+		_cbox(torso, Vector3(0.055, 0.20, 0.12), Vector3(-0.185, 0.20, 0.19), p["pack_dark"], 0.025)
+		_cbox(torso, Vector3(0.055, 0.20, 0.12), Vector3(0.185, 0.20, 0.19), p["pack_dark"], 0.025)
+		for i in 3:
+			var cyl_mesh := CylinderMesh.new()
+			var rad := 0.070 if i == 0 else 0.074
+			cyl_mesh.top_radius = rad
+			cyl_mesh.bottom_radius = rad
+			cyl_mesh.height = 0.42 if i == 0 else 0.04
+			cyl_mesh.radial_segments = 14
+			cyl_mesh.rings = 1
+			var mi := MeshInstance3D.new()
+			mi.mesh = cyl_mesh
+			mi.material_override = _mat(p["roll"] if i == 0 else p["pack_dark"], 0.95)
+			mi.rotation.z = PI * 0.5
+			mi.position = Vector3(0.0 if i == 0 else (-0.12 if i == 1 else 0.12), 0.575, 0.185)
+			torso.add_child(mi)
+		_cbox(torso, Vector3(0.055, 0.045, 0.30), Vector3(-0.118, 0.542, 0.02), p["pack_dark"], 0.018)
+		_cbox(torso, Vector3(0.055, 0.045, 0.30), Vector3(0.118, 0.542, 0.02), p["pack_dark"], 0.018)
+		_cbox(torso, Vector3(0.048, 0.30, 0.024), Vector3(-0.114, 0.385, -0.172), p["pack_dark"], 0.01)
+		_cbox(torso, Vector3(0.048, 0.30, 0.024), Vector3(0.114, 0.385, -0.172), p["pack_dark"], 0.01)
+		_cbox(torso, Vector3(0.056, 0.036, 0.03), Vector3(-0.114, 0.31, -0.180), p["metal"], 0.01, 0.5, 0.5)
+		_cbox(torso, Vector3(0.056, 0.036, 0.03), Vector3(0.114, 0.31, -0.180), p["metal"], 0.01, 0.5, 0.5)
+		var can_mesh := CylinderMesh.new()
+		can_mesh.top_radius = 0.046
+		can_mesh.bottom_radius = 0.046
+		can_mesh.height = 0.14
+		can_mesh.radial_segments = 12
+		can_mesh.rings = 1
+		var canteen := MeshInstance3D.new()
+		canteen.mesh = can_mesh
+		canteen.material_override = _mat(p["metal"], 0.45, 0.55)
+		canteen.position = Vector3(0.240, 0.12, 0.205)
+		torso.add_child(canteen)
+		_cbox(torso, Vector3(0.04, 0.035, 0.04), Vector3(0.240, 0.205, 0.205), p["pack_dark"], 0.012)
 
 	# ———————— v0.39 蒙皮骨架层：把刚体关节镜像成骨骼（不改现有动作），蒙皮服装用 skin_rig.attach_garment() 挂接 ————————
 	skin_rig = SkinRig.new()
@@ -1135,19 +1145,20 @@ func _build_player_details(p: Dictionary) -> void:
 		_cbox(torso, Vector3(0.022, 0.064, 0.014), Vector3(lx, 0.042, 0.172), p["pants_dark"], 0.004)
 	_cbox(torso, Vector3(0.014, 0.064, 0.022), Vector3(-0.212, 0.042, 0.0), p["pants_dark"], 0.004)
 	_cbox(torso, Vector3(0.014, 0.064, 0.022), Vector3(0.212, 0.042, 0.0), p["pants_dark"], 0.004)
-	# ⑤ 背包：侧面袋盖、后背横向皮带 + 金属扣、顶盖扣带、水壶盖环
-	for side in [-1, 1]:
-		_cbox(torso, Vector3(0.060, 0.034, 0.128), Vector3(0.186 * side, 0.292, 0.19), p["pack"], 0.014)
-		_cbox(torso, Vector3(0.030, 0.030, 0.040), Vector3(0.186 * side, 0.262, 0.112), p["metal"], 0.006, 0.5, 0.5)
-	_cbox(torso, Vector3(0.300, 0.038, 0.012), Vector3(0.0, 0.332, 0.284), p["pack_dark"], 0.004)
-	_cbox(torso, Vector3(0.044, 0.050, 0.016), Vector3(0.0, 0.332, 0.290), p["metal"], 0.006, 0.5, 0.45)
-	_cbox(torso, Vector3(0.030, 0.070, 0.016), Vector3(-0.090, 0.512, 0.290), p["pack_dark"], 0.006)
-	_cbox(torso, Vector3(0.030, 0.070, 0.016), Vector3(0.090, 0.512, 0.290), p["pack_dark"], 0.006)
-	_cbox(torso, Vector3(0.046, 0.022, 0.020), Vector3(-0.090, 0.482, 0.296), p["metal"], 0.005, 0.5, 0.45)
-	_cbox(torso, Vector3(0.046, 0.022, 0.020), Vector3(0.090, 0.482, 0.296), p["metal"], 0.005, 0.5, 0.45)
-	# 水壶盖 + 绑扎带
-	_cbox(torso, Vector3(0.040, 0.086, 0.040), Vector3(0.240, 0.130, 0.205), p["pack_dark"], 0.012)
-	_cbox(torso, Vector3(0.050, 0.014, 0.050), Vector3(0.240, 0.210, 0.205), p["wrap"], 0.005)
+	if not hide_backpack:
+		# ⑤ 背包：侧面袋盖、后背横向皮带 + 金属扣、顶盖扣带、水壶盖环
+		for side in [-1, 1]:
+			_cbox(torso, Vector3(0.060, 0.034, 0.128), Vector3(0.186 * side, 0.292, 0.19), p["pack"], 0.014)
+			_cbox(torso, Vector3(0.030, 0.030, 0.040), Vector3(0.186 * side, 0.262, 0.112), p["metal"], 0.006, 0.5, 0.5)
+		_cbox(torso, Vector3(0.300, 0.038, 0.012), Vector3(0.0, 0.332, 0.284), p["pack_dark"], 0.004)
+		_cbox(torso, Vector3(0.044, 0.050, 0.016), Vector3(0.0, 0.332, 0.290), p["metal"], 0.006, 0.5, 0.45)
+		_cbox(torso, Vector3(0.030, 0.070, 0.016), Vector3(-0.090, 0.512, 0.290), p["pack_dark"], 0.006)
+		_cbox(torso, Vector3(0.030, 0.070, 0.016), Vector3(0.090, 0.512, 0.290), p["pack_dark"], 0.006)
+		_cbox(torso, Vector3(0.046, 0.022, 0.020), Vector3(-0.090, 0.482, 0.296), p["metal"], 0.005, 0.5, 0.45)
+		_cbox(torso, Vector3(0.046, 0.022, 0.020), Vector3(0.090, 0.482, 0.296), p["metal"], 0.005, 0.5, 0.45)
+		# 水壶盖 + 绑扎带
+		_cbox(torso, Vector3(0.040, 0.086, 0.040), Vector3(0.240, 0.130, 0.205), p["pack_dark"], 0.012)
+		_cbox(torso, Vector3(0.050, 0.014, 0.050), Vector3(0.240, 0.210, 0.205), p["wrap"], 0.005)
 	# ⑥ 下颚/颏下：锁骨两条（衣领上方露出一点胸锁乳突肌筋线）
 	for side in [-1, 1]:
 		_smooth(torso, ModelKit.bone(0.012, 0.009, 0.105, 8), p["skin_shade"], Vector3(0.052 * side, 0.582, -0.030), 0.86, 0.0, Vector3(0.42, 0.0, 0.30 * side))
@@ -5003,22 +5014,22 @@ func _process(delta: float) -> void:
 		var f_drop := lerpf(0.26, 0.70, c)
 		if lift_l:
 			a_l = lerpf(0.07 + wob * 0.02, a_lift + swing_lift, g)
-			f_l = lerpf(0.30, f_lift, g)
+			f_l = lerpf(0.37, f_lift, g)
 			z_l = lerpf(-0.11 - z_w, -0.18 - z_w, g)
 			a_r = lerpf(0.05 - wob2 * 0.018, a_drop + swing_drop, g)
-			f_r = lerpf(0.18, f_drop, g)
+			f_r = lerpf(0.26, f_drop, g)
 			z_r = lerpf(0.06 + z_w, 0.08 + z_w, g)
 		else:
 			a_r = lerpf(0.07 + wob * 0.02, a_lift + swing_lift, g)
-			f_r = lerpf(0.30, f_lift, g)
+			f_r = lerpf(0.37, f_lift, g)
 			z_r = lerpf(0.11 + z_w, 0.18 + z_w, g)
 			a_l = lerpf(0.05 - wob2 * 0.018, a_drop + swing_drop, g)
-			f_l = lerpf(0.18, f_drop, g)
+			f_l = lerpf(0.26, f_drop, g)
 			z_l = lerpf(-0.06 - z_w, -0.08 - z_w, g)
 		# —— 头颈：歪斜 5°~15°，随步伐晃动，下巴微低；追击时探头更凶一点 ——
 		z_head_roll = (0.11 * _z_asym + wob * 0.035) * (1.0 - g) + (0.12 * _z_asym + 0.055 * sin(zp + 0.8) + 0.03 * sin(zp * 2.0 + 0.3)) * g
 		z_head_yaw = 0.06 * sin(zp + 0.4) * g + wob2 * 0.03 * (1.0 - g)
-		z_head_pitch = -(0.05 + 0.02 * _z_move) + 0.035 * c + 0.025 * sin(zp * 2.0 + 0.6) * g + 0.03 * maxf(0.0, sin(_t * 0.7 + _z_seed)) * (1.0 - g)
+		z_head_pitch = -(0.085 + 0.02 * _z_move) + 0.035 * c + 0.025 * sin(zp * 2.0 + 0.6) * g + 0.03 * maxf(0.0, sin(_t * 0.7 + _z_seed)) * (1.0 - g)
 
 	# 腿（玩家的站立错步已并入关键帧，丧尸沿用直腿）
 	var leg_l_base := 0.0
@@ -5119,6 +5130,9 @@ func _process(delta: float) -> void:
 				shin_l.rotation.x += v[14]
 				shin_r.rotation.x += v[15]
 				root_visual.position.z += v[16]
+				if attack_t <= 0.0:
+					_z_rec_t = 0.0
+					_z_rec_ph = float(z_atk_v) * 1.91 + _z_seed * 0.7
 			else:
 				# 战斗挥砍（v0.17 重做）：主角用关键帧姿势（SLASH_KEYS），首尾用权重淡入淡出回待机/走路姿态
 				var wsl := smoothstep(0.0, 0.10, p) * (1.0 - smoothstep(0.72, 0.995, p))
@@ -5157,7 +5171,7 @@ func _process(delta: float) -> void:
 				pelvis.rotation = Vector3(0.0, pelvis_yaw - float(_om_hist[1]) * 0.07, pelvis_roll)
 		else:
 			# 丧尸：头颈前伸（靠驼背）+ 歪斜 + 随步晃动；下巴略低
-			head.rotation.x = -lean * 0.56 + z_head_pitch
+			head.rotation.x = -lean * 0.28 + z_head_pitch
 			head.rotation.y = z_head_yaw - twist * 0.55
 			head.rotation.z = z_head_roll
 			if pelvis != null:
@@ -5195,6 +5209,8 @@ func _process(delta: float) -> void:
 		fore_r.rotation = Vector3(float(tcc[1]), 0.0, 0.0)
 		weapon.basis = tcc[2] as Basis
 	_apply_surv_action_anims(delta)
+	if kind != "player":
+		_apply_z_life_anims(delta)
 
 	# 接触阴影每帧更新
 	if _shadow != null:
@@ -5206,6 +5222,185 @@ func _process(delta: float) -> void:
 	if kind == "player":
 		_om_hist[1] = _om_hist[0]
 		_om_hist[0] = turn_omega
+
+
+# ———— v0.53 丧尸攻击后收势（LDoE/明日之后：回身直腰、松肘半抬爪戒备、喘气起伏、甩头环顾、重心倒换）+ 蹲地吃尸体 ————
+func _apply_z_life_anims(delta: float) -> void:
+	if _down_state != "":
+		return
+	_z_feed_w = move_toward(_z_feed_w, 1.0 if z_feeding else 0.0, delta / (0.38 if z_feeding else 0.34))
+	if _z_rec_t >= 0.0:
+		_z_rec_t += delta
+		if _z_rec_t > _z_rec_dur:
+			_z_rec_t = -1.0
+	var rw := 0.0
+	if _z_rec_t >= 0.0 and _z_stag_ok() and stagger_t <= 0.0:
+		var u := clampf(_z_rec_t / _z_rec_dur, 0.0, 1.0)
+		rw = smoothstep(0.0, 0.10, _z_rec_t) * (1.0 - smoothstep(0.66, 1.0, u))
+		rw *= clampf(1.0 - _z_move * 1.5, 0.0, 1.0)
+		rw *= (1.0 - _z_feed_w)
+	if rw > 0.001:
+		var t := _z_rec_t
+		# 初期有一次明显的回身直腰回弹（收势甩过劲后立住），随后胸口快速喘息起伏
+		var recoil := 0.16 * exp(-t * 6.5)
+		var breath := sin(t * 16.5) * (0.055 * exp(-t * 0.9) + 0.018)
+		var t_lean := -0.19 + recoil - breath   # 躯干比待机 -0.315 明显直起一些，轻微前后呼吸起伏
+		var t_roll := 0.045 * sin(t * 3.1 + _z_rec_ph) + 0.04 * _z_asym
+		torso.rotation.x = lerpf(torso.rotation.x, t_lean, rw)
+		torso.rotation.y = lerp_angle(torso.rotation.y, twist_scan(t), rw)
+		torso.rotation.z = lerpf(torso.rotation.z, t_roll, rw)
+		# 头：不仰脖子，低头略压下巴有凶相，初期甩一下头，随后左右环顾找猎物
+		var hp_x := -0.12 + 0.09 * sin(t * 19.0) * exp(-t * 4.0) + breath * 0.8
+		var hp_y := 0.34 * sin(t * 3.6 + _z_rec_ph * 0.5) * (1.0 - exp(-t * 3.0))
+		var hp_z := 0.14 * _z_asym + 0.10 * sin(t * 4.4)
+		head.rotation = head.rotation.lerp(Vector3(hp_x, hp_y, hp_z), rw)
+		# 手臂：从挥爪顶点松落回身前半抬戒备位（肘微屈 35°–42°，不再直挺贴裤缝也不硬前伸）
+		var swing := sin(t * 16.5 - 0.6) * (0.045 * exp(-t * 0.8) + 0.012)
+		var a_l_t := Vector3(0.30 + swing, 0.0, -0.15)
+		var a_r_t := Vector3(0.34 - swing, 0.0, 0.18)
+		arm_l.rotation = arm_l.rotation.lerp(a_l_t, rw)
+		arm_r.rotation = arm_r.rotation.lerp(a_r_t, rw)
+		fore_l.rotation.x = lerpf(fore_l.rotation.x, 0.64 + swing * 1.5, rw)
+		fore_r.rotation.x = lerpf(fore_r.rotation.x, 0.58 - swing * 1.5, rw)
+		# 重心在两脚间交替倒换 + 小幅不安分挪步感（防呆站雕像）
+		var ws := sin(t * 2.9 + _z_rec_ph)
+		leg_l.rotation.x = lerpf(leg_l.rotation.x, leg_l.rotation.x + 0.07 * ws, rw)
+		leg_r.rotation.x = lerpf(leg_r.rotation.x, leg_r.rotation.x - 0.07 * ws, rw)
+		root_visual.position.x += 0.035 * ws * rw
+
+	if _z_feed_w > 0.0005:
+		_z_feed_t += delta
+		if weapon != null:
+			weapon.rotation = Vector3.ZERO
+		var before_f := _snap_pose()
+		_pose_z_feed()
+		_blend_snap(before_f, _snap_pose(), _z_feed_w)
+
+func _z_stag_ok() -> bool:
+	return _z_rec_t >= 0.0
+
+func twist_scan(t: float) -> float:
+	return 0.10 * sin(t * 2.8 + _z_rec_ph)
+
+
+# 蹲地吃尸体：双脚站在尸体两侧踩实，身体深蹲前倾，双手按尸体胸腹撕扯 → 抬头仰脖咀嚼送肉 → 左右张望喘气
+func _pose_z_feed() -> void:
+	root_visual.quaternion = Quaternion.IDENTITY
+	root_visual.rotation = Vector3.ZERO
+	_z_feed_t_ph()
+
+	# 先按基础相位估算躯干与骨盆位置，手部再二次贴合嘴部（保证咀嚼段手正好到嘴边）
+	var params := _z_feed_params()
+	_place_hips(Quaternion.IDENTITY, float(params["hip_y"]), float(params["hip_z"]), 0.0)
+	_ik_leg_pair(Vector3(-0.30, 0.048, -0.03), Vector3(0.30, 0.048, 0.0), Quaternion.IDENTITY)
+	pelvis.rotation = Vector3(0.0, float(params["twist"]) * 0.4, float(params["roll"]) * 0.5)
+	if foot_l != null:
+		foot_l.rotation = Vector3.ZERO
+	if foot_r != null:
+		foot_r.rotation = Vector3.ZERO
+	torso.rotation = Vector3(float(params["lean"]), float(params["twist"]), float(params["roll"]))
+	var head_wp := float(params["head_wp"])
+	head.rotation = Vector3(head_wp - torso.rotation.x, float(params["head_yaw"]), float(params["head_roll"]))
+
+	# 尸体胸腹位置（模型空间）
+	var c_m := Vector3(0.0, 0.20, -0.54)
+	if feed_corpse != null and is_instance_valid(feed_corpse) and feed_corpse.has_method("chest_world"):
+		c_m = to_local(feed_corpse.chest_world())
+		c_m.y = clampf(c_m.y, 0.14, 0.28)
+		var fl := Vector2(c_m.x, c_m.z).length()
+		if fl > 0.01:
+			var fcl := clampf(fl, 0.46, 0.64)
+			c_m.x = c_m.x / fl * fcl
+			c_m.z = c_m.z / fl * fcl
+
+	# 嘴部模型空间位置（纯父子链计算，无脏矩阵依赖）
+	var tb := Basis.from_euler(torso.rotation)
+	var torso_org := root_visual.position + Vector3(0.0, 1.0, 0.0)
+	var mouth_m := torso_org + tb * (head.position + Basis.from_euler(head.rotation) * Vector3(0.0, 0.13, -0.11))
+
+	var tug := sin(fposmod(_z_feed_t / 2.45, 1.0) / 0.52 * TAU * 3.0)
+	var w_mouth := float(params["w_mouth"])
+	var l_m := c_m + Vector3(-0.11, 0.04 + 0.03 * tug, 0.04)
+	var r_base := c_m + Vector3(0.11, 0.04 - 0.025 * tug, -0.03)
+	var r_to_mouth := mouth_m + Vector3(0.01, -0.015, 0.015)
+	var r_m := r_base.lerp(r_to_mouth, w_mouth)
+	l_m = l_m.lerp(c_m + Vector3(-0.13, 0.03, 0.06), w_mouth * 0.8)
+
+	l_m = _reach_clamp(l_m, _shoulder_model_pos(true, tb, torso_org), 0.50)
+	r_m = _reach_clamp(r_m, _shoulder_model_pos(false, tb, torso_org), 0.50)
+	var lt := tb.inverse() * (l_m - torso_org)
+	var rt := tb.inverse() * (r_m - torso_org)
+	var rl := _twohand_ik(arm_l.position, lt, -1.0)
+	arm_l.basis = rl[0] as Basis
+	fore_l.rotation = Vector3(float(rl[1]), 0.0, 0.0)
+	var rr := _twohand_ik(arm_r.position, rt, 1.0)
+	arm_r.basis = rr[0] as Basis
+	fore_r.rotation = Vector3(float(rr[1]), 0.0, 0.0)
+
+
+func _z_feed_t_ph() -> void:
+	pass
+
+
+func _z_feed_params() -> Dictionary:
+	var ph := fposmod(_z_feed_t / 2.45, 1.0)
+	# 三段 partition-of-unity 权重：0–0.44 埋头撕咬；0.44–0.56 抬头到咀嚼；0.74–0.86 抬头张望；随后低头接下一口
+	var w_lift := smoothstep(0.44, 0.56, ph)
+	var w_scan := smoothstep(0.74, 0.86, ph)
+	var w_mouth := smoothstep(0.48, 0.60, ph) * (1.0 - smoothstep(0.74, 0.84, ph))
+
+	var tear_tug := sin(ph / 0.44 * TAU * 2.5) if ph < 0.44 else 0.0
+	# 1 撕咬相：深蹲前倾约 80° 把脸埋进胸口肉里，双手抓肉往回拽 + 左右甩头扯肉
+	var lean0 := -1.43 + 0.075 * tear_tug
+	var head_wp0 := -1.52 + 0.06 * sin(ph / 0.44 * TAU * 3.0)
+	var h_yaw0 := 0.18 * sin(ph / 0.44 * TAU * 2.0)
+	var h_roll0 := 0.28 * sin(ph / 0.44 * TAU * 2.5)
+	var tw0 := 0.11 * sin(ph / 0.44 * TAU * 1.5)
+	var roll0 := 0.08 * cos(ph / 0.44 * TAU * 2.0)
+	var hip0 := 0.42 + 0.02 * absf(tear_tug)
+	var hz0 := -0.20
+
+	# 2 咀嚼/吞咽相（蹲在原地直起腰到约 39° 前倾，仰下巴往嘴里送肉嚼）
+	var lean1 := -0.68
+	var head_wp1 := -0.08 + 0.07 * sin(_z_feed_t * 18.0)
+	var h_yaw1 := 0.06 * sin(_z_feed_t * 4.0)
+	var h_roll1 := -0.10
+	var tw1 := -0.06
+	var roll1 := 0.03
+	var hip1 := 0.44
+	var hz1 := -0.16
+
+	# 3 张望相（蹲踞抬头左右环视警戒 + 胸口喘气起伏）
+	var scan_t := (ph - 0.80) / 0.20
+	var lean2 := -0.62 + 0.05 * sin(_z_feed_t * 11.0)
+	var head_wp2 := 0.05
+	var h_yaw2 := 0.46 * sin(clampf(scan_t, 0.0, 1.0) * TAU) + 0.10 * _z_asym
+	var h_roll2 := 0.12 * _z_asym
+	var tw2 := 0.09 * sin(_z_feed_t * 2.2)
+	var roll2 := -0.03
+	var hip2 := 0.45
+	var hz2 := -0.16
+
+	var lean_a := lerpf(lean0, lean1, w_lift)
+	var hwp_a := lerpf(head_wp0, head_wp1, w_lift)
+	var hy_a := lerpf(h_yaw0, h_yaw1, w_lift)
+	var hr_a := lerpf(h_roll0, h_roll1, w_lift)
+	var tw_a := lerpf(tw0, tw1, w_lift)
+	var ro_a := lerpf(roll0, roll1, w_lift)
+	var hp_a := lerpf(hip0, hip1, w_lift)
+	var hz_a := lerpf(hz0, hz1, w_lift)
+
+	return {
+		"lean": lerpf(lean_a, lean2, w_scan),
+		"head_wp": lerpf(hwp_a, head_wp2, w_scan),
+		"head_yaw": lerpf(hy_a, h_yaw2, w_scan),
+		"head_roll": lerpf(hr_a, h_roll2, w_scan),
+		"twist": lerpf(tw_a, tw2, w_scan),
+		"roll": lerpf(ro_a, roll2, w_scan),
+		"hip_y": lerpf(hp_a, hip2, w_scan),
+		"hip_z": lerpf(hz_a, hz2, w_scan),
+		"w_mouth": w_mouth,
+	}
 
 
 # 明日之后举火把基准 IK（torso 局部，纯局部解算无时序依赖）：
