@@ -1196,10 +1196,29 @@ func _build_lash_lines(head: Node3D, p: Dictionary) -> void:
 ## 分三层：① 内层暗底发贴头皮（不露头皮，是发根层）② 外层闭合发束体（大 14 / 中 8 / 小 6，共 28 束）
 ## ③ 发片 12 张（alpha clip 贴图，放在最外沿补轮廓参差）。所有发束起点都是同一个发旋（头顶偏他右前）。
 ## 每束挂在根部枢轴 Node3D 上，_process 里按移动/转身/步频做发尾滞后摆动。
+## v0.44 寸头：一层贴头皮的短茬发壳（HairMesh.buzz）+ 发际线细边，顶点色做明暗，不飘不动
+func _build_buzz_cut(head: Node3D, p: Dictionary) -> void:
+	var bm := StandardMaterial3D.new()
+	bm.vertex_color_use_as_albedo = true
+	bm.emission_enabled = true
+	bm.emission = Color(0.055, 0.040, 0.030)
+	bm.roughness = 0.66
+	bm.metallic_specular = 0.30
+	mats.append(bm)
+	var mi := MeshInstance3D.new()
+	mi.mesh = HairMesh.buzz()
+	mi.material_override = bm
+	head.add_child(mi)
+
+
 func _build_hair(head: Node3D, p: Dictionary) -> void:
 	hair_locks.clear()
 	_hair_lag = 0.0
 	_hair_lag_z = 0.0
+	# v0.44 寸头：主角改成贴头皮的短茬发壳（无长束/发片，也不参与发梢摆动）
+	if kind == "player":
+		_build_buzz_cut(head, p)
+		return
 	var hair_root := _node(head, Vector3.ZERO)
 	# ① 内层：暗色底发（旧贴头壳 + 后脑贴发，压暗当发根层，缝隙里看到的是暗发不是头皮）
 	var hc: Color = p["hair"]

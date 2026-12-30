@@ -352,3 +352,89 @@ static func shell(n_th: int = 28, n_psi: int = 9, root_col: Color = Color(0.14, 
 	var m := ArrayMesh.new()
 	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
 	return m
+
+
+## v0.44 寸头：贴着穹顶的一层短茬发壳（比原 shell 密 2 倍、带毛刺起伏与顶点色明暗），无长束/发片，不动也不飘。
+## lift：整体厚度（默认 5.5mm）；bump：毛刺法向起伏（默认 2.0mm）；n_th/n_psi：网格密度
+static func buzz(lift: float = 0.0060, bump: float = 0.0022, n_th: int = 84, n_psi: int = 20) -> ArrayMesh:
+	var top_col := Color(0.315, 0.243, 0.180)
+	var edge_col := Color(0.150, 0.114, 0.086)
+	var verts := PackedVector3Array()
+	var cols := PackedColorArray()
+	var idx := PackedInt32Array()
+	for i in range(n_th):
+		var th := -PI + 2.0 * PI * float(i) / float(n_th)
+		# 发际线：正额略压低（+0.085），再叠两道周向参差（低频鬓角起伏 + 高频毛茬），不让边界成一条直尺
+		var lip := _hairline(th)
+		if absf(th) < 1.15:
+			lip += 0.085 * (1.0 - smoothstep(0.85, 1.15, absf(th)))
+		else:
+			# 两鬓/耳上收高一点（鬓角不压到耳朵），侧面不出现一圈"头盔带"暗边
+			lip -= 0.060 * smoothstep(1.15, 1.45, absf(th))
+		var jag_lo := sin(th * 6.3 + 0.7) * 0.5 + 0.5
+		var jag_hi := fposmod(sin(th * 47.0 + 2.3) * 13457.13, 1.0)
+		lip *= 1.0 + 0.030 * (jag_lo - 0.5) + 0.020 * (jag_hi - 0.5)
+		var pmax := lip
+		for j in range(n_psi):
+			var u := float(j) / float(n_psi - 1)
+			var psi := pmax * u
+			# 两档毛刺噪声：中尺度发簇 + 细粒
+			var h1 := fposmod(sin(th * 9.13 + psi * 17.7) * 43758.5453, 1.0)
+			var h2 := fposmod(sin(th * 31.7 + psi * 53.1 + 1.7) * 24634.6345, 1.0)
+			# 发际线一圈贴头皮收薄，头顶/后脑略厚一点
+			var edge_k := smoothstep(0.80, 1.0, u)
+			# 边缘两圈再加锯齿状起伏（发茬长短不齐的轮廓）
+			var edge_bump := bump * (1.0 + 2.4 * smoothstep(0.86, 1.0, u))
+			var l := lift * (1.0 - 0.55 * edge_k) + edge_bump * ((h1 - 0.5) * 0.9 + (h2 - 0.5) * 0.55)
+			var p := dome(th, psi, l)
+			p.y -= 0.0012 * edge_k
+			verts.append(p)
+			# 颜色：头顶亮、四周发际线暗，边缘再压暗一圈，叠细粒明暗
+			var c := top_col.lerp(edge_col, smoothstep(0.30, 0.95, u) * 0.85 + edge_k * 0.15)
+			c = c * (0.80 + 0.42 * h2)
+			cols.append(c)
+	var tris: Array = []
+	for i in range(n_th):
+		var i2 := (i + 1) % n_th
+		for j in range(n_psi - 1):
+			var a := i * n_psi + j
+			var b := i2 * n_psi + j
+			var c2 := i2 * n_psi + j + 1
+			var d := i * n_psi + j + 1
+			tris.append([a, d, c2])
+			tris.append([a, c2, b])
+	for t3 in tris:
+		var ia: int = t3[0]
+		var ib: int = t3[1]
+		var ic: int = t3[2]
+		var n_ccw := (verts[ib] - verts[ia]).cross(verts[ic] - verts[ia])
+		var outv: Vector3 = (verts[ia] + verts[ib] + verts[ic]) / 3.0 - C
+		if n_ccw.dot(outv) > 0.0:
+			idx.append_array(PackedInt32Array([ia, ic, ib]))
+		else:
+			idx.append_array(PackedInt32Array([ia, ib, ic]))
+	# 平滑法线（朝外）
+	var normals := PackedVector3Array()
+	normals.resize(verts.size())
+	for t in range(0, idx.size(), 3):
+		var ia := idx[t]
+		var ib := idx[t + 1]
+		var ic := idx[t + 2]
+		var fn := (verts[ic] - verts[ia]).cross(verts[ib] - verts[ia])
+		if fn.dot(verts[ia] - C) < 0.0:
+			fn = -fn
+		normals[ia] += fn
+		normals[ib] += fn
+		normals[ic] += fn
+	for i in range(normals.size()):
+		var nn := normals[i]
+		normals[i] = nn.normalized() if nn.length_squared() > 1e-12 else Vector3.UP
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = normals
+	arr[Mesh.ARRAY_COLOR] = cols
+	arr[Mesh.ARRAY_INDEX] = idx
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return m
