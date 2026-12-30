@@ -76,6 +76,9 @@ var demo_crouch := false
 # —— 触屏 / 手机输入与枪械控制（v0.37）：由 Hud3D 触屏 UI 或 main 同步写入 ——
 var touch_move := Vector2.ZERO     # 摇杆向量（x 右、y 屏幕下 → 世界 +Z）；长度 >0.85 视为奔跑
 var touch_fire := false           # 触屏主攻击/开火键按住
+var drag_aim_active := false      # 触屏按住开火键处于拖动瞄准模式（含未过阈值纯瞄准段）
+var drag_aim_firing := false      # 已拖出阈值圈
+var drag_aim_dir := Vector3.ZERO  # 世界地面瞄准方向（由 HUD 拖动向量经相机方位换算）
 var aim_locked := false           # 触屏「瞄准」切换键：保持举枪瞄准
 var ui_block_mouse := false       # 指针正按在/悬停在触屏按钮上时，屏蔽桌面鼠标左键近战/开火
 var _aim_face_lock := false
@@ -168,10 +171,20 @@ func _physics_process(delta: float) -> void:
 			if gathering:
 				_end_gather(false)
 			var rmb := Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
-			model.set_gun_aim(aim_locked or touch_fire or mouse_l or rmb)
+			model.set_gun_aim(aim_locked or touch_fire or mouse_l or rmb or drag_aim_active)
 			var f_now := touch_fire or Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_J) or mouse_l
 			_aim_face_lock = false
-			if f_now and not model.is_reloading() and not model.is_switching():
+			if drag_aim_active:
+				# 右指拖动瞄准：朝向严格跟手指拖动方向（不自动吸附附近丧尸），推出阈值才开火
+				if drag_aim_dir.length() > 0.05:
+					look_at_pos(global_position + drag_aim_dir * 8.0)
+					_aim_face_lock = true
+				if f_now and not model.is_reloading() and not model.is_switching():
+					if model.get_mag_ammo() <= 0:
+						model.start_reload()
+					elif absf(wrapf(_look_yaw - yaw, -PI, PI)) < 0.20:
+						model.fire_gun()
+			elif f_now and not model.is_reloading() and not model.is_switching():
 				if model.get_mag_ammo() <= 0:
 					model.start_reload()
 				else:
@@ -186,11 +199,18 @@ func _physics_process(delta: float) -> void:
 			model.set_gun_aim(false)
 			aim_locked = false
 			_aim_face_lock = false
-			want_attack = touch_fire or mouse_l or Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_J)
-			if want_attack and not gathering:
-				var zn := _find_gun_target(3.4)
-				if zn != null:
-					look_at_pos(zn.global_position)
+			if drag_aim_active:
+				# 近战拖动：瞄准方向跟手指，推过阈值（touch_fire=true）才挥砍
+				if drag_aim_dir.length() > 0.05:
+					look_at_pos(global_position + drag_aim_dir * 5.0)
+					_aim_face_lock = true
+				want_attack = touch_fire
+			else:
+				want_attack = touch_fire or mouse_l or Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_J)
+				if want_attack and not gathering:
+					var zn := _find_gun_target(3.4)
+					if zn != null:
+						look_at_pos(zn.global_position)
 		# K 键：双腿并踹 + 后空翻退两步（对面前的丧尸）
 		var k_down := Input.is_key_pressed(KEY_K)
 		if k_down and not _kick_key_was_down and _swing_t <= 0.0 and not gathering:
@@ -325,6 +345,26 @@ func switch_weapon(kind: String) -> void:
 func request_reload() -> void:
 	if model != null and model.is_gun_equipped():
 		model.start_reload()
+
+# 轻点开火键（未拖动到阈值）：按常规辅助瞄准补一发
+func tap_fire_once() -> void:
+	if model == null or model.is_switching() or model.is_reloading():
+		return
+	if model.is_gun_equipped():
+		if model.is_cycling_bolt():
+			return
+		if model.get_mag_ammo() <= 0:
+			model.start_reload()
+			return
+		var zt := _find_gun_target(20.0)
+		if zt != null:
+			look_at_pos(zt.global_position)
+			yaw = _look_yaw
+			rotation.y = yaw
+			_has_look = false
+		model.fire_gun()
+	else:
+		try_attack()
 
 func toggle_aim() -> void:
 	if model == null:
