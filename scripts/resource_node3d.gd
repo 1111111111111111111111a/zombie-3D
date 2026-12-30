@@ -19,6 +19,19 @@ const RESPAWN_TREE := 26.0
 const RESPAWN_ROCK := 24.0
 const RARE_CHANCE := 0.15
 
+# 美术定稿模型（GLB：原点 y=0、线性顶点色；树橡树 v9 / 松树 v7，石矿 v4）
+const TREE_OAK_GREEN := "res://assets/models/env/env_tree_v9_green.glb"
+const TREE_OAK_AMBER := "res://assets/models/env/env_tree_v9_amber.glb"
+const TREE_OAK_HALFDEAD := "res://assets/models/env/env_tree_v9_halfdead.glb"
+const TREE_OAK_DEAD := "res://assets/models/env/env_tree_v9_dead.glb"
+const TREE_PINE := "res://assets/models/env/env_tree_pine_v7.glb"
+const TREE_PINE_HALFDEAD := "res://assets/models/env/env_tree_pine_halfdead_v7.glb"
+const TREE_PINE_DEAD := "res://assets/models/env/env_tree_pine_dead_v7.glb"
+const TREE_STUMP := "res://assets/models/env/env_tree_stump_v9.glb"
+const ROCK_ORE := "res://assets/models/env/env_rock_ore_v4.glb"
+const ROCK_VEINED := "res://assets/models/env/env_rock_veined_v4.glb"
+const ROCK_SHADER := "res://shaders/rock_surface.gdshader"
+
 static var _snd_cache := {}
 
 var kind := "tree"
@@ -40,8 +53,8 @@ var _marks: Array = []          # 已加上的砍痕 / 裂纹
 var _bar_root: Node3D
 var _bar_fill: MeshInstance3D
 var _bar_bg_mat: StandardMaterial3D
-var _stump: MeshInstance3D
-var _trunk: MeshInstance3D
+var _stump: Node3D
+var _bar_top_y := 0.0
 var _canopy: Array = []
 var _stump_t := -1.0
 var _did_fall := false
@@ -102,99 +115,78 @@ func _part(parent: Node3D, mesh: Mesh, col: Color, pos: Vector3 = Vector3.ZERO, 
 	return mi
 
 
+# 实例化 GLB 并把它的 MeshInstance3D 统一换成给定材质（保留各自局部变换，绕 Y 随机转向由容器旋转承担）
+func _attach_model(path: String, parent: Node3D, mat: Material) -> Node3D:
+	var ps := load(path) as PackedScene
+	if ps == null:
+		push_warning("ResourceNode3D: missing model " + path)
+		return null
+	var inst := ps.instantiate() as Node3D
+	if inst == null:
+		return null
+	inst.rotation.y = _rng.randf_range(0.0, TAU)
+	parent.add_child(inst)
+	if inst is MeshInstance3D:
+		(inst as MeshInstance3D).material_override = mat
+	for n in inst.find_children("*", "MeshInstance3D", true, false):
+		(n as MeshInstance3D).material_override = mat
+	return inst
+
+
+func _leaf_mat() -> StandardMaterial3D:
+	var m := _mat(Color(1.0, 1.0, 1.0), 0.95, true)
+	# 叶片透光：让太阳那一侧的光透一点到镜头这面的背光叶簇，俯视角下树冠不死黑
+	m.backlight_enabled = true
+	m.backlight = Color(0.10, 0.15, 0.045)
+	return m
+
+
+func _rock_mat() -> ShaderMaterial:
+	var sm := ShaderMaterial.new()
+	sm.shader = load(ROCK_SHADER) as Shader
+	sm.set_shader_parameter("base_color", Color(1.08, 1.08, 1.08, 1.0))
+	sm.set_shader_parameter("use_vertex_color", true)
+	sm.set_shader_parameter("use_detail_tex", true)
+	sm.set_shader_parameter("detail_tex", load("res://assets/tex/rock_stone_albedo_v1.png"))
+	sm.set_shader_parameter("detail_tex_strength", 0.85)
+	sm.set_shader_parameter("roughness", 0.96)
+	sm.set_shader_parameter("seed", Vector3(_rng.randf_range(0.0, 40.0), _rng.randf_range(0.0, 40.0), _rng.randf_range(0.0, 40.0)))
+	sm.set_shader_parameter("alpha", 1.0)
+	return sm
+
+
 func _build_tree() -> void:
-	# —— 树干：根部外扩 + 干身微斜的平滑放样（砍痕位置 y≈1.24~1.5 处半径仍≈0.24）——
-	var bark := Color(0.29, 0.22, 0.15)
-	var bark_dk := Color(0.22, 0.16, 0.11)
-	var bark_lt := Color(0.36, 0.28, 0.19)
-	_trunk = MeshInstance3D.new()
-	_trunk.mesh = ModelKit.loft([
-		Vector4(0.0, 0.0, -0.02, 0.0),
-		Vector4(0.37, 0.35, 0.0, 0.0),
-		Vector4(0.305, 0.295, 0.20, 0.0),
-		Vector4(0.262, 0.252, 0.58, 0.0),
-		Vector4(0.242, 0.236, 1.18, 0.0),
-		Vector4(0.234, 0.228, 1.72, 0.0),
-		Vector4(0.205, 0.200, 2.26, 0.0),
-		Vector4(0.0, 0.0, 2.66, 0.0),
-	], 12)
-	_trunk.material_override = _mat(bark, 0.97)
-	_trunk.rotation = Vector3(_rng.randf_range(-0.035, 0.035), 0.0, _rng.randf_range(-0.035, 0.035))
-	_pivot.add_child(_trunk)
+	# —— 定稿树模型：88% 健康（橡树绿/琥珀 + 松树尖塔），7% 半枯，5% 枯树 ——
+	# 树干砍痕兼容：健康橡树/松树在 y≈1.24~1.5 处主干半径≈0.24，沿用原砍痕位置
+	var path := TREE_OAK_GREEN
+	var r := _rng.randf()
+	if r < 0.90:
+		var sub := _rng.randf()
+		if sub < 0.50:
+			path = TREE_OAK_GREEN
+		elif sub < 0.68:
+			path = TREE_OAK_AMBER
+		else:
+			path = TREE_PINE
+	elif r < 0.96:
+		path = TREE_OAK_HALFDEAD if _rng.randf() < 0.6 else TREE_PINE_HALFDEAD
+	else:
+		path = TREE_OAK_DEAD if _rng.randf() < 0.6 else TREE_PINE_DEAD
 
-	# 板状根（5 条，贴地向外撑开）
-	for i in 5:
-		var a := TAU * float(i) / 5.0 + _rng.randf_range(-0.22, 0.22)
-		_part(_pivot, ModelKit.bone(0.095, 0.020, _rng.randf_range(0.52, 0.70), 8, false, false), bark_dk,
-			Vector3(sin(a) * 0.20, 0.25, cos(a) * 0.20), Vector3(-1.18 - _rng.randf_range(0.0, 0.12), a, 0.0),
-			Vector3(1.0, 1.0, 0.72), 0.98)
+	var tmat := _leaf_mat()
+	var model := _attach_model(path, _pivot, tmat)
+	_bar_top_y = 6.35 if path in [TREE_PINE, TREE_PINE_HALFDEAD, TREE_PINE_DEAD] else 4.25
+	if model == null:
+		_bar_top_y = 4.30
 
-	# 斜伸出去托树冠的 3 根大枝
-	for i in 3:
-		var a2 := TAU * float(i) / 3.0 + _rng.randf_range(-0.35, 0.35) + 0.4
-		_part(_pivot, ModelKit.bone(0.095, 0.048, _rng.randf_range(0.85, 1.05), 8, false, false), bark,
-			Vector3(sin(a2) * 0.10, 2.16 - float(i) * 0.10, cos(a2) * 0.10), Vector3(-2.32 - _rng.randf_range(0.0, 0.22), a2, 0.0),
-			Vector3.ONE, 0.97)
-	# 树干疤节
-	_part(_pivot, FX3D.faceted_sphere(0.12, 5, 3, 0.2), bark_dk, Vector3(0.20, 1.02, 0.08), Vector3(0.4, 1.2, 0.0), Vector3(0.7, 1.25, 0.8), 0.98)
-	_part(_pivot, FX3D.faceted_sphere(0.09, 5, 3, 0.2), bark_dk, Vector3(-0.14, 1.66, -0.17), Vector3(0.2, 2.0, 0.4), Vector3(0.8, 1.15, 0.7), 0.98)
+	# 树桩：砍倒碎裂后留在原地，3s 后消失（模型原点 y=0，根部贴地）
+	_stump = _attach_model(TREE_STUMP, self, _mat(Color(1.0, 1.0, 1.0), 0.95, true))
+	if _stump != null:
+		_stump.rotation.y = 0.0
+		_stump.position = Vector3(0.0, 0.0, 0.0)
+		_stump.visible = false
 
-	# —— 树冠：6 团大小不一的簇叠在一起（外层亮、内层暗），每团随机压扁/偏转 ——
-	var g := _rng.randf_range(-0.03, 0.03)
-	var cols := [
-		Color(0.13 + g, 0.26 + g, 0.12 + g),
-		Color(0.17 + g, 0.31 + g, 0.14 + g),
-		Color(0.215 + g, 0.365 + g, 0.16 + g),
-		Color(0.255 + g, 0.415 + g, 0.19 + g),
-	]
-	var puffs := [
-		[Vector3(0.0, 2.80, 0.0), 1.38, 1, 0.86],
-		[Vector3(0.80, 2.56, 0.34), 1.00, 1, 0.80],
-		[Vector3(-0.84, 2.66, -0.28), 1.02, 2, 0.82],
-		[Vector3(0.12, 2.96, -0.82), 0.92, 2, 0.80],
-		[Vector3(-0.34, 2.46, 0.84), 0.92, 1, 0.78],
-		[Vector3(0.38, 3.48, 0.12), 0.80, 3, 0.84],
-		[Vector3(-0.62, 3.24, 0.42), 0.62, 3, 0.82],
-	]
-	for i in puffs.size():
-		var pf: Array = puffs[i]
-		var mi := MeshInstance3D.new()
-		mi.mesh = FX3D.faceted_sphere(float(pf[1]), 7, 4, 0.24)
-		mi.material_override = _mat(cols[int(pf[2])], 0.95)
-		var base_p: Vector3 = pf[0]
-		mi.position = Vector3(base_p.x + _rng.randf_range(-0.08, 0.08), base_p.y + _rng.randf_range(-0.08, 0.08), base_p.z + _rng.randf_range(-0.08, 0.08))
-		var sc: float = float(pf[3]) * _rng.randf_range(0.94, 1.06)
-		mi.scale = Vector3(1.0, sc, _rng.randf_range(0.92, 1.06))
-		mi.rotation = Vector3(_rng.randf_range(-0.18, 0.18), _rng.randf_range(0.0, TAU), _rng.randf_range(-0.18, 0.18))
-		_pivot.add_child(mi)
-		_canopy.append(mi)
-
-	# 树桩（砍倒碎裂后留在原地，3s 后消失；带浅色锯面）
-	_stump = MeshInstance3D.new()
-	var sm := CylinderMesh.new()
-	sm.top_radius = 0.26
-	sm.bottom_radius = 0.30
-	sm.height = 0.30
-	sm.radial_segments = 7
-	sm.rings = 1
-	_stump.mesh = sm
-	_stump.material_override = _mat(Color(0.31, 0.23, 0.15), 0.95)
-	_stump.position = Vector3(0.0, 0.15, 0.0)
-	_stump.visible = false
-	add_child(_stump)
-	var cut := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = 0.25
-	cm.bottom_radius = 0.25
-	cm.height = 0.02
-	cm.radial_segments = 7
-	cm.rings = 1
-	cut.mesh = cm
-	cut.material_override = _mat(Color(0.68, 0.54, 0.34), 0.9)
-	cut.position = Vector3(0.0, 0.155, 0.0)
-	_stump.add_child(cut)
-
-	# 碰撞
+	# 碰撞（与旧版一致）
 	var cyl := CylinderShape3D.new()
 	cyl.radius = 0.34
 	cyl.height = 2.4
@@ -205,32 +197,11 @@ func _build_tree() -> void:
 
 
 func _build_rock() -> void:
-	# —— 岩石：一块主石 + 靠着的副石 + 脚下碎石堆 + 苔藓顶（主石尺寸与旧版一致，保证裂纹位置对得上）——
-	var gr := _rng.randf_range(-0.03, 0.03)
-	var c_lt := Color(0.40 + gr, 0.395 + gr, 0.375 + gr)
-	var c_md := Color(0.33 + gr, 0.33 + gr, 0.315 + gr)
-	var c_dk := Color(0.255 + gr, 0.255 + gr, 0.25 + gr)
-	var moss := Color(0.22 + gr, 0.31 + gr, 0.165 + gr)
-	var specs := [
-		[Vector3(0.0, 0.40, 0.0), 0.86, Vector3(1.12, 0.74, 1.0), c_md, 7, 4],
-		[Vector3(-0.68, 0.26, 0.26), 0.58, Vector3(0.92, 0.66, 0.84), c_lt, 6, 3],
-		[Vector3(0.60, 0.18, -0.32), 0.40, Vector3(0.95, 0.60, 0.86), c_md, 6, 3],
-		[Vector3(0.30, 0.11, 0.62), 0.28, Vector3(0.95, 0.55, 0.85), c_dk, 5, 3],
-		[Vector3(-0.28, 0.09, -0.58), 0.24, Vector3(0.95, 0.55, 0.85), c_dk, 5, 3],
-		[Vector3(0.16, 0.06, 0.28), 0.16, Vector3(1.1, 0.5, 0.9), c_lt, 5, 2],
-	]
-	for sp in specs:
-		var mi := MeshInstance3D.new()
-		var r: float = sp[1]
-		mi.mesh = FX3D.faceted_sphere(r, int(sp[4]), int(sp[5]), 0.27)
-		mi.material_override = _mat(sp[3], 0.98)
-		mi.position = sp[0]
-		mi.scale = sp[2]
-		mi.rotation = Vector3(_rng.randf_range(-0.25, 0.25), _rng.randf_range(0.0, TAU), _rng.randf_range(-0.25, 0.25))
-		_pivot.add_child(mi)
-	# 苔藓（主石顶 + 副石顶各一片贴伏的绿斑）
-	_part(_pivot, FX3D.faceted_sphere(0.42, 6, 2, 0.22), moss, Vector3(0.06, 0.90, 0.02), Vector3(0.0, 0.5, 0.0), Vector3(1.1, 0.22, 1.0), 1.0)
-	_part(_pivot, FX3D.faceted_sphere(0.22, 5, 2, 0.22), moss, Vector3(-0.70, 0.60, 0.26), Vector3(0.0, 1.4, 0.0), Vector3(1.0, 0.25, 0.9), 1.0)
+	# —— 定稿石矿模型：85% 标准石矿，15% 伴生稀有矿（对应 RARE_CHANCE 出稀有矿）——
+	# 主石高≈1.1m、可击面半径≈0.78~0.85、裂纹区 y≈0.25~0.62，碰撞球与裂纹逻辑保持不变
+	var path := ROCK_VEINED if _rng.randf() < RARE_CHANCE else ROCK_ORE
+	_attach_model(path, _pivot, _rock_mat())
+	_bar_top_y = 1.85
 
 	var sph := SphereShape3D.new()
 	sph.radius = 0.72
@@ -252,7 +223,7 @@ func _build_sfx() -> void:
 # —— 头顶进度条：深色底 + 类型色填充（砍树=木色、挖矿=石色），始终朝向镜头，不被树冠遮挡 ——
 func _build_bar() -> void:
 	_bar_root = Node3D.new()
-	_bar_root.position = Vector3(0.0, 4.30 if kind == "tree" else 1.78, 0.0)
+	_bar_root.position = Vector3(0.0, _bar_top_y if _bar_top_y > 0.0 else (4.30 if kind == "tree" else 1.78), 0.0)
 	_bar_root.visible = false
 	add_child(_bar_root)
 	var bg := MeshInstance3D.new()
@@ -491,8 +462,9 @@ func _respawn() -> void:
 	set_alpha(1.0)
 	_opacity = 1.0
 	for m in _mats:
-		var mm: StandardMaterial3D = m
-		mm.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+		if m is StandardMaterial3D:
+			var mm: StandardMaterial3D = m
+			mm.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 	if _stump != null:
 		_stump.visible = false
 	if _bar_root != null:
@@ -513,20 +485,22 @@ func set_opacity(a: float) -> void:
 		return
 	_opacity = a
 	for m in _mats:
-		var mm: StandardMaterial3D = m
-		mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA if a < 0.999 else BaseMaterial3D.TRANSPARENCY_DISABLED
-		var c := mm.albedo_color
-		c.a = a
-		mm.albedo_color = c
+		if m is StandardMaterial3D:
+			var mm: StandardMaterial3D = m
+			mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA if a < 0.999 else BaseMaterial3D.TRANSPARENCY_DISABLED
+			var c := mm.albedo_color
+			c.a = a
+			mm.albedo_color = c
 
 
 func set_alpha(a: float) -> void:
 	for m in _mats:
-		var mm: StandardMaterial3D = m
-		mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		var c := mm.albedo_color
-		c.a = a
-		mm.albedo_color = c
+		if m is StandardMaterial3D:
+			var mm: StandardMaterial3D = m
+			mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			var c := mm.albedo_color
+			c.a = a
+			mm.albedo_color = c
 
 
 func _process(delta: float) -> void:
@@ -554,12 +528,12 @@ func _process(delta: float) -> void:
 						var q := clampf((_stump_t - STUMP_TIME) / 0.35, 0.0, 1.0)
 						if _stump != null:
 							_stump.scale = Vector3(1.0 - q, 1.0 - q * 0.6, 1.0 - q)
-							_stump.position.y = 0.15 * (1.0 - q)
+							_stump.position.y = 0.0
 						if q >= 1.0:
 							if _stump != null:
 								_stump.visible = false
 								_stump.scale = Vector3.ONE
-								_stump.position.y = 0.15
+								_stump.position.y = 0.0
 							_stump_t = -1.0
 							_dead_t = 1.0   # 开始刷新倒计时（重置计时起点）
 				if _stump_t < 0.0 and _dead_t >= respawn_time:
