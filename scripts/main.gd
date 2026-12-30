@@ -2823,14 +2823,15 @@ func _setup_toolb() -> void:
 	_spawn_tree(Vector3(2.2, 0.0, -11.6), 9101, 1.0)         # 石斧演示树（固定 5 次武器命中才倒，与伤害无关）
 	_spawn_rock(Vector3(4.8, 0.0, -11.6), 9201, 1.0)         # 石镐演示矿（固定 5 次武器命中才碎）
 	_spawn_rock(Vector3(7.2, 0.0, -8.8), 9202, 1.0)          # 工兵铲「挖掘」演示矿
-	_spawn_hemp(Vector3(1.4, 0.0, -4.6), 9301, 1.0)          # 采麻演示麻丛 1
-	_spawn_hemp(Vector3(2.6, 0.0, -4.0), 9302, 1.0)          # 采麻演示麻丛 2
+	_spawn_hemp(Vector3(-0.35, 0.0, -2.05), 9301, 1.0)        # 采麻演示麻丛 1（开阔地，无遮挡）
+	_spawn_hemp(Vector3(0.95, 0.0, -2.05), 9302, 1.0)         # 采麻演示麻丛 2（并排，展示连续换丛拔采）
 
 	var p_tree := Vector3(1.36, 0.0, -10.86)
 	var p_far := Vector3(0.0, 0.0, -7.0)
 	var p_rock := Vector3(3.78, 0.0, -10.58)
 	var p_shov := Vector3(6.18, 0.0, -7.78)
-	var p_hemp := Vector3(1.4, 0.0, -3.58)
+	var p_hemp := Vector3(-0.35, 0.0, -2.85)
+	var p_hemp2 := Vector3(0.95, 0.0, -2.85)
 	var p_cb := Vector3(0.5, 0.0, -0.5)
 
 	# 每段：d=时长，pos=走向目标（null 原地），slot=入场触屏点按的槽位（-1 不切），fire=按住右下主键，ev=入场特殊事件
@@ -2848,9 +2849,10 @@ func _setup_toolb() -> void:
 		{"d": 1.0, "pos": p_shov, "slot": -1, "fire": false, "ev": ""},             # 8 展示「挖掘」标签（与挖矿区分）
 		{"d": 9.6, "pos": p_shov, "slot": -1, "fire": true, "ev": ""},              # 9 工兵铲固定 5 铲挖尽矿 2（1.8s 一记：踩踏板→提至胸口→右侧扬土→收回）
 
-		{"d": 1.5, "pos": p_hemp, "slot": -1, "fire": false, "ev": ""},             # 10 持工兵铲走到麻丛旁：按钮标签变「采麻」
-		{"d": 2.5, "pos": p_hemp, "slot": -1, "fire": true, "ev": ""},              # 11 采麻掉布料飞入包
-		{"d": 1.2, "pos": p_cb, "slot": 7, "fire": false, "ev": ""},               # 15 切撬棍走向交战点
+		{"d": 3.4, "pos": p_hemp, "slot": -1, "fire": false, "ev": "clear_z"},      # 10 清走追怪，持工兵铲走到麻丛旁：按钮标签变「采麻」
+		{"d": 3.0, "pos": p_hemp, "slot": -1, "fire": true, "ev": "clear_z"},       # 11 徒手拔采第一丛麻（收起工具，双手交替伸入麻丛拔起→布料飞入包）
+		{"d": 3.2, "pos": p_hemp2, "slot": -1, "fire": true, "ev": "clear_z"},      # 11b 走向并排第二丛麻继续徒手拔采（明日之后式连续采麻）
+		{"d": 1.6, "pos": p_cb, "slot": 7, "fire": false, "ev": ""},               # 15 切撬棍走向交战点
 		{"d": 0.8, "pos": p_cb, "slot": -1, "fire": false, "ev": "spawn_crow"},    # 16 刷 3 只丧尸，展示怪靠近时优先战斗键
 		{"d": 2.8, "pos": p_cb, "slot": -1, "fire": true, "ev": ""},               # 17 撬棍 46 伤近战，锁最近单体+扣耐久
 		{"d": 1.0, "pos": Vector3(0.5, 0.0, -1.2), "slot": 9, "fire": false, "ev": "spawn_torch"},  # 18 切火把+刷新火把靶怪
@@ -2950,6 +2952,8 @@ func _run_toolb(delta: float) -> void:
 		player.hp = player.MAX_HP
 		player.hp_changed.emit(player.hp, player.MAX_HP)
 		match String(st.get("ev", "")):
+			"clear_z":
+				_tb_clear_zombies()
 			"spawn_crow":
 				_tb_spawn_targets([Vector2(1.8, -1.6), Vector2(-1.9, -1.5), Vector2(0.4, -2.4)], 80.0)
 			"spawn_torch":

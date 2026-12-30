@@ -288,7 +288,7 @@ func _physics_process(delta: float) -> void:
 			to_r.y = 0.0
 			var ideal_d := 1.10 if gather_kind == "chop" else 1.42
 			if gather_target.kind == "hemp":
-				ideal_d = 1.02
+				ideal_d = 0.88   # 明日之后徒手采麻贴近麻丛，双手正好伸进叶簇
 			var dist_r := to_r.length()
 			if dist_r > ideal_d + 0.12:
 				face_pos(gather_target.global_position)
@@ -309,6 +309,8 @@ func _physics_process(delta: float) -> void:
 	_update_speed(vt, delta)
 	model.move_speed = speed
 	model.chop_loop = gathering and (gather_kind == "chop" or gather_kind == "mine")
+	model.pluck_active = gathering and gather_kind == "pluck"
+	model.pluck_target = gather_target if gather_kind == "pluck" else null
 	model.heal_anim_kind = heal_kind
 	model.heal_anim_progress = heal_progress()
 	if has_input:
@@ -609,7 +611,9 @@ func _scan_action() -> String:
 			return "slash"
 	var r := scan_resource()
 	if r != null:
-		return "chop" if (r.kind == "tree" or r.kind == "hemp") else "mine"
+		if r.kind == "hemp":
+			return "pluck"   # 明日之后：麻是草本，徒手拔采不拿斧/铲劈
+		return "chop" if r.kind == "tree" else "mine"
 	return "slash"
 
 
@@ -622,6 +626,10 @@ func _start_swing(mode: String) -> void:
 		if gather_target != null and is_instance_valid(gather_target) and gather_target.kind == "hemp":
 			dur = 0.80
 			delay = dur * 0.52
+	elif mode == "pluck":
+		# 明日之后徒手采麻：1.10s 一记交替拔取，p=0.56（拔出瞬间）结算
+		dur = 1.10
+		delay = dur * 0.56
 	elif mode == "mine":
 		if model != null and model.weapon_kind == "shovel":
 			# 工兵铲「挖掘」：插铲→右脚踩踏板压到底（p=0.30 命中）→拔铲提到胸口高度→向右侧扬土甩出→收回，单记 1.8s
@@ -650,6 +658,9 @@ func try_kick() -> bool:
 	gathering = false
 	gather_target = null
 	gather_kind = ""
+	if model != null:
+		model.pluck_active = false
+		model.pluck_target = null
 	speed = 0.0
 	_ramp_mode = 0
 	_swing_mode = "kick"
@@ -731,7 +742,7 @@ func try_attack() -> void:
 	if attack_cd > 0.0 or (model != null and model.is_gun_equipped()):
 		return
 	var mode := _scan_action()
-	if mode == "chop" or mode == "mine":
+	if mode == "chop" or mode == "mine" or mode == "pluck":
 		# 进入采集状态：锁定目标、面向它，开始循环挥动
 		var r := scan_resource()
 		if r != null:
@@ -813,6 +824,7 @@ func pick_melee_target(max_r: float = -1.0) -> Node3D:
 
 
 func _do_hit() -> void:
+	var hemp_plucked := false
 	var tree := get_tree()
 	if tree == null:
 		return
@@ -874,6 +886,8 @@ func _do_hit() -> void:
 					var md: Dictionary = MELEE_DEFS[model.weapon_kind]
 					eff = float(md.get("wood", 1.0)) if r.kind == "tree" else (float(md.get("hemp", 1.0)) if r.kind == "hemp" else float(md.get("stone", 1.0)))
 				r.hit(facing, eff)
+				if r.kind == "hemp":
+					hemp_plucked = true
 				if model != null and model.weapon_kind == "shovel" and gather_kind == "mine":
 					# 工兵铲「挖掘」铲刃入土/撬土点扬起泥土碎屑（独立于矿石受击碎屑，突出「插铲踩土、撬土」）
 					var dig_p: Vector3 = global_position + facing * 0.44 + Vector3(-facing.z, 0.0, facing.x) * 0.14 + Vector3(0.0, 0.10, 0.0)
@@ -892,8 +906,9 @@ func _do_hit() -> void:
 
 	if hit_any:
 		hit_landed.emit()
-		# 耐久消耗：每次命中（丧尸或资源）扣 1 点耐久，空挥不扣；火把点燃的后续灼烧不另扣
-		_consume_weapon_dur()
+		# 耐久消耗：每次命中（丧尸或资源）扣 1 点耐久，空挥不扣；火把点燃的后续灼烧不另扣；徒手采麻不耗工具耐久
+		if not hemp_plucked:
+			_consume_weapon_dur()
 
 
 
@@ -967,7 +982,7 @@ func get_gather_hint_target() -> ResourceNode3D:
 	if _swing_t > 0.0 and _swing_mode == "kick":
 		return null
 	var mode := _scan_action()
-	if mode != "chop" and mode != "mine":
+	if mode != "chop" and mode != "mine" and mode != "pluck":
 		return null
 	return scan_resource()
 

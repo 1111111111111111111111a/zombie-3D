@@ -147,6 +147,10 @@ var attack_dur := 0.42
 var attack_mode := "slash"   # slash 战斗挥砍 / chop 横砍树 / mine 竖挖矿
 var chop_loop := false       # 砍树采集循环进行中（由 player3d 每帧设置）：循环间隙保持准备站姿、不回到笔直待机
 var _dig_toss_done := false
+var pluck_active := false       # 徒手拔采麻丛循环（由 player3d 采集状态每帧驱动，抄《明日之后》采麻）
+var pluck_target: Node3D = null # 当前采麻目标麻丛
+var _pluck_t := 0.0
+var _pluck_w := 0.0
 var loot_active := false         # 蹲下翻找补给箱（由 main 搜刮状态每帧驱动）
 var loot_target: Node3D = null   # 翻找目标木箱（世界坐标换算手部伸入方向）
 var heal_anim_kind := ""         # 治疗动作："" / "bandage"（低头缠绕左前臂） / "food"（举罐头进食）
@@ -2379,14 +2383,18 @@ func _apply_right_hand_ik(ps: Dictionary, w: float, gkey: String = "grip", tkey:
 	var wb := rtot.transposed() * rw
 	# 和单手待机姿势混合（起止一小段）
 	var q_idle := Quaternion.from_euler(POSE_IDLE["ar"])
+	if weapon_kind == "torch" and w < 1.0:
+		# 明日之后举火把基准：非挥砍部分用举火把的手臂 IK（右肘弯起、拳头举在肩前上方），挥砍首尾自然淡回举着
+		var tc: Array = _torch_carry_parts()
+		arm_r.basis = Basis(Quaternion(tc[0] as Basis).slerp(Quaternion(br), w)).orthonormalized()
+		fore_r.rotation.x = lerpf(float(tc[1]), frr, w)
+		if weapon != null:
+			weapon.basis = Basis(Quaternion(tc[2] as Basis).slerp(Quaternion(wb), w)).orthonormalized()
+		return
 	arm_r.basis = Basis(q_idle.slerp(Quaternion(br), w))
 	fore_r.rotation.x = lerpf(float(POSE_IDLE["fr"]), frr, w)
 	if weapon != null:
-		# 火把与刀不同：待机基准本身就是斜举火把（火焰朝上/前外），所以挥砍首尾只与斜举基准插值，不会往地面垂
-		var q_hold := Quaternion(Basis.from_euler(Vector3(hold_theta, 0.0, 0.0), EULER_ORDER_ZYX))
-		if weapon_kind == "torch":
-			q_hold = Quaternion(_torch_idle_local_basis())
-		weapon.basis = Basis(q_hold.slerp(Quaternion(wb), w)).orthonormalized()
+		weapon.basis = Basis(Quaternion(Basis.from_euler(Vector3(hold_theta, 0.0, 0.0), EULER_ORDER_ZYX)).slerp(Quaternion(wb), w))
 
 
 # 工具专用双手采集 IK：按「手到柄头方向 tip + 刃口/镐尖朝向 edge」在躯干局部系构造目标基向量，再折算回 weapon 父节点局部系（防二次旋转）
@@ -2810,29 +2818,27 @@ func _build_b_melee_and_uzi() -> void:
 	# 与柴刀同一套 weapon -Y=棒头朝外约定——平时斜举、挥砍 slash、采集 chop 火焰都只在棒头外侧，绝不会烧进肚子。
 	# 粗头上缠焦油布条，火焰簇生在布缠木棒头尖端之外（torch 局部 y=-0.54 起往 -Y 烧到约 -0.94）
 	torch_node = _node(weapon, Vector3.ZERO)
-	_attach_glb_clean("res://assets/models/wooden_club_v035.glb", torch_node, Vector3(0.0, -0.02, 0.0), Vector3.ZERO)
-	_torch_wrap_cyl(torch_node, 0.062, 0.072, 0.19, Vector3(0.0, -0.44, 0.0), Color(0.23, 0.16, 0.10))       # 浸油焦布主缠层
-	_torch_wrap_cyl(torch_node, 0.068, 0.068, 0.032, Vector3(0.0, -0.355, 0.0), Color(0.36, 0.27, 0.18))      # 下扎布箍
-	_torch_wrap_cyl(torch_node, 0.075, 0.071, 0.036, Vector3(0.0, -0.525, 0.0), Color(0.14, 0.10, 0.07))      # 上圈烧焦布边
-	# 斜向缠布压条两道，破掉圆筒感
-	var band_a := _torch_wrap_cyl(torch_node, 0.066, 0.067, 0.030, Vector3(0.0, -0.415, 0.0), Color(0.32, 0.23, 0.15))
+	var club_glb := _attach_glb_clean("res://assets/models/wooden_club_v035.glb", torch_node, Vector3(0.0, -0.02, 0.0), Vector3.ZERO)
+	club_glb.scale = Vector3(0.80, 1.0, 0.80)   # 按明日之后直细木杆火把比例略收细棒身
+	# 明日之后火把图标同款赭红褐色浸油缠布 + 烧焦布边
+	_torch_wrap_cyl(torch_node, 0.060, 0.066, 0.19, Vector3(0.0, -0.44, 0.0), Color(0.43, 0.18, 0.11))       # 红褐缠布主层
+	_torch_wrap_cyl(torch_node, 0.064, 0.064, 0.032, Vector3(0.0, -0.355, 0.0), Color(0.53, 0.25, 0.15))     # 下扎布箍
+	_torch_wrap_cyl(torch_node, 0.066, 0.064, 0.034, Vector3(0.0, -0.525, 0.0), Color(0.20, 0.11, 0.07))     # 上圈烧焦布边
+	var band_a := _torch_wrap_cyl(torch_node, 0.063, 0.063, 0.028, Vector3(0.0, -0.415, 0.0), Color(0.48, 0.21, 0.13))
 	band_a.rotation = Vector3(0.12, 0.0, 0.08)
-	var band_b := _torch_wrap_cyl(torch_node, 0.071, 0.071, 0.028, Vector3(0.0, -0.478, 0.0), Color(0.29, 0.21, 0.13))
+	var band_b := _torch_wrap_cyl(torch_node, 0.065, 0.065, 0.026, Vector3(0.0, -0.478, 0.0), Color(0.36, 0.15, 0.09))
 	band_b.rotation = Vector3(-0.10, 0.0, -0.07)
-	# 火苗根节点放在木棒粗头顶端处（torch 局部 y=-0.54），所有火苗沿局部 -Y 向外延伸
-	_torch_flame_node = _node(torch_node, Vector3(0.0, -0.54, 0.0))
+	# 火苗簇：明日之后那种在棒头顶端成一团向上烧的明亮火球（内芯亮黄、外圈亮橙，火舌向中心聚拢不横喷）
+	_torch_flame_node = _node(torch_node, Vector3(0.0, -0.52, 0.0))
 	_torch_tongues.clear()
-	# 内芯白黄亮心
-	_torch_flame_tongue(_torch_flame_node, Vector3(0.0, 0.02, 0.0), Vector3(0.0, -1.0, 0.0), 0.25, 0.066, Color(1.0, 0.93, 0.50), 0.0)
-	# 金黄中层三舌
-	_torch_flame_tongue(_torch_flame_node, Vector3(0.018, 0.0, 0.0), Vector3(0.12, -1.0, 0.06), 0.33, 0.055, Color(1.0, 0.72, 0.14), 1.3)
-	_torch_flame_tongue(_torch_flame_node, Vector3(-0.016, 0.0, 0.015), Vector3(-0.10, -1.0, 0.10), 0.31, 0.052, Color(1.0, 0.68, 0.10), 2.7)
-	_torch_flame_tongue(_torch_flame_node, Vector3(0.0, 0.0, -0.018), Vector3(0.04, -1.0, -0.12), 0.35, 0.052, Color(1.0, 0.76, 0.18), 4.1)
-	# 亮橙外焰四舌（更长、向外微倾舔火，尖端伸出木棒头端约 20cm）
-	_torch_flame_tongue(_torch_flame_node, Vector3(0.042, -0.02, 0.0), Vector3(0.24, -1.0, 0.05), 0.37, 0.046, Color(1.0, 0.40, 0.06), 0.7)
-	_torch_flame_tongue(_torch_flame_node, Vector3(-0.042, -0.02, 0.0), Vector3(-0.24, -1.0, -0.04), 0.39, 0.046, Color(1.0, 0.36, 0.05), 2.1)
-	_torch_flame_tongue(_torch_flame_node, Vector3(0.0, -0.02, 0.042), Vector3(0.05, -1.0, 0.24), 0.36, 0.045, Color(1.0, 0.45, 0.07), 3.6)
-	_torch_flame_tongue(_torch_flame_node, Vector3(0.0, -0.02, -0.042), Vector3(-0.05, -1.0, -0.24), 0.38, 0.045, Color(1.0, 0.38, 0.05), 5.0)
+	_torch_flame_tongue(_torch_flame_node, Vector3(0.0, 0.03, 0.0), Vector3(0.0, -1.0, 0.0), 0.26, 0.070, Color(1.0, 0.95, 0.48), 0.0)
+	_torch_flame_tongue(_torch_flame_node, Vector3(0.022, 0.0, 0.0), Vector3(0.07, -1.0, 0.03), 0.33, 0.058, Color(1.0, 0.78, 0.16), 1.3)
+	_torch_flame_tongue(_torch_flame_node, Vector3(-0.020, 0.0, 0.014), Vector3(-0.07, -1.0, 0.05), 0.31, 0.056, Color(1.0, 0.74, 0.12), 2.7)
+	_torch_flame_tongue(_torch_flame_node, Vector3(0.0, 0.0, -0.020), Vector3(0.03, -1.0, -0.07), 0.35, 0.056, Color(1.0, 0.82, 0.22), 4.1)
+	_torch_flame_tongue(_torch_flame_node, Vector3(0.046, -0.02, 0.0), Vector3(0.14, -1.0, 0.02), 0.36, 0.050, Color(1.0, 0.46, 0.07), 0.7)
+	_torch_flame_tongue(_torch_flame_node, Vector3(-0.046, -0.02, 0.0), Vector3(-0.14, -1.0, -0.02), 0.37, 0.050, Color(1.0, 0.42, 0.06), 2.1)
+	_torch_flame_tongue(_torch_flame_node, Vector3(0.0, -0.02, 0.046), Vector3(0.02, -1.0, 0.14), 0.35, 0.048, Color(1.0, 0.50, 0.09), 3.6)
+	_torch_flame_tongue(_torch_flame_node, Vector3(0.0, -0.02, -0.046), Vector3(-0.02, -1.0, -0.14), 0.36, 0.048, Color(1.0, 0.44, 0.06), 5.0)
 	_torch_light = OmniLight3D.new()
 	_torch_light.light_color = Color(1.0, 0.66, 0.28)
 	_torch_light.light_energy = 1.8
@@ -5024,10 +5030,7 @@ func _process(delta: float) -> void:
 	shin_l.rotation.x = shin_l_x
 	shin_r.rotation.x = shin_r_x
 	if weapon != null:
-		if weapon_kind == "torch":
-			weapon.basis = _torch_idle_local_basis()
-		else:
-			weapon.rotation = weapon_rot
+		weapon.rotation = weapon_rot
 
 	_update_hair(delta)
 	# 身体起伏 + 呼吸 + 转身内倾（不转时回正）
@@ -5064,6 +5067,9 @@ func _process(delta: float) -> void:
 			_act_w = move_toward(_act_w, wc, delta / 0.14)
 			_apply_action_pose(_sample_keys(CHOP_KEYS, p), _act_w)
 			posed = true
+		elif attack_mode == "pluck":
+			# 徒手采麻动作在 _apply_surv_action_anims 里按 _pluck_w 快照插值，底层只维持轻微待机不播挥刀姿势
+			_act_w = move_toward(_act_w, 0.0, delta / 0.12)
 		elif attack_mode == "mine":
 			var wm := 1.0 if chop_loop else _twohand_weight(p)
 			_act_w = move_toward(_act_w, wm, delta / 0.12)
@@ -5183,6 +5189,11 @@ func _process(delta: float) -> void:
 	if not is_gun_equipped() and _switch_dip > 0.001:
 		arm_r.rotation.x -= 0.32 * _switch_dip
 		fore_r.rotation.x -= 0.22 * _switch_dip
+	if kind == "player" and weapon_kind == "torch" and not posed and attack_t <= 0.0 and _act_w < 0.05:
+		var tcc: Array = _torch_carry_parts()
+		arm_r.basis = tcc[0] as Basis
+		fore_r.rotation = Vector3(float(tcc[1]), 0.0, 0.0)
+		weapon.basis = tcc[2] as Basis
 	_apply_surv_action_anims(delta)
 
 	# 接触阴影每帧更新
@@ -5197,24 +5208,24 @@ func _process(delta: float) -> void:
 		_om_hist[0] = turn_omega
 
 
-# 火把待机/走跑握姿（v0.51）：像火把一样斜举在身前右外侧上方，棒头火焰端在 weapon -Y。
-# 站立仰角约 52°、跑动前压约 40°，火焰远离地面也远离肚子/脸；非战斗姿态与挥砍首尾混合共用同一基准。
-func _torch_idle_local_basis() -> Basis:
+# 明日之后举火把基准 IK（torso 局部，纯局部解算无时序依赖）：
+# 右肘外展微屈下垂，右手举在身体右前方肩/下巴高度（模型高度约 1.36m），木棒近乎竖直朝上略前倾（约 72° 仰角），
+# 棒头与火焰高高举在右前上方（火焰尖约 2.1m，离头脸水平距离 >0.5m）。走路跑步保持举着并随步伐轻晃。
+func _torch_carry_parts() -> Array:
 	var rk := clampf(run_ratio, 0.0, 1.0)
-	var el := deg_to_rad(lerpf(52.0, 40.0, rk)) + 0.035 * sin(_t * 3.3)
-	var char_fwd: Vector3 = -root_visual.global_transform.basis.z
-	var char_right: Vector3 = root_visual.global_transform.basis.x
-	var dir_w: Vector3 = (char_fwd.normalized() * cos(el) + Vector3.UP * sin(el) + char_right.normalized() * 0.28).normalized()
-	var hand_basis: Basis = fore_r.global_transform.basis   # hand_r 相对 fore_r 局部零旋转
-	var dir_h: Vector3 = (hand_basis.inverse() * dir_w).normalized()
-	var yb: Vector3 = -dir_h                                # weapon 局部 -Y = 棒头火焰端
-	var xr: Vector3 = (hand_basis.inverse() * char_right.normalized()).normalized()
-	var xb: Vector3 = xr - yb * xr.dot(yb)
-	if xb.length_squared() < 0.0001:
-		xb = yb.cross(Vector3(0.0, 0.0, 1.0))
-	xb = xb.normalized()
-	var zb := xb.cross(yb).normalized()
-	return Basis(xb, yb, zb).orthonormalized()
+	var g := Vector3(0.36, 0.36 + 0.04 * rk + 0.018 * sin(_t * 4.4), -0.34)   # 拳头目标（torso 局部，-Z 为前）
+	var tip := Vector3(0.15, 0.95, -0.26).normalized()
+	tip = (tip + Vector3(0.025 * sin(_t * 3.1), 0.0, 0.02 * sin(_t * 2.7))).normalized()
+	var rr := _arm_ik_exact(arm_r.position, g, 1.0)
+	var br_c: Basis = rr[0]
+	var frr_c: float = rr[1]
+	var h := -tip
+	var flat := Vector3(1.0, 0.0, 0.0)
+	var bx := (flat - h * flat.dot(h)).normalized()
+	var rw := Basis(bx, h, bx.cross(h))
+	var rtot := br_c * Basis(Vector3(1, 0, 0), frr_c)
+	var wb_c := (rtot.transposed() * rw).orthonormalized()
+	return [br_c, frr_c, wb_c]
 
 # ———————— 生存动作补充：蹲下翻找补给箱 + 低头缠绕绷带 + 吃罐头（整身快照插值，进出无跳变） ————————
 func _snap_pose() -> Array:
@@ -5318,6 +5329,9 @@ func _apply_surv_action_anims(delta: float) -> void:
 		_heal_time += delta
 	_heal_w = move_toward(_heal_w, 1.0 if (heal_anim_kind != "" and kind == "player") else 0.0, delta / 0.15)
 	_loot_w = move_toward(_loot_w, 1.0 if (loot_active and kind == "player") else 0.0, delta / 0.22)
+	if pluck_active:
+		_pluck_t += delta
+	_pluck_w = move_toward(_pluck_w, 1.0 if (pluck_active and kind == "player") else 0.0, delta / 0.16)
 	# 先把武器网格恢复到当前武器正常显隐（含左手模型显隐），随后按动作权重收起手里武器
 	_update_weapon_vis()
 	if _bandage_roll != null:
@@ -5331,7 +5345,7 @@ func _apply_surv_action_anims(delta: float) -> void:
 	if _food_can != null:
 		_food_can.visible = heal_anim_kind == "food" and _heal_w > 0.25
 
-	if _loot_w <= 0.0005 and _heal_w <= 0.0005:
+	if _loot_w <= 0.0005 and _heal_w <= 0.0005 and _pluck_w <= 0.0005:
 		return
 
 	# 做动作时把刀/枪网格收起来腾出双手（不藏 weapon 节点本身，否则挂在它上面的右手拳也会消失）
@@ -5343,7 +5357,10 @@ func _apply_surv_action_anims(delta: float) -> void:
 			(pm as Node3D).visible = true
 
 	var before := _snap_pose()
-	if _loot_w >= _heal_w and _loot_w > 0.0005:
+	if _pluck_w > 0.0005 and _pluck_w >= maxf(_loot_w, _heal_w):
+		_pose_pluck_hemp()
+		_blend_snap(before, _snap_pose(), _pluck_w)
+	elif _loot_w >= _heal_w and _loot_w > 0.0005:
 		_pose_loot_rummage()
 		_blend_snap(before, _snap_pose(), _loot_w)
 	elif _heal_w > 0.0005:
@@ -5444,6 +5461,84 @@ func _reach_clamp(t: Vector3, sh: Vector3, max_len: float) -> Vector3:
 	if v.length() < 0.18:
 		return sh + v.normalized() * 0.18
 	return t
+
+
+# 徒手采麻周期曲线（u∈[0,1] 周期）：探入麻丛(0→0.38) → 抓握麻茎(0.38→0.50) → 用力拔出收回(0.50→0.58，命中帧0.56) → 拢手收稳(0.58→0.84) → 再探出(0.84→1)
+func _pluck_lunge(u: float) -> float:
+	u = fposmod(u, 1.0)
+	if u < 0.38:
+		var t := u / 0.38
+		return lerpf(0.28, 1.0, t * t * (3.0 - 2.0 * t))
+	elif u < 0.50:
+		return 0.96 + 0.04 * sin((u - 0.38) / 0.12 * PI)
+	elif u < 0.58:
+		var t := (u - 0.50) / 0.08
+		return lerpf(0.96, 0.04, t * t * (3.0 - 2.0 * t))
+	elif u < 0.84:
+		return 0.06 + 0.02 * sin((u - 0.58) / 0.26 * TAU)
+	var t2 := (u - 0.84) / 0.16
+	return lerpf(0.06, 0.28, t2 * t2 * (3.0 - 2.0 * t2))
+
+# 《明日之后》采麻动作：不用工具（采麻时收起手里武器网格腾出双手），贴近麻丛微屈膝、腰前倾约32°、低头看麻丛，
+# 双手一前一后错开半个周期交替伸进麻丛抓捋麻茎→往回拔出提到胸前→再伸下一把；脚部 IK 锁死踩地不滑步。
+func _pose_pluck_hemp() -> void:
+	var q_id := Quaternion.IDENTITY
+	root_visual.rotation = Vector3.ZERO
+	var ph := fposmod(_pluck_t / 1.10, 1.0)
+
+	var b_m := Vector3(0.0, 0.78, -0.88)
+	if pluck_target != null and is_instance_valid(pluck_target):
+		b_m = to_local(pluck_target.global_position + Vector3(0.0, 0.78, 0.0))
+	var flat_d := Vector2(b_m.x, b_m.z).length()
+	var lean_amt := lerpf(0.50, 0.64, clampf((flat_d - 0.75) / 0.45, 0.0, 1.0))
+
+	_place_hips(q_id, 0.75, -0.05)
+	_ik_leg_pair(Vector3(-0.20, 0.048, -0.09), Vector3(0.20, 0.048, 0.05), q_id)
+	pelvis.rotation = Vector3(0.0, 0.0, 0.0)
+	if foot_l != null:
+		foot_l.rotation = Vector3.ZERO
+	if foot_r != null:
+		foot_r.rotation = Vector3.ZERO
+
+	var twist := 0.11 * sin(ph * TAU + 0.4)
+	torso.rotation = Vector3(-lean_amt + 0.035 * sin(ph * TAU), twist, 0.035 * sin(ph * TAU * 2.0))
+	head.rotation = Vector3(-0.24 + 0.04 * sin(ph * TAU * 2.0), twist * 0.5, 0.0)
+
+	var torso_org := root_visual.position + Vector3(0.0, 1.0, 0.0)
+	var tb := Basis.from_euler(torso.rotation)
+	var dir_xz := Vector3(b_m.x, 0.0, b_m.z)
+	if dir_xz.length() < 0.01:
+		dir_xz = Vector3(0.0, 0.0, -1.0)
+	else:
+		dir_xz = dir_xz.normalized()
+	var r_vec := Vector3(-dir_xz.z, 0.0, dir_xz.x)   # 角色右侧（前为 -Z 时右侧为 +X）
+
+	# 左手相位错开 0.5（左右手交替伸入拔出）
+	var u_l := fposmod(ph + 0.5, 1.0)
+	var u_r := ph
+	var dl_l := minf(absf(u_l - 0.45), 1.0 - absf(u_l - 0.45))
+	var dl_l2 := minf(absf(u_l - 0.70), 1.0 - absf(u_l - 0.70))
+	var dl_r := minf(absf(u_r - 0.45), 1.0 - absf(u_r - 0.45))
+	var dl_r2 := minf(absf(u_r - 0.70), 1.0 - absf(u_r - 0.70))
+
+	var lu_l := _pluck_lunge(u_l)
+	var lu_r := _pluck_lunge(u_r)
+	var p_l := b_m - dir_xz * ((1.0 - lu_l) * 0.34 - lu_l * 0.06) - r_vec * (0.12 - 0.03 * sin(u_l * TAU * 2.0))
+	var p_r := b_m - dir_xz * ((1.0 - lu_r) * 0.34 - lu_r * 0.06) + r_vec * (0.12 - 0.03 * sin(u_r * TAU * 2.0))
+	p_l.y += -0.06 * exp(-pow(dl_l / 0.08, 2.0)) + 0.11 * exp(-pow(dl_l2 / 0.12, 2.0))
+	p_r.y += -0.06 * exp(-pow(dl_r / 0.08, 2.0)) + 0.11 * exp(-pow(dl_r2 / 0.12, 2.0))
+
+	p_l = _reach_clamp(p_l, _shoulder_model_pos(true, tb, torso_org), 0.53)
+	p_r = _reach_clamp(p_r, _shoulder_model_pos(false, tb, torso_org), 0.53)
+	var lt := tb.inverse() * (p_l - torso_org)
+	var rt := tb.inverse() * (p_r - torso_org)
+	var rl := _twohand_ik(arm_l.position, lt, -1.0)
+	arm_l.basis = rl[0] as Basis
+	fore_l.rotation = Vector3(float(rl[1]), 0.0, 0.0)
+	var rr := _twohand_ik(arm_r.position, rt, 1.0)
+	arm_r.basis = rr[0] as Basis
+	fore_r.rotation = Vector3(float(rr[1]), 0.0, 0.0)
+	weapon.rotation = Vector3.ZERO
 
 
 func _pose_bandage_wrap() -> void:
