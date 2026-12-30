@@ -1084,8 +1084,13 @@ func _run_zomdown(delta: float) -> void:
 		_zom_w.model.play_getup(3.3)
 	# 镜头：从右前侧 3/4 看侧面动作，缓慢推近
 	var u := clampf(t / 14.6, 0.0, 1.0)
-	var target := Vector3(0.0, lerpf(0.62, 0.86, smoothstep(0.0, 0.5, u)), -2.0)
-	cam.global_position = Vector3(lerpf(3.70, 3.10, u), lerpf(1.02, 1.22, u), lerpf(-0.80, -1.55, u))
+	# 躺地/起身段把镜头推近压低看清动作，站立段拉远一点
+	var lying := (t > 1.9 and t < 8.6) or (t > 9.9 and t < 14.8)
+	var want := Vector3(lerpf(3.40, 2.95, u), 0.82 if lying else 1.10, lerpf(-0.95, -1.30, u) if lying else lerpf(-0.80, -1.15, u))
+	if cam.global_position.length() < 0.01:
+		cam.global_position = want
+	cam.global_position = cam.global_position.lerp(want, clampf(delta * 3.5, 0.0, 1.0))
+	var target := Vector3(0.0, lerpf(0.52, 0.78, smoothstep(0.0, 0.5, u)) if lying else 0.96, -2.0)
 	cam.look_at(target, Vector3.UP)
 
 
