@@ -2336,18 +2336,43 @@ func _process(delta: float) -> void:
 		else:
 			_act_w = move_toward(_act_w, 0.0, delta / 0.10)
 			if kind != "player":
-				# 丧尸等无武器角色：沿用旧的「抬手 → 落下」挥抓，不受主角挥砍重做影响
-				if p < 0.34:
-					var q := smoothstep(0.0, 0.34, p)
-					arm_r.rotation = Vector3(a_r, 0.0, z_r).lerp(Vector3(-2.15, -0.25, -0.30), q)
-					fore_r.rotation.x = lerpf(f_r, -0.55, q)
-					twist = lerpf(0.0, 0.38, q)
-				else:
-					var q2 := smoothstep(0.34, 0.62, p)
-					arm_r.rotation = Vector3(-2.15, -0.25, -0.30).lerp(Vector3(0.95, 0.25, 0.20), q2)
-					fore_r.rotation.x = lerpf(-0.55, 0.15, q2)
-					twist = lerpf(0.38, -0.55, q2)
-				lean -= 0.16 * sin(p * PI)
+				# 丧尸抓挠 + 咬（v0.25）：蓄势（收身抬爪、张嘴）→ 右爪斜着抓下 + 头猛地前探下咬（前腿跨出、躯干前压）→ 左爪补抓 → 收势，不是抬手往下砸
+				var zk := [
+					# p, armR x/y/z, armL x/y/z, foreR, foreL, lean+, twist+, headPitch+, headRoll+, legL+, legR+, shinL+, shinR+, rootZ+
+					[0.00, a_r, 0.0, z_r, a_l, 0.0, z_l, f_r, f_l, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+					[0.20, 1.30, -0.10, 0.95, 1.25, 0.15, -0.90, -0.55, -0.45, 0.14, 0.40, 0.30, 0.10, 0.06, -0.18, 0.00, -0.24, 0.08],
+					[0.44, 1.05, 0.55, -0.25, 1.45, 0.05, -1.00, 0.95, -0.30, -0.36, -0.55, -0.50, -0.12, 0.44, -0.38, 0.28, -0.20, -0.32],
+					[0.60, 1.45, -0.05, 0.95, 1.08, -0.55, 0.30, -0.30, 0.95, -0.28, 0.48, -0.34, 0.14, 0.38, -0.30, 0.22, -0.14, -0.26],
+					[0.74, 0.90, 0.05, 0.15, 0.85, -0.05, -0.10, 0.35, 0.45, -0.14, 0.08, -0.12, 0.04, 0.18, -0.14, 0.08, -0.06, -0.08],
+					[1.00, a_r, 0.0, z_r, a_l, 0.0, z_l, f_r, f_l, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+				]
+				var ki := 0
+				while ki < zk.size() - 2 and p > float(zk[ki + 1][0]):
+					ki += 1
+				var k0: Array = zk[ki]
+				var k1: Array = zk[ki + 1]
+				var ku := clampf((p - float(k0[0])) / (float(k1[0]) - float(k0[0])), 0.0, 1.0)
+				ku = ku * ku * (3.0 - 2.0 * ku)
+				var v: Array = []
+				for ci in range(1, k0.size()):
+					v.append(lerpf(float(k0[ci]), float(k1[ci]), ku))
+				arm_r.rotation = Vector3(v[0], v[1], v[2])
+				a_l = v[3]
+				z_l = v[5]
+				arm_l.rotation = Vector3(v[3], v[4], v[5])
+				f_r = v[6]
+				f_l = v[7]
+				fore_r.rotation.x = f_r
+				fore_l.rotation.x = f_l
+				lean += v[8]
+				twist += v[9]
+				z_head_pitch += v[10]
+				z_head_roll += v[11]
+				leg_l.rotation.x += v[12]
+				leg_r.rotation.x += v[13]
+				shin_l.rotation.x += v[14]
+				shin_r.rotation.x += v[15]
+				root_visual.position.z += v[16]
 			else:
 				# 战斗挥砍（v0.17 重做）：主角用关键帧姿势（SLASH_KEYS），首尾用权重淡入淡出回待机/走路姿态
 				var wsl := smoothstep(0.0, 0.10, p) * (1.0 - smoothstep(0.72, 0.995, p))
