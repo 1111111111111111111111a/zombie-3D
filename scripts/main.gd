@@ -2820,8 +2820,8 @@ func _setup_toolb() -> void:
 	for z in get_tree().get_nodes_in_group("zombies"):
 		z.queue_free()
 
-	_spawn_tree(Vector3(2.2, 0.0, -11.6), 9101, 1.0)         # 石斧演示树（侧右 48° 站位，俯视角下斧刃弧线不被后背遮挡；3HP 石斧 2 刀倒）
-	_spawn_rock(Vector3(4.8, 0.0, -11.6), 9201, 1.0)         # 石镐演示矿（4HP，石镐 eff 1.5 → 3 镐碎）
+	_spawn_tree(Vector3(2.2, 0.0, -11.6), 9101, 1.0)         # 石斧演示树（固定 5 次武器命中才倒，与伤害无关）
+	_spawn_rock(Vector3(4.8, 0.0, -11.6), 9201, 1.0)         # 石镐演示矿（固定 5 次武器命中才碎）
 	_spawn_rock(Vector3(7.2, 0.0, -8.8), 9202, 1.0)          # 工兵铲「挖掘」演示矿
 	_spawn_hemp(Vector3(1.4, 0.0, -4.6), 9301, 1.0)          # 采麻演示麻丛 1
 	_spawn_hemp(Vector3(2.6, 0.0, -4.0), 9302, 1.0)          # 采麻演示麻丛 2
@@ -2835,40 +2835,32 @@ func _setup_toolb() -> void:
 
 	# 每段：d=时长，pos=走向目标（null 原地），slot=入场触屏点按的槽位（-1 不切），fire=按住右下主键，ev=入场特殊事件
 	_tb_stages = [
-		{"d": 1.1, "pos": p_far, "slot": 5, "fire": false, "ev": ""},              # 0 切石斧，未靠近树：普通攻击键（拳头）
-		{"d": 1.5, "pos": p_tree, "slot": -1, "fire": false, "ev": ""},            # 1 走近树：按钮变石斧+砍伐
-		{"d": 1.0, "pos": p_tree, "slot": -1, "fire": false, "ev": ""},            # 2 静看砍伐采集键+耐久条
-		{"d": 1.3, "pos": p_tree, "slot": -1, "fire": true, "ev": ""},             # 3 砍第 1 刀（耐久 65→64）
-		{"d": 1.5, "pos": p_far, "slot": -1, "fire": false, "ev": ""},             # 4 走开超范围：按钮变回普通攻击键
-		{"d": 1.5, "pos": p_tree, "slot": -1, "fire": false, "ev": ""},            # 5 再走回来：又变石斧砍伐键
-		{"d": 2.4, "pos": p_tree, "slot": -1, "fire": true, "ev": ""},             # 6 第 2 刀砍倒树得木材（耐久 63）
+		{"d": 1.1, "pos": p_far, "slot": 5, "fire": false, "ev": ""},               # 0 切石斧，未靠近树：普通攻击键（拳头）
+		{"d": 1.4, "pos": p_tree, "slot": -1, "fire": false, "ev": ""},             # 1 走近树：按钮变石斧+砍伐+耐久条
+		{"d": 0.9, "pos": p_tree, "slot": -1, "fire": false, "ev": ""},             # 2 静看砍伐采集键
+		{"d": 7.8, "pos": p_tree, "slot": -1, "fire": true, "ev": ""},              # 3 连续砍满固定 5 刀树才倒（1/5→5/5 进度与砍痕，1.35s 慢起加速倾倒→落地扬尘→碎木飞入包）
 
-		{"d": 1.5, "pos": p_rock, "slot": 6, "fire": false, "ev": ""},             # 7 切石镐走向矿 1
-		{"d": 1.0, "pos": p_rock, "slot": -1, "fire": false, "ev": ""},            # 8 展示「挖矿」标签与石镐图标
-		{"d": 3.0, "pos": p_rock, "slot": -1, "fire": true, "ev": ""},             # 9 3 镐碎矿得石头
+		{"d": 1.6, "pos": p_rock, "slot": 6, "fire": false, "ev": ""},              # 4 切石镐走向矿 1：按钮变「挖矿」
+		{"d": 0.9, "pos": p_rock, "slot": -1, "fire": false, "ev": ""},             # 5 展示「挖矿」标签与石镐图标
+		{"d": 6.2, "pos": p_rock, "slot": -1, "fire": true, "ev": ""},              # 6 石镐固定 5 镐敲碎矿 1（5 格进度/裂纹逐镐累积）
 
-		{"d": 1.5, "pos": p_shov, "slot": 8, "fire": false, "ev": ""},             # 10 切工兵铲走向矿 2
-		{"d": 1.1, "pos": p_shov, "slot": -1, "fire": false, "ev": ""},            # 11 展示「挖掘」标签（与挖矿区分）
-		{"d": 4.8, "pos": p_shov, "slot": -1, "fire": true, "ev": ""},             # 12 工兵铲挖碎矿 2（1.6s 踩撬一记，4.8s 打满 3 下碎矿）
+		{"d": 1.6, "pos": p_shov, "slot": 8, "fire": false, "ev": ""},              # 7 切工兵铲走向矿 2
+		{"d": 1.0, "pos": p_shov, "slot": -1, "fire": false, "ev": ""},             # 8 展示「挖掘」标签（与挖矿区分）
+		{"d": 9.6, "pos": p_shov, "slot": -1, "fire": true, "ev": ""},              # 9 工兵铲固定 5 铲挖尽矿 2（1.8s 一记：踩踏板→提至胸口→右侧扬土→收回）
 
-		{"d": 1.5, "pos": p_hemp, "slot": -1, "fire": false, "ev": ""},            # 13 持工兵铲走到麻丛旁：按钮标签变「采麻」
-		{"d": 3.25, "pos": p_hemp, "slot": -1, "fire": true, "ev": ""},             # 14 采麻掉布料飞入包
-
+		{"d": 1.5, "pos": p_hemp, "slot": -1, "fire": false, "ev": ""},             # 10 持工兵铲走到麻丛旁：按钮标签变「采麻」
+		{"d": 2.5, "pos": p_hemp, "slot": -1, "fire": true, "ev": ""},              # 11 采麻掉布料飞入包
 		{"d": 1.2, "pos": p_cb, "slot": 7, "fire": false, "ev": ""},               # 15 切撬棍走向交战点
 		{"d": 0.8, "pos": p_cb, "slot": -1, "fire": false, "ev": "spawn_crow"},    # 16 刷 3 只丧尸，展示怪靠近时优先战斗键
 		{"d": 2.8, "pos": p_cb, "slot": -1, "fire": true, "ev": ""},               # 17 撬棍 46 伤近战，锁最近单体+扣耐久
-
 		{"d": 1.0, "pos": Vector3(0.5, 0.0, -1.2), "slot": 9, "fire": false, "ev": "spawn_torch"},  # 18 切火把+刷新火把靶怪
 		{"d": 2.4, "pos": Vector3(0.5, 0.0, -1.2), "slot": -1, "fire": true, "ev": ""},             # 19 火把挥打点燃（灼烧 DoT 生效）
 		{"d": 1.6, "pos": Vector3(0.5, 0.0, -1.2), "slot": -1, "fire": false, "ev": ""},            # 20 停手观察持续灼烧橙字，火把耐久不再掉
-
 		{"d": 0.8, "pos": Vector3(0.5, 0.0, -1.2), "slot": 4, "fire": false, "ev": "prep_uzi"},    # 21 切 UZI（槽位 4）
 		{"d": 2.4, "pos": Vector3(0.5, 0.0, -1.2), "slot": -1, "fire": true, "ev": ""},             # 22 UZI 全自动按住右下开火连射
 		{"d": 2.4, "pos": Vector3(0.5, 0.0, -1.2), "slot": -1, "fire": false, "ev": "reload"},     # 23 点换弹键：1.62s UZI 换弹动作与进度弧
-
 		{"d": 1.2, "pos": p_cb, "slot": 7, "fire": false, "ev": "prebreak"},      # 24 切回撬棍并压残耐久到 2（红耐久条）
 		{"d": 2.8, "pos": p_cb, "slot": -1, "fire": true, "ev": ""},              # 25 命中耗尽→损坏碎裂+自动切后备柴刀
-
 		{"d": 1.7, "pos": p_cb, "slot": -1, "fire": false, "ev": "openbag"},      # 26 打开背包「工具与修理」页
 		{"d": 1.3, "pos": p_cb, "slot": -1, "fire": false, "ev": "craftcrow"},    # 27 真实点击制作「撬棍」重做满耐久
 		{"d": 1.8, "pos": p_cb, "slot": -1, "fire": false, "ev": "closebag"},     # 28 关闭背包：手持新做满耐久撬棍收尾

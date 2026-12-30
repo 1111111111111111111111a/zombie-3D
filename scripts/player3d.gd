@@ -624,9 +624,9 @@ func _start_swing(mode: String) -> void:
 			delay = dur * 0.52
 	elif mode == "mine":
 		if model != null and model.weapon_kind == "shovel":
-			# 工兵铲「挖掘」：插铲→右脚踩踏板压到底（p=0.56 命中）→撬土，单记 1.6s 才能看清踩与撬
-			dur = 1.6
-			delay = dur * 0.56
+			# 工兵铲「挖掘」：插铲→右脚踩踏板压到底（p=0.30 命中）→拔铲提到胸口高度→向右侧扬土甩出→收回，单记 1.8s
+			dur = 1.8
+			delay = dur * 0.30
 		else:
 			dur = MINE_DUR
 			delay = dur * 0.56

@@ -145,6 +145,7 @@ var attack_t := -1.0
 var attack_dur := 0.42
 var attack_mode := "slash"   # slash 战斗挥砍 / chop 横砍树 / mine 竖挖矿
 var chop_loop := false       # 砍树采集循环进行中（由 player3d 每帧设置）：循环间隙保持准备站姿、不回到笔直待机
+var _dig_toss_done := false
 var loot_active := false         # 蹲下翻找补给箱（由 main 搜刮状态每帧驱动）
 var loot_target: Node3D = null   # 翻找目标木箱（世界坐标换算手部伸入方向）
 var heal_anim_kind := ""         # 治疗动作："" / "bandage"（低头缠绕左前臂） / "food"（举罐头进食）
@@ -1618,37 +1619,40 @@ const MINE_KEYS := [
 	[1.000, MINE_READY, "s"]
 ]
 
-# 工兵铲「挖掘」关键帧（v0.49 用户口径：铲刃插到地上→右脚踩铲肩踏板压到底→脚当支点把柄往后拉撬→提起收脚）
-# 1.6s 一记（delay=0.56*dur 在脚踩到底帧）；grip/tip/edge 用地面系（Model 局部，脚下 y=0，前方 -Z）
-# 铲刃口在 weapon 局部 (0,-0.60,0)，铲肩踏板在 (0,-0.34,-0.055)；支撑左腿膝盖朝前正常屈膝下蹲（sl>=-1.25）不后蹬；fw=右脚踩踏板权重
+# 工兵铲「挖掘」关键帧（v0.50 用户口径：插铲入土→右脚踩铲肩踏板踩到底→拔铲提到胸口高度→转腰向右侧扬土甩出→收回下第二铲）
+# 1.8s 一记（1.8s 一记，delay=0.30*dur 在脚踩到底帧 p=0.30；p=0.49~0.55 提铲至胸口高度停顿；p=0.62 向右侧甩土并触发扬尘碎屑）
+# grip/tip/edge 为地面系（Model 局部，脚下 y=0、前方 -Z、右侧 +X）；铲刃在 weapon 局部 -Y（刃尖 (0,-0.60,0)），踏板在 (0,-0.32,0.06)；lgrip 已折算为 torso 局部；fw=右脚踩踏板权重
 const DIG_READY := {
-		"grip": Vector3(0.132, 0.906, -0.103), "tip": Vector3(0.080, -0.643, -0.762), "edge": Vector3(0.822, 0.475, -0.315), "lgrip": Vector3(-0.250, 0.140, -0.270), "twist": -0.140, "lean": -0.562, "roll": 0.000, "ll": 0.320, "sl": -0.800, "lr": -0.180, "sr": -0.260, "fw": 0.000, "hx": -0.120,
+		"grip": Vector3(0.190, 0.900, -0.110), "tip": Vector3(0.000, -0.639, -0.769), "edge": Vector3(0.781, 0.481, -0.400), "lgrip": Vector3(-0.250, 0.130, -0.270), "twist": -0.140, "lean": -0.560, "roll": 0.000, "ll": 0.320, "sl": -0.800, "lr": -0.180, "sr": -0.260, "fw": 0.000, "hx": 0.067,
 	}
 const DIG_KEYS := [
 	[0.000, DIG_READY, "s"],
+	[0.110, {
+		"grip": Vector3(0.180, 0.700, -0.300), "tip": Vector3(0.000, -0.973, -0.231), "edge": Vector3(0.539, -0.194, 0.819), "lgrip": Vector3(0.019, 0.152, -0.251), "twist": -0.060, "lean": -0.880, "roll": 0.000, "ll": 0.320, "sl": -0.800, "lr": -0.180, "sr": -0.260, "fw": 0.000, "hx": 0.106,
+	}, "out"],
 	[0.200, {
-		"grip": Vector3(0.193, 0.847, -0.316), "tip": Vector3(-0.022, -0.978, -0.207), "edge": Vector3(0.714, -0.160, 0.681), "lgrip": Vector3(-0.240, 0.130, -0.280), "twist": -0.080, "lean": -0.673, "roll": 0.000, "ll": 0.320, "sl": -0.800, "lr": -0.180, "sr": -0.260, "fw": 0.000, "hx": -0.120,
-	}, "out"],
+		"grip": Vector3(0.180, 0.660, -0.290), "tip": Vector3(0.000, -0.980, -0.200), "edge": Vector3(0.497, -0.174, 0.850), "lgrip": Vector3(0.026, 0.159, -0.248), "twist": -0.020, "lean": -1.060, "roll": 0.000, "ll": 0.320, "sl": -0.800, "lr": -0.180, "sr": -0.260, "fw": 0.800, "hx": 0.127,
+	}, "s"],
 	[0.300, {
-		"grip": Vector3(0.193, 0.687, -0.316), "tip": Vector3(-0.022, -0.978, -0.207), "edge": Vector3(0.714, -0.160, 0.681), "lgrip": Vector3(-0.240, 0.110, -0.270), "twist": -0.040, "lean": -1.080, "roll": 0.000, "ll": 0.320, "sl": -0.800, "lr": -0.180, "sr": -0.260, "fw": 0.150, "hx": -0.120,
-	}, "s"],
-	[0.380, {
-		"grip": Vector3(0.193, 0.687, -0.316), "tip": Vector3(-0.022, -0.978, -0.207), "edge": Vector3(0.714, -0.160, 0.681), "lgrip": Vector3(-0.240, 0.110, -0.270), "twist": -0.030, "lean": -1.080, "roll": 0.000, "ll": 0.320, "sl": -0.800, "lr": -0.180, "sr": -0.260, "fw": 0.850, "hx": -0.120,
-	}, "s"],
-	[0.480, {
-		"grip": Vector3(0.193, 0.637, -0.316), "tip": Vector3(-0.022, -0.978, -0.207), "edge": Vector3(0.714, -0.160, 0.681), "lgrip": Vector3(-0.240, 0.090, -0.260), "twist": 0.020, "lean": -1.080, "roll": 0.000, "ll": 0.320, "sl": -0.800, "lr": -0.180, "sr": -0.260, "fw": 1.000, "hx": -0.120,
-	}, "l"],
-	[0.560, {
-		"grip": Vector3(0.193, 0.567, -0.316), "tip": Vector3(-0.022, -0.978, -0.207), "edge": Vector3(0.714, -0.160, 0.681), "lgrip": Vector3(-0.240, 0.080, -0.250), "twist": 0.060, "lean": -1.080, "roll": 0.000, "ll": 0.360, "sl": -1.040, "lr": -0.180, "sr": -0.260, "fw": 1.000, "hx": -0.120,
+		"grip": Vector3(0.180, 0.590, -0.285), "tip": Vector3(0.000, -0.985, -0.170), "edge": Vector3(0.486, -0.149, 0.861), "lgrip": Vector3(0.036, 0.155, -0.249), "twist": 0.040, "lean": -1.120, "roll": 0.000, "ll": 0.360, "sl": -1.040, "lr": -0.180, "sr": -0.260, "fw": 1.000, "hx": 0.134,
 	}, "out"],
-	[0.640, {
-		"grip": Vector3(0.193, 0.747, -0.256), "tip": Vector3(-0.022, -0.978, -0.207), "edge": Vector3(0.714, -0.160, 0.681), "lgrip": Vector3(-0.240, 0.100, -0.250), "twist": 0.040, "lean": -0.673, "roll": 0.000, "ll": 0.320, "sl": -0.800, "lr": -0.180, "sr": -0.260, "fw": 1.000, "hx": -0.120,
-	}, "l"],
-	[0.740, {
-		"grip": Vector3(0.180, 0.880, -0.160), "tip": Vector3(0.000, -0.866, -0.500), "edge": Vector3(0.996, -0.047, 0.081), "lgrip": Vector3(-0.250, 0.130, -0.260), "twist": -0.060, "lean": -0.562, "roll": 0.000, "ll": 0.360, "sl": -0.800, "lr": -0.180, "sr": -0.260, "fw": 0.880, "hx": -0.120,
+	[0.400, {
+		"grip": Vector3(0.260, 0.980, -0.380), "tip": Vector3(0.651, -0.451, -0.611), "edge": Vector3(0.719, 0.625, 0.305), "lgrip": Vector3(0.144, 0.290, -0.182), "twist": -0.100, "lean": -0.620, "roll": 0.000, "ll": 0.320, "sl": -0.800, "lr": -0.180, "sr": -0.260, "fw": 0.000, "hx": 0.074,
+	}, "out"],
+	[0.490, {
+		"grip": Vector3(0.280, 1.230, -0.360), "tip": Vector3(0.940, 0.020, -0.340), "edge": Vector3(0.145, 0.880, 0.452), "lgrip": Vector3(0.078, 0.378, -0.268), "twist": -0.240, "lean": -0.220, "roll": 0.000, "ll": 0.300, "sl": -0.740, "lr": -0.180, "sr": -0.260, "fw": 0.000, "hx": 0.026,
 	}, "s"],
-	[0.880, {
-		"grip": Vector3(0.204, 0.886, -0.101), "tip": Vector3(-0.040, -0.643, -0.765), "edge": Vector3(0.733, 0.502, -0.460), "lgrip": Vector3(-0.250, 0.140, -0.270), "twist": -0.140, "lean": -0.562, "roll": 0.000, "ll": 0.360, "sl": -0.800, "lr": -0.180, "sr": -0.260, "fw": 0.080, "hx": -0.120,
+	[0.550, {
+		"grip": Vector3(0.340, 1.250, -0.300), "tip": Vector3(0.965, 0.020, -0.261), "edge": Vector3(0.105, 0.884, 0.455), "lgrip": Vector3(0.057, 0.399, -0.259), "twist": -0.440, "lean": -0.200, "roll": -0.060, "ll": 0.320, "sl": -0.780, "lr": -0.180, "sr": -0.260, "fw": 0.000, "hx": 0.024,
+	}, "l"],
+	[0.620, {
+		"grip": Vector3(0.460, 1.150, -0.280), "tip": Vector3(0.883, -0.341, -0.321), "edge": Vector3(0.348, 0.019, 0.937), "lgrip": Vector3(-0.001, 0.392, -0.332), "twist": -0.820, "lean": -0.240, "roll": -0.160, "ll": 0.340, "sl": -0.860, "lr": -0.180, "sr": -0.260, "fw": 0.000, "hx": 0.029,
+	}, "out"],
+	[0.710, {
+		"grip": Vector3(0.400, 1.000, -0.220), "tip": Vector3(0.880, -0.440, -0.180), "edge": Vector3(0.306, 0.234, 0.923), "lgrip": Vector3(-0.081, 0.216, -0.279), "twist": -0.860, "lean": -0.300, "roll": -0.180, "ll": 0.340, "sl": -0.840, "lr": -0.180, "sr": -0.260, "fw": 0.000, "hx": 0.036,
+	}, "s"],
+	[0.850, {
+		"grip": Vector3(0.220, 0.920, -0.220), "tip": Vector3(0.040, -0.721, -0.691), "edge": Vector3(0.985, 0.143, -0.092), "lgrip": Vector3(-0.163, 0.139, -0.236), "twist": -0.200, "lean": -0.480, "roll": 0.000, "ll": 0.320, "sl": -0.800, "lr": -0.180, "sr": -0.260, "fw": 0.000, "hx": 0.058,
 	}, "s"],
 	[1.000, DIG_READY, "s"]
 ]
@@ -2026,6 +2030,20 @@ func _leg_ik_to(leg: Node3D, shin: Node3D, t_vis: Vector3, w: float) -> void:
 	shin.rotation.x = lerpf(shin.rotation.x, -beta, w)
 
 # 工兵铲「挖掘」专用姿态：右手插铲/压柄，右脚踩铲肩踏板（fw=1 时脚踝锁在踏板上方随铲运动）后撬起
+# 工兵铲扬土瞬间：从铲头装载位置向角色右侧（Model +X）斜上方抛出一串泥土碎块弧线
+func _emit_shovel_toss_fx() -> void:
+	if weapon == null:
+		return
+	var fx_par := get_parent() as Node3D
+	if fx_par == null:
+		return
+	weapon.force_update_transform()
+	var blade_w := weapon.to_global(Vector3(0.0, -0.46, 0.0))
+	var gb := global_transform.basis
+	var side_dir := (gb.x * 0.88 - gb.z * 0.16 + Vector3(0.0, 0.38, 0.0)).normalized()
+	FX3D.burst(fx_par, blade_w, Color(0.46, 0.35, 0.21), 30, 5.2, 0.06, 0.75, -9.8, side_dir, 26.0)
+	FX3D.burst(fx_par, blade_w, Color(0.33, 0.26, 0.17), 16, 3.8, 0.042, 0.6, -10.5, side_dir, 34.0)
+
 func _apply_shovel_dig_pose(ps: Dictionary, two_w: float) -> void:
 	var bw := clampf(two_w, 0.0, 1.0)
 	var ground_node := root_visual.get_parent() as Node3D
@@ -4970,6 +4988,11 @@ func _process(delta: float) -> void:
 			var wm := 1.0 if chop_loop else _twohand_weight(p)
 			_act_w = move_toward(_act_w, wm, delta / 0.12)
 			if weapon_kind == "shovel":
+				if p < 0.30:
+					_dig_toss_done = false
+				elif p >= 0.62 and not _dig_toss_done:
+					_dig_toss_done = true
+					_emit_shovel_toss_fx()
 				_apply_shovel_dig_pose(_sample_keys(DIG_KEYS, p), _act_w)
 			else:
 				_apply_action_pose(_sample_keys(MINE_KEYS, p), _act_w)

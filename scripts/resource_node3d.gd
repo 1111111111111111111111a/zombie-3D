@@ -1,19 +1,19 @@
 class_name ResourceNode3D
 extends Node3D
 ## 3D 可采集物（v0.15 采集框架）：
-##   树：砍 3 下（每下 0.8s，重、慢、有累积感）→ 树冠抖 + 木屑/落叶 + 闷响 + 砍痕累积 → 第 3 下倾倒 →
-##       0.5s 后碎裂掉 2~3 个木材（弹出落地 → 飞向角色拾取）+ 树桩留 3s 后消失 → 刷新倒计时重生。
-##   石头：挖 4 下（每下 0.6s，脆、快、有敲击感）→ 碎石 + 火星 + 金属脆响 + 裂纹累积 → 第 4 下崩裂掉 1~2 个石头
+##   树：固定砍中 5 刀才倒（只计武器命中次数，与伤害/效率无关）→ 树冠抖 + 木屑/落叶 + 闷响 + 砍痕逐刀累积、第 4 刀前倾欲倒 →
+##       第 5 刀慢起加速倾倒 1.35s → 落地扬尘 0.6s 后碎裂掉 2~3 个木材（弹出落地 → 飞向角色拾取）+ 树桩留 3s 后消失 → 刷新倒计时重生。
+##   石头：固定挖中 5 下才碎（只计武器命中次数，与伤害/效率无关）→ 碎石 + 火星 + 金属脆响 + 裂纹逐下累积 → 第 5 下崩裂掉 1~2 个石头
 ##       （15% 概率伴生 1 个稀有矿）→ 消失 → 刷新倒计时重生。
 ## 进度：目标头顶进度条；被中断（移动/受击）时进度保留 50%（砍痕/裂纹也回退到对应数量）。
 
 signal collected(kind: String, amount: int, pos: Vector3)
 signal impact(pos: Vector3, strength: float)
 
-const HITS_TREE := 3
-const HITS_ROCK := 4
-const FALL_TIME := 0.55
-const SHATTER_DELAY := 0.5
+const HITS_TREE := 5
+const HITS_ROCK := 5
+const FALL_TIME := 1.35
+const SHATTER_DELAY := 0.6
 const STUMP_TIME := 3.0
 const RESPAWN_TREE := 26.0
 const RESPAWN_ROCK := 24.0
@@ -49,6 +49,7 @@ var _mats: Array = []
 var _rng := RandomNumberGenerator.new()
 var _t := 0.0
 var _shake := 1.0
+var _hit_yaw := 0.0
 var _dead_t := 0.0
 var _fall_yaw := 0.0
 var _opacity := 1.0
@@ -331,8 +332,12 @@ func _update_bar() -> void:
 func soften_progress() -> void:
 	if dead or eff_hits <= 0.01:
 		return
-	eff_hits *= 0.5
-	hits = int(floor(eff_hits + 0.001))
+	if kind == "hemp":
+		eff_hits *= 0.5
+		hits = int(floor(eff_hits + 0.001))
+	else:
+		hits = int(floor(float(hits) * 0.5))
+		eff_hits = float(hits)
 	while _marks.size() > hits * _marks_per_hit():
 		var m: Node3D = _marks.pop_back()
 		if is_instance_valid(m):
@@ -420,17 +425,23 @@ func _play(name_: String, pitch_lo: float = 0.94, pitch_hi: float = 1.06, second
 	pl.play()
 
 
-# —— 被砍/被挖/被采一下：power 为本工具对该资源的效率进度（默认 1.0 保持旧行为）；返回是否已枯竭 ——
+# —— 被砍/被挖/被采一下：返回是否已枯竭。树/矿固定 hits+1 次（严格按武器命中次数，不看伤害与 power 效率）；仅麻丛用 power 进度 ——
 func hit(dir: Vector3, power: float = 1.0) -> bool:
 	if dead:
 		return false
-	eff_hits += maxf(0.05, power)
-	hits = int(floor(eff_hits + 0.001))
-	_shake = 1.0
+	if kind == "hemp":
+		eff_hits += maxf(0.05, power)
+		hits = int(floor(eff_hits + 0.001))
+	else:
+		# 树/矿固定按武器命中次数计：每打中一下 +1 次，不看武器伤害或效率系数，满 5 下才枯竭
+		hits += 1
+		eff_hits = float(hits)
+	_shake = 0.85 + 0.2 * clampf(float(hits) / float(maxi(1, max_hp)), 0.0, 1.0)
 	var d := Vector3(dir.x, 0.0, dir.z)
 	if d.length() < 0.01:
 		d = Vector3(0.0, 0.0, -1.0)
 	d = d.normalized()
+	_hit_yaw = atan2(d.x, d.z)
 	var ld := (_pivot.global_transform.basis.inverse() * d).normalized()
 	if kind != "hemp":
 		while _marks.size() < hits * _marks_per_hit():
@@ -594,7 +605,8 @@ func _process(delta: float) -> void:
 		elif kind == "tree":
 			if not _did_fall:
 				var p := clampf(_dead_t / FALL_TIME, 0.0, 1.0)
-				var e := 1.0 - pow(1.0 - p, 2.0)
+				# 前段慢慢歪倒、后段受重力加速砸地，中段带轻微吱呀颤动，倒下过程完整可读
+				var e := clampf(pow(p, 2.2) + sin(p * PI * 5.0) * 0.025 * (1.0 - p), 0.0, 1.0)
 				_pivot.rotation = Vector3(1.48 * e, _fall_yaw, 0.0)
 				if _dead_t >= FALL_TIME:
 					_did_fall = true
@@ -633,3 +645,9 @@ func _process(delta: float) -> void:
 		_shake = maxf(0.0, _shake - delta * 4.2)
 		_pivot.rotation.z = sin(_t * 43.0) * 0.055 * _shake
 		_pivot.rotation.x = sin(_t * 37.0 + 0.8) * 0.04 * _shake
+		# 树在倒数第 1~2 刀后（>=3.5 刀进度）开始明显前倾欲倒，回退进度时前倾也随之消退
+		if kind == "tree":
+			var pre_lean := smoothstep(float(max_hp) - 1.5, float(max_hp) - 0.15, eff_hits) * 0.11
+			if pre_lean > 0.001:
+				_pivot.rotation.y = _hit_yaw
+				_pivot.rotation.x += pre_lean
