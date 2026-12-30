@@ -43,6 +43,7 @@ var _uzi_flash: Node3D
 var _uzi_bolt_node: Node3D
 var _uzi_bolt_base := Vector3.ZERO
 var _torch_flame_node: Node3D
+var _torch_tongues: Array = []
 var _torch_light: OmniLight3D
 var _all_tool_nodes: Array = []
 
@@ -2381,11 +2382,15 @@ func _apply_right_hand_ik(ps: Dictionary, w: float, gkey: String = "grip", tkey:
 	arm_r.basis = Basis(q_idle.slerp(Quaternion(br), w))
 	fore_r.rotation.x = lerpf(float(POSE_IDLE["fr"]), frr, w)
 	if weapon != null:
-		weapon.basis = Basis(Quaternion(Basis.from_euler(Vector3(hold_theta, 0.0, 0.0), EULER_ORDER_ZYX)).slerp(Quaternion(wb), w))
+		# 火把与刀不同：待机基准本身就是斜举火把（火焰朝上/前外），所以挥砍首尾只与斜举基准插值，不会往地面垂
+		var q_hold := Quaternion(Basis.from_euler(Vector3(hold_theta, 0.0, 0.0), EULER_ORDER_ZYX))
+		if weapon_kind == "torch":
+			q_hold = Quaternion(_torch_idle_local_basis())
+		weapon.basis = Basis(q_hold.slerp(Quaternion(wb), w)).orthonormalized()
 
 
 # 工具专用双手采集 IK：按「手到柄头方向 tip + 刃口/镐尖朝向 edge」在躯干局部系构造目标基向量，再折算回 weapon 父节点局部系（防二次旋转）
-# 石斧刃口/石镐主尖/撬棍弯钩均在 weapon 局部 +Z、柄头在局部 -Y；工兵铲宽面法线沿局部 +X；火把火焰端在局部 +Y
+# 石斧刃口/石镐主尖/柴刀刀尖均在 weapon 局部 -Y、工兵铲宽铲刃也在 -Y；火把为木棒模型粗头（火焰端）同样在局部 -Y
 func _arm_ik_exact(shoulder: Vector3, wrist_target: Vector3, side: float) -> Array:
 	# 与 _twohand_ik 同构，但第二段用真实腕点长度 0.262（而非含手长的 0.312），保证 weapon 原点精确落在目标握点
 	var l1 := 0.27
@@ -2423,14 +2428,14 @@ func _apply_gather_ik(ps: Dictionary, w: float) -> void:
 	if weapon == null:
 		return
 	# 先构造躯干局部系下的 weapon 目标基向量
-	# 火把火焰端在 weapon 局部 +Y 取 +tip；斧/镐/工兵铲刃口均在 -Y（工兵铲 +Y 为 D 字柄尾）取 -tip
-	var by := tip if weapon_kind == "torch" else -tip
+	# 斧/镐/工兵铲/火把棒头均在 weapon 局部 -Y（柄尾/D柄在 +Y），统一取 by = -tip 使棒头/刃口朝 tip 方向外伸
+	var by := -tip
 	var wb_t: Basis
 	if weapon_kind == "shovel":
 		var bx_s := (edge - by * edge.dot(by)).normalized()
 		wb_t = Basis(bx_s, by, bx_s.cross(by))
 	else:
-		var bz := edge if weapon_kind != "torch" else -edge
+		var bz := edge
 		bz = (bz - by * bz.dot(by)).normalized()
 		wb_t = Basis(by.cross(bz), by, bz)
 	# 折算成 weapon 父节点局部矩阵：weapon 在躯干系朝向 = B_parent_torso * weapon.basis
@@ -2742,6 +2747,52 @@ func _attach_glb_clean(path: String, parent: Node3D, pos: Vector3, rot_deg: Vect
 	inst.rotation_degrees = rot_deg
 	return inst
 
+# 火把布缠圆筒（沿 torch/棒身局部 Y 轴）
+func _torch_wrap_cyl(parent: Node3D, r_top: float, r_bot: float, h: float, pos: Vector3, col: Color) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = r_top
+	cm.bottom_radius = r_bot
+	cm.height = h
+	cm.radial_segments = 12
+	cm.rings = 1
+	mi.mesh = cm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = col
+	mat.roughness = 0.95
+	mi.material_override = mat
+	parent.add_child(mi)
+	mi.position = pos
+	return mi
+
+# 单根火苗锥体：圆锥尖端朝 tip_dir（默认沿 -Y 向外燃烧），使用无光照自发光亮色材质保证日光下也鲜亮
+func _torch_flame_tongue(parent: Node3D, base_pos: Vector3, tip_dir: Vector3, h: float, r_base: float, col: Color, phase: float) -> void:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.002
+	cm.bottom_radius = r_base
+	cm.height = h
+	cm.radial_segments = 8
+	cm.rings = 1
+	mi.mesh = cm
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = col
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	var ya := tip_dir.normalized()
+	var ref := Vector3(0.0, 0.0, 1.0)
+	if absf(ya.dot(ref)) > 0.95:
+		ref = Vector3(1.0, 0.0, 0.0)
+	var xa := ref.cross(ya).normalized()
+	var za := xa.cross(ya).normalized()
+	mi.basis = Basis(xa, ya, za).orthonormalized()
+	var pos0 := base_pos + ya * (h * 0.42)
+	mi.position = pos0
+	_torch_tongues.append({"n": mi, "pos": pos0, "ya": ya, "phase": phase})
+
 func _build_b_melee_and_uzi() -> void:
 	# 刃口统一口径：weapon +Y 顺柄向上、weapon +Z 为劈入/刃口方向、weapon X 为刀面（斧面/铲面）法线，与柴刀一致
 	# 撬棍弯钩在 GLB -Z 端 → 转 180° 使弯钩朝 weapon +Z 劈砍侧
@@ -2755,20 +2806,40 @@ func _build_b_melee_and_uzi() -> void:
 	_attach_glb_clean("res://assets/models/stone_axe_v035.glb", stone_axe_node, Vector3(0.0, -0.04, 0.0), Vector3(0.0, 180.0, 0.0))
 	stone_pickaxe_node = _node(weapon, Vector3.ZERO)
 	_attach_glb_clean("res://assets/models/stone_pickaxe_v035.glb", stone_pickaxe_node, Vector3(0.0, -0.04, 0.0), Vector3(0.0, 180.0, 0.0))
-	# 火把：内层 rot_x=180 翻转使火焰（GLB y=-0.61..-0.40）朝 +Y 朝上燃烧；内层 pos.y=0.04 让木柄下端露出拳底约 13cm、火焰中心落在 y≈+0.54
+	# 火把（v0.51 重做）：直接用美术木棒模型 wooden_club_v035.glb 当棒身（粗头在 GLB -Y、握把 y≈0 对齐拳心），
+	# 与柴刀同一套 weapon -Y=棒头朝外约定——平时斜举、挥砍 slash、采集 chop 火焰都只在棒头外侧，绝不会烧进肚子。
+	# 粗头上缠焦油布条，火焰簇生在布缠木棒头尖端之外（torch 局部 y=-0.54 起往 -Y 烧到约 -0.94）
 	torch_node = _node(weapon, Vector3.ZERO)
-	_attach_glb_clean("res://assets/models/torch_v035.glb", torch_node, Vector3(0.0, 0.04, 0.0), Vector3(180.0, 0.0, 0.0))
-	# GLB 自带雕塑火焰（外层亮橙 surf7 + 内芯亮黄 surf8），隐藏额外椭球避免双火苗错位；只保留暖色照明随火苗跳动
-	_torch_flame_node = _node(torch_node, Vector3(0.0, 0.54, 0.0))
-	_smooth(_torch_flame_node, ModelKit.ellipsoid(0.05, 0.09, 0.05, Vector3.ZERO, 6, 10), Color(1.0, 0.55, 0.14))
-	_torch_flame_node.visible = false
+	_attach_glb_clean("res://assets/models/wooden_club_v035.glb", torch_node, Vector3(0.0, -0.02, 0.0), Vector3.ZERO)
+	_torch_wrap_cyl(torch_node, 0.062, 0.072, 0.19, Vector3(0.0, -0.44, 0.0), Color(0.23, 0.16, 0.10))       # 浸油焦布主缠层
+	_torch_wrap_cyl(torch_node, 0.068, 0.068, 0.032, Vector3(0.0, -0.355, 0.0), Color(0.36, 0.27, 0.18))      # 下扎布箍
+	_torch_wrap_cyl(torch_node, 0.075, 0.071, 0.036, Vector3(0.0, -0.525, 0.0), Color(0.14, 0.10, 0.07))      # 上圈烧焦布边
+	# 斜向缠布压条两道，破掉圆筒感
+	var band_a := _torch_wrap_cyl(torch_node, 0.066, 0.067, 0.030, Vector3(0.0, -0.415, 0.0), Color(0.32, 0.23, 0.15))
+	band_a.rotation = Vector3(0.12, 0.0, 0.08)
+	var band_b := _torch_wrap_cyl(torch_node, 0.071, 0.071, 0.028, Vector3(0.0, -0.478, 0.0), Color(0.29, 0.21, 0.13))
+	band_b.rotation = Vector3(-0.10, 0.0, -0.07)
+	# 火苗根节点放在木棒粗头顶端处（torch 局部 y=-0.54），所有火苗沿局部 -Y 向外延伸
+	_torch_flame_node = _node(torch_node, Vector3(0.0, -0.54, 0.0))
+	_torch_tongues.clear()
+	# 内芯白黄亮心
+	_torch_flame_tongue(_torch_flame_node, Vector3(0.0, 0.02, 0.0), Vector3(0.0, -1.0, 0.0), 0.25, 0.066, Color(1.0, 0.93, 0.50), 0.0)
+	# 金黄中层三舌
+	_torch_flame_tongue(_torch_flame_node, Vector3(0.018, 0.0, 0.0), Vector3(0.12, -1.0, 0.06), 0.33, 0.055, Color(1.0, 0.72, 0.14), 1.3)
+	_torch_flame_tongue(_torch_flame_node, Vector3(-0.016, 0.0, 0.015), Vector3(-0.10, -1.0, 0.10), 0.31, 0.052, Color(1.0, 0.68, 0.10), 2.7)
+	_torch_flame_tongue(_torch_flame_node, Vector3(0.0, 0.0, -0.018), Vector3(0.04, -1.0, -0.12), 0.35, 0.052, Color(1.0, 0.76, 0.18), 4.1)
+	# 亮橙外焰四舌（更长、向外微倾舔火，尖端伸出木棒头端约 20cm）
+	_torch_flame_tongue(_torch_flame_node, Vector3(0.042, -0.02, 0.0), Vector3(0.24, -1.0, 0.05), 0.37, 0.046, Color(1.0, 0.40, 0.06), 0.7)
+	_torch_flame_tongue(_torch_flame_node, Vector3(-0.042, -0.02, 0.0), Vector3(-0.24, -1.0, -0.04), 0.39, 0.046, Color(1.0, 0.36, 0.05), 2.1)
+	_torch_flame_tongue(_torch_flame_node, Vector3(0.0, -0.02, 0.042), Vector3(0.05, -1.0, 0.24), 0.36, 0.045, Color(1.0, 0.45, 0.07), 3.6)
+	_torch_flame_tongue(_torch_flame_node, Vector3(0.0, -0.02, -0.042), Vector3(-0.05, -1.0, -0.24), 0.38, 0.045, Color(1.0, 0.38, 0.05), 5.0)
 	_torch_light = OmniLight3D.new()
-	_torch_light.light_color = Color(1.0, 0.68, 0.32)
-	_torch_light.light_energy = 1.5
-	_torch_light.omni_range = 7.5
-	_torch_light.omni_attenuation = 1.3
+	_torch_light.light_color = Color(1.0, 0.66, 0.28)
+	_torch_light.light_energy = 1.8
+	_torch_light.omni_range = 8.5
+	_torch_light.omni_attenuation = 1.2
 	_torch_light.shadow_enabled = false
-	_torch_light.position = Vector3(0.0, 0.54, 0.0)
+	_torch_light.position = Vector3(0.0, -0.64, 0.0)
 	torch_node.add_child(_torch_light)
 
 	# 乌兹冲锋枪：GLB 中心轴 x≈+0.017，主握把中心约在 (0.017, -0.03, -0.015)，枪口沿 -Z 在 y≈0.085
@@ -3286,10 +3357,16 @@ func _update_gun_fx(delta: float) -> void:
 			(tn as Node3D).position = Vector3(0.02 * _switch_dip, -0.07 * _switch_dip, 0.03 * _switch_dip)
 			(tn as Node3D).rotation = Vector3(0.5 * _switch_dip, 0.0, -0.2 * _switch_dip)
 	if _torch_flame_node != null:
-		var fl := 1.0 + 0.18 * sin(_t * 23.0) + 0.10 * sin(_t * 37.0 + 1.1)
-		_torch_flame_node.scale = Vector3(1.0 + 0.10 * sin(_t * 19.0), fl, 1.0 + 0.10 * cos(_t * 29.0))
+		_torch_flame_node.rotation = Vector3(0.06 * sin(_t * 17.0), 0.0, 0.08 * sin(_t * 13.0))
+		for tg in _torch_tongues:
+			var tn: MeshInstance3D = tg["n"]
+			if is_instance_valid(tn):
+				var ph: float = tg["phase"]
+				var sy := 1.0 + 0.20 * sin(_t * 24.0 + ph) + 0.10 * sin(_t * 39.0 + ph * 1.7)
+				var sxz := 1.0 + 0.14 * sin(_t * 19.0 + ph * 2.3)
+				tn.scale = Vector3(sxz, maxf(0.55, sy), sxz)
 	if _torch_light != null:
-		_torch_light.light_energy = 1.45 + 0.22 * sin(_t * 21.0)
+		_torch_light.light_energy = 1.75 + 0.28 * sin(_t * 21.0) + 0.12 * sin(_t * 33.0)
 	# 落地的弹匣：重力下落 + 触地轻弹一下 + 超时回收
 	for i in range(_dropped_mags.size() - 1, -1, -1):
 		var dm: Dictionary = _dropped_mags[i]
@@ -4947,7 +5024,10 @@ func _process(delta: float) -> void:
 	shin_l.rotation.x = shin_l_x
 	shin_r.rotation.x = shin_r_x
 	if weapon != null:
-		weapon.rotation = weapon_rot
+		if weapon_kind == "torch":
+			weapon.basis = _torch_idle_local_basis()
+		else:
+			weapon.rotation = weapon_rot
 
 	_update_hair(delta)
 	# 身体起伏 + 呼吸 + 转身内倾（不转时回正）
@@ -5116,6 +5196,25 @@ func _process(delta: float) -> void:
 		_om_hist[1] = _om_hist[0]
 		_om_hist[0] = turn_omega
 
+
+# 火把待机/走跑握姿（v0.51）：像火把一样斜举在身前右外侧上方，棒头火焰端在 weapon -Y。
+# 站立仰角约 52°、跑动前压约 40°，火焰远离地面也远离肚子/脸；非战斗姿态与挥砍首尾混合共用同一基准。
+func _torch_idle_local_basis() -> Basis:
+	var rk := clampf(run_ratio, 0.0, 1.0)
+	var el := deg_to_rad(lerpf(52.0, 40.0, rk)) + 0.035 * sin(_t * 3.3)
+	var char_fwd: Vector3 = -root_visual.global_transform.basis.z
+	var char_right: Vector3 = root_visual.global_transform.basis.x
+	var dir_w: Vector3 = (char_fwd.normalized() * cos(el) + Vector3.UP * sin(el) + char_right.normalized() * 0.28).normalized()
+	var hand_basis: Basis = fore_r.global_transform.basis   # hand_r 相对 fore_r 局部零旋转
+	var dir_h: Vector3 = (hand_basis.inverse() * dir_w).normalized()
+	var yb: Vector3 = -dir_h                                # weapon 局部 -Y = 棒头火焰端
+	var xr: Vector3 = (hand_basis.inverse() * char_right.normalized()).normalized()
+	var xb: Vector3 = xr - yb * xr.dot(yb)
+	if xb.length_squared() < 0.0001:
+		xb = yb.cross(Vector3(0.0, 0.0, 1.0))
+	xb = xb.normalized()
+	var zb := xb.cross(yb).normalized()
+	return Basis(xb, yb, zb).orthonormalized()
 
 # ———————— 生存动作补充：蹲下翻找补给箱 + 低头缠绕绷带 + 吃罐头（整身快照插值，进出无跳变） ————————
 func _snap_pose() -> Array:

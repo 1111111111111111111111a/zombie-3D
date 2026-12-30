@@ -2854,7 +2854,7 @@ func _setup_toolb() -> void:
 		{"d": 0.8, "pos": p_cb, "slot": -1, "fire": false, "ev": "spawn_crow"},    # 16 刷 3 只丧尸，展示怪靠近时优先战斗键
 		{"d": 2.8, "pos": p_cb, "slot": -1, "fire": true, "ev": ""},               # 17 撬棍 46 伤近战，锁最近单体+扣耐久
 		{"d": 1.0, "pos": Vector3(0.5, 0.0, -1.2), "slot": 9, "fire": false, "ev": "spawn_torch"},  # 18 切火把+刷新火把靶怪
-		{"d": 2.4, "pos": Vector3(0.5, 0.0, -1.2), "slot": -1, "fire": true, "ev": ""},             # 19 火把挥打点燃（灼烧 DoT 生效）
+		{"d": 3.3, "pos": Vector3(0.5, 0.0, -1.2), "slot": -1, "fire": true, "ev": ""},             # 19 火把挥打点燃（灼烧 DoT 生效，展示约4棒）
 		{"d": 1.6, "pos": Vector3(0.5, 0.0, -1.2), "slot": -1, "fire": false, "ev": ""},            # 20 停手观察持续灼烧橙字，火把耐久不再掉
 		{"d": 0.8, "pos": Vector3(0.5, 0.0, -1.2), "slot": 4, "fire": false, "ev": "prep_uzi"},    # 21 切 UZI（槽位 4）
 		{"d": 2.4, "pos": Vector3(0.5, 0.0, -1.2), "slot": -1, "fire": true, "ev": ""},             # 22 UZI 全自动按住右下开火连射
