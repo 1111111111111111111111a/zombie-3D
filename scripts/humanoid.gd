@@ -4586,7 +4586,7 @@ func _pose_loot_rummage() -> void:
 	# 深蹲俯身扑在箱口上（臀部不前坐太后，方便双手探进箱内），双脚踩实，低头盯着箱内
 	var q_id := Quaternion.IDENTITY
 	root_visual.rotation = Vector3.ZERO
-	var ph := fposmod(_loot_t / 0.68, 1.0)
+	var ph := fposmod(_loot_t / 0.85, 1.0)
 
 	# 先在模型空间计算箱子内部位置（无目标时取正前方默认点），按距离决定躯干前倾深度
 	var c_m := Vector3(0.0, 0.46, -0.86)
@@ -4680,7 +4680,7 @@ func _pose_bandage_wrap() -> void:
 		foot_r.rotation = Vector3.ZERO
 
 	var prog := clampf(heal_anim_progress, 0.0, 1.0)
-	var a := prog * TAU * 3.4    # 读条全程正好缠约 3.4 圈，进度快圈数也快
+	var a := prog * TAU * 4.0    # 3s 读条全程缠 4 圈（约 0.75s 一圈），节奏均匀不赶
 
 	# 左臂前臂伸在身前略偏中线（掌心略朝上）
 	var l_target := Vector3(-0.06, 0.14, -0.38)
@@ -4723,7 +4723,7 @@ func _pose_eat_food() -> void:
 	if foot_r != null:
 		foot_r.rotation = Vector3.ZERO
 	# 左手举罐头往嘴边送，右手托罐头侧面辅助，头微低就口咬
-	var bite := pow(0.5 + 0.5 * sin(_heal_time * TAU * 2.8), 1.6)
+	var bite := pow(0.5 + 0.5 * sin(_heal_time * TAU * 1.1), 1.6)
 	var l_t := Vector3(-0.07, lerpf(0.27, 0.52, bite), lerpf(-0.33, -0.25, bite))
 	var r_t := l_t + Vector3(0.10, -0.03, 0.02)
 	var rl := _twohand_ik(arm_l.position, l_t, -1.0)

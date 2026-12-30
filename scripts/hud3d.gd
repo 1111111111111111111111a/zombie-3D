@@ -766,7 +766,7 @@ func _draw_bag_panel(c: Control) -> void:
 	_draw_outlined(c, Vector2(cr.position.x, cr.position.y + 29.0), "关闭", 20, Color(1.0, 0.86, 0.62), HORIZONTAL_ALIGNMENT_CENTER, cr.size.x, 4)
 
 	c.draw_string(font, pr.position + Vector2(28.0, 82.0), "随身物品（绷带 / 罐头点下方按钮使用）", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.86, 0.84, 0.76))
-	var sub_notes := ["读条 1.5s · 回血 +40", "读条 1.0s · 回血 +25", "材料：布料×2 制作绷带", "材料：零件合成各类子弹", "砍树获得", "挖矿获得"]
+	var sub_notes := ["读条 3.0s · 回血 +40", "读条 2.4s · 回血 +25", "材料：布料×2 制作绷带", "材料：零件合成各类子弹", "砍树获得", "挖矿获得"]
 	for i in BAG_ITEM_ORDER.size():
 		var k: String = BAG_ITEM_ORDER[i]
 		var r := _bag_card_rect(i)
@@ -810,4 +810,4 @@ func _draw_bag_panel(c: Control) -> void:
 		if _flash.has("craft_" + String(rec["id"])):
 			c.draw_rect(rr.grow(2.0), Color(0.45, 1.0, 0.55, 0.35), false, 3.0)
 
-	_draw_outlined(c, pr.position + Vector2(28.0, pr.size.y - 18.0), "来源：击杀丧尸掉落物资 · 走近地面发光补给木箱 1.3s 自动搜刮（附带弹药补给）", 16, Color(0.86, 0.84, 0.74), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+	_draw_outlined(c, pr.position + Vector2(28.0, pr.size.y - 18.0), "来源：击杀丧尸掉落物资 · 走近地面发光补给木箱 3.2s 自动搜刮（附带弹药补给）", 16, Color(0.86, 0.84, 0.74), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)

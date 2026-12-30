@@ -74,9 +74,9 @@ var inv := {"wood": 0, "stone": 0, "crystal": 0, "cloth": 2, "parts": 3, "bandag
 # —— 生存物资：回血/进食读条与就地制作（A 方案）——
 signal healed(amount: float, kind: String)
 signal crafted(rid: String)
-const BANDAGE_DUR := 1.5
+const BANDAGE_DUR := 3.0
 const BANDAGE_HEAL := 40.0
-const FOOD_DUR := 1.0
+const FOOD_DUR := 2.4
 const FOOD_HEAL := 25.0
 const ITEM_NAMES := {"bandage": "绷带", "food": "罐头", "cloth": "布料", "parts": "零件", "wood": "木材", "stone": "石头"}
 const CRAFT_RECIPES := [

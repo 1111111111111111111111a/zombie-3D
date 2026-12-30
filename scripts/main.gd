@@ -2522,7 +2522,7 @@ func _update_survival(delta: float) -> void:
 			if not cr.lid_open:
 				cr.open_lid()
 				_play_surv_sfx("crate", -7.0)
-			cr.set_search_progress(float(cr.search_p) + delta / 1.3)
+			cr.set_search_progress(float(cr.search_p) + delta / 3.2)
 		else:
 			cr.set_search_progress(maxf(0.0, float(cr.search_p) - delta * (1.2 if not rummaging else 0.4)))
 	if player.model != null:
@@ -2585,20 +2585,19 @@ func _run_survival(delta: float) -> void:
 		hud._touch_down(0, hud._fire_c())
 	if _sv_once("wave_extra", t >= 2.2):
 		_spawn_mob_ring([150.0], 2.4, false)
-	if _sv_once("fire_off", t >= 6.55):
+	if _sv_once("fire_off", t >= 5.55):
 		hud._touch_up(0)
-		# 清掉残余目标，留出干净包扎窗口
 		for z in get_tree().get_nodes_in_group("zombies"):
 			if not z.dead:
 				z.queue_free()
 
-	if _sv_once("bandage_btn", t >= 7.15):
+	if _sv_once("bandage_btn", t >= 6.25):
 		hud._touch_down(1, hud._bandage_c())
 		hud._touch_up(1)
-		hud.show_toast("快捷绷带：1.5s 读条回血（移动/受击会中断）")
+		hud.show_toast("快捷绷带：3.0s 低头缠绕左前臂回血（移动/受击会中断）")
 
-	# 阶段3：真实左摇杆推往最近补给箱（3.4, -2.8），靠近后松开停步自动搜刮
-	if t >= 9.35 and t < 13.2:
+	# 阶段3：真实左摇杆推往补给箱（3.4, -2.8），靠近停稳后自动蹲下开盖翻找 3.2s
+	if t >= 10.7 and t < 17.4:
 		if hud._joy_id != 2:
 			hud._touch_down(2, hud._joy_c())
 		var cp: Vector3 = _crates[0].global_position
@@ -2609,31 +2608,31 @@ func _run_survival(delta: float) -> void:
 			hud._update_joy_vec(hud._joy_c() + dir2 * 50.0)
 		else:
 			hud._update_joy_vec(hud._joy_c())
-	if _sv_once("joy_up", t >= 13.2):
+	if _sv_once("joy_up", t >= 17.4):
 		hud._touch_up(2)
 
-	if _sv_once("bite_wave", t >= 13.25):
+	if _sv_once("bite_wave", t >= 17.6):
 		_spawn_mob_ring([40.0, 220.0], 2.0, true)
-		hud.show_toast("再受点伤，打开背包使用罐头并手搓物资")
-	if _sv_once("bag_open", t >= 13.8):
+		hud.show_toast("再受点伤，打开背包制作物资并吃罐头")
+	if _sv_once("bag_open", t >= 19.2):
 		for z in get_tree().get_nodes_in_group("zombies"):
 			if not z.dead:
 				z.queue_free()
 		hud._touch_down(3, hud._bag_c())
 		hud._touch_up(3)
-	if _sv_once("craft_b", t >= 15.25):
+	if _sv_once("craft_b", t >= 20.6):
 		_click_bag_btn(hud._bag_craft_btn_rect(0).get_center(), 4)
-	if _sv_once("craft_s", t >= 16.0):
+	if _sv_once("craft_s", t >= 21.5):
 		_click_bag_btn(hud._bag_craft_btn_rect(1).get_center(), 4)
-	if _sv_once("craft_r", t >= 16.75):
+	if _sv_once("craft_r", t >= 22.4):
 		_click_bag_btn(hud._bag_craft_btn_rect(2).get_center(), 4)
-	if _sv_once("eat_food", t >= 17.65):
-		_click_bag_btn(hud._bag_use_rect(1).get_center(), 5)   # 点「罐头」卡片的食用按钮（自动收起面板开始吃）
-	if _sv_once("slot_sg", t >= 19.7):
+	if _sv_once("eat_food", t >= 23.4):
+		_click_bag_btn(hud._bag_use_rect(1).get_center(), 5)   # 点「罐头」卡片的食用按钮（自动收起面板开始吃 2.4s）
+	if _sv_once("slot_sg", t >= 26.8):
 		hud._touch_down(6, hud._slot_rect(3).get_center())
 		hud._touch_up(6)
 		hud.show_toast("切猎枪验证：搜刮 + 制作的备弹已到账")
-	if _sv_once("report", t >= 21.0):
+	if _sv_once("report", t >= 28.8):
 		var ra := player.model.reserve_ammo
 		print("SURVIVAL_RESULT kills=%d crates=%d bandage_heals=%d food_heals=%d crafts=%d inv=%s reserve=%s hp=%.1f" % [kills, int(_sv_stats["crates"]), int(_sv_stats["bandage_heals"]), int(_sv_stats["food_heals"]), int(_sv_stats["crafts"]), str(player.inv), str(ra), player.hp])
 
@@ -2691,27 +2690,27 @@ func _run_lootclose_step(delta: float) -> void:
 	_lc_t += delta
 	var t := _lc_t
 	if player.model != null:
-		player.model.loot_target = _lc_crate if t < 3.45 else null
-		player.model.loot_active = t >= 0.25 and t < 3.45
-	if _lc_once("open_lid", t >= 0.45):
-		_lc_crate.open_lid()   # 蹲下开盖后双手伸进敞开的箱子里翻找
-	if _lc_once("prep_bandage", t >= 3.9):
+		player.model.loot_target = _lc_crate if t < 4.85 else null
+		player.model.loot_active = t >= 0.20 and t < 4.85
+	if _lc_once("open_lid", t >= 0.50):
+		_lc_crate.open_lid()   # 蹲下开盖后双手伸进敞开的箱子里翻找（近景展示约 4 秒翻找细节）
+	if _lc_once("prep_bandage", t >= 5.45):
 		player.hp = 58.0
 		player.hp_changed.emit(player.hp, Player3D.MAX_HP)
 		player.inv["bandage"] = 3
-	if _lc_once("bandage_start", t >= 4.25):
-		player.start_heal("bandage")
-	if _lc_once("prep_food", t >= 7.5):
+	if _lc_once("bandage_start", t >= 5.80):
+		player.start_heal("bandage")   # 真实 3.0s 缠绕
+	if _lc_once("prep_food", t >= 10.2):
 		player.hp = 60.0
 		player.hp_changed.emit(player.hp, Player3D.MAX_HP)
 		player.inv["food"] = 2
-	if _lc_once("food_start", t >= 7.85):
-		player.start_heal("food")
+	if _lc_once("food_start", t >= 10.55):
+		player.start_heal("food")      # 真实 2.4s 吃罐头
 
 
 func _run_lootclose_cam(_delta: float) -> void:
 	# 前段侧前 3/4 看蹲姿与双手入箱；后段前左 3/4 近看左前臂缠绕与绷带卷
-	if _lc_t < 3.55:
+	if _lc_t < 5.15:
 		cam.global_position = Vector3(1.92, 1.28, -0.42)
 		cam.look_at(Vector3(0.0, 0.50, -0.60), Vector3.UP)
 	else:
