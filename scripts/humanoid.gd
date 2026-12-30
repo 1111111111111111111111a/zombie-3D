@@ -23,6 +23,7 @@ var shin_l: Node3D
 var shin_r: Node3D
 var foot_l: Node3D
 var foot_r: Node3D
+var skin_rig: SkinRig       # v0.39 蒙皮骨架层：把上面这些关节节点镜像成 Skeleton3D，供蒙皮服装挂接
 var _gait_y := 0.0
 var weapon: Node3D
 # —— 枪械装备与持枪姿势（v0.34）：machete 柴刀（默认）/ rifle 双手步枪 / pistol 双手手枪 ——
@@ -928,6 +929,15 @@ func _build_player(p: Dictionary) -> void:
 	canteen.position = Vector3(0.240, 0.12, 0.205)
 	torso.add_child(canteen)
 	_cbox(torso, Vector3(0.04, 0.035, 0.04), Vector3(0.240, 0.205, 0.205), p["pack_dark"], 0.012)
+
+	# ———————— v0.39 蒙皮骨架层：把刚体关节镜像成骨骼（不改现有动作），蒙皮服装用 skin_rig.attach_garment() 挂接 ————————
+	skin_rig = SkinRig.new()
+	skin_rig.name = "SkinRig"
+	add_child(skin_rig)
+	skin_rig.bind_humanoid(self)
+	# 默认穿上「内衬短袖 + 多袋工装背心」蒙皮套装（穿背心即脱掉原夹克，内衬盖住夹克躯干/袖子/领口）。
+	# 资源缺失或非蒙皮件时 attach_garment 只 push_warning 并返回 null，不影响角色本体。
+	skin_rig.attach_garment("res://assets/models/utility_vest_v035.glb")
 
 
 # —————————————————— v0.17 头发（发旋 → 大块体积 → 发束/发片交错 → 小发梢参差）——————————————————
