@@ -159,6 +159,7 @@ var _food_can: Node3D = null
 var _bandage_strip: MeshInstance3D = null
 var _bandage_anchor: Node3D = null
 var _act_w := 0.0            # 采集动作姿势权重（平滑过渡：待机 0 ↔ 动作 1）
+var _prev_gather_loop: bool = false
 var hit_t := -1.0
 var stagger_t := -1.0     # v0.18 敌人被踢中后的趔趄后仰计时（秒，>0 时覆盖上肢/腿做踉跄）
 var stagger_dur := 0.70
@@ -1561,64 +1562,59 @@ const POSE_IDLE_2H := {
 # 每刀首尾都停在这个低位准备姿，采集循环中权重恒为 1，绝不回笔直待机
 # 砍树关键帧（v0.45b 真·双手举过头顶：头顶高约 y=0.85，高举双手 grip.y 提到 0.90，左手用 loff 放在柄上略低处保证左臂可达；斧刃 edge 朝下咬木）
 # 砍树关键帧（v0.46 退步弓步+腰胯发力：右腿后撤大开弓步，蓄力重心后坐 rz>0 拧腰 -0.55，下劈线性 l 急发、腰深折 -0.88、髋前送 rz<0，手过顶 y≈0.90）
+# 砍树关键帧（v0.46b 配平弓步腿组：前后脚自然错开约0.5m、双膝都保持微屈不锁死不深劈叉、髋踝垂直长配平双脚稳踩地面）
+# 砍树关键帧（v0.47 照抄《地球末日生存》LDoE 单手手斧：右手单抡、左手护平衡，宽V字腿站距约0.58m双膝微屈；1.0s一记，慢抬收在右肩外侧蓄力→0.13s急劈→短咬→抬回）
 const CHOP_READY := {
-		"grip": Vector3(0.070, 0.220, -0.250), "tip": Vector3(0.460, 0.420, -0.780), "edge": Vector3(0.120, -0.880, -0.460), "loff": 0.05, "twist": -0.36, "lean": -0.38, "roll": 0.03, "ll": 0.74, "sl": -0.98, "lr": -0.52, "sr": -0.3, "rx": -0.02, "rz": 0.1, "ftl": 0.0, "ftr": -0.36, "hx": -0.18,
+		"grip": Vector3(0.280, 0.360, -0.340), "tip": Vector3(0.300, 0.861, -0.410), "edge": Vector3(0.089, -0.454, -0.887), "lgrip": Vector3(-0.260, 0.160, -0.280), "twist": -0.140, "lean": -0.220, "roll": 0.020, "ll": 0.280, "sl": -0.340, "lr": -0.180, "sr": -0.260, "rx": 0.000, "ftl": 0.000, "ftr": -0.040, "hx": -0.100,
 	}
 const CHOP_KEYS := [
 	[0.000, CHOP_READY, "s"],
-	[0.140, {
-		"grip": Vector3(0.140, 0.265, -0.020), "tip": Vector3(0.740, 0.120, 0.660), "edge": Vector3(0.060, -0.950, 0.300), "loff": 0.03, "twist": -0.58, "lean": -0.28, "roll": 0.06, "ll": 0.70, "sl": -0.92, "lr": -0.54, "sr": -0.20, "rx": 0.03, "rz": 0.16, "ftl": 0.0, "ftr": -0.4, "hx": -0.14,
-	}, "s"],
-	[0.250, {
-		"grip": Vector3(0.085, 0.630, -0.135), "tip": Vector3(0.220, 0.880, -0.420), "edge": Vector3(0.280, -0.560, -0.780), "loff": 0.06, "twist": -0.46, "lean": 0.02, "roll": 0.05, "ll": 0.62, "sl": -0.8, "lr": -0.52, "sr": -0.3, "rx": 0.03, "rz": 0.08, "ftl": 0.0, "ftr": -0.34, "hx": -0.12,
+	[0.200, {
+		"grip": Vector3(0.330, 0.620, -0.280), "tip": Vector3(0.160, 0.879, -0.449), "edge": Vector3(0.058, -0.463, -0.885), "lgrip": Vector3(-0.280, 0.260, -0.320), "twist": -0.320, "lean": 0.080, "roll": 0.040, "ll": 0.320, "sl": -0.400, "lr": -0.220, "sr": -0.300, "rx": 0.000, "ftl": 0.000, "ftr": -0.050, "hx": -0.060,
 	}, "out"],
-	[0.330, {
-		"grip": Vector3(0.050, 0.900, -0.130), "tip": Vector3(0.200, 0.780, -0.590), "edge": Vector3(0.140, -0.760, -0.630), "loff": 0.08, "twist": -0.52, "lean": 0.12, "roll": 0.08, "ll": 0.56, "sl": -0.72, "lr": -0.5, "sr": -0.26, "rx": 0.04, "rz": 0.04, "ftl": 0.0, "ftr": -0.3, "hx": -0.1,
+	[0.320, {
+		"grip": Vector3(0.310, 0.730, -0.230), "tip": Vector3(0.120, 0.880, -0.460), "edge": Vector3(0.039, -0.467, -0.883), "lgrip": Vector3(-0.260, 0.300, -0.320), "twist": -0.360, "lean": 0.120, "roll": 0.050, "ll": 0.300, "sl": -0.360, "lr": -0.200, "sr": -0.280, "rx": 0.000, "ftl": 0.000, "ftr": -0.050, "hx": -0.050,
 	}, "out"],
-	[0.400, {
-		"grip": Vector3(0.055, 0.904, -0.135), "tip": Vector3(0.180, 0.800, -0.570), "edge": Vector3(0.140, -0.760, -0.630), "loff": 0.08, "twist": -0.55, "lean": 0.14, "roll": 0.08, "ll": 0.54, "sl": -0.7, "lr": -0.5, "sr": -0.26, "rx": 0.04, "rz": 0.03, "ftl": 0.0, "ftr": -0.3, "hx": -0.1,
+	[0.430, {
+		"grip": Vector3(0.310, 0.735, -0.235), "tip": Vector3(0.120, 0.880, -0.460), "edge": Vector3(0.039, -0.467, -0.883), "lgrip": Vector3(-0.260, 0.300, -0.320), "twist": -0.380, "lean": 0.120, "roll": 0.050, "ll": 0.300, "sl": -0.360, "lr": -0.200, "sr": -0.280, "rx": 0.000, "ftl": 0.000, "ftr": -0.050, "hx": -0.050,
 	}, "l"],
-	[0.475, {
-		"grip": Vector3(0.030, 0.520, -0.300), "tip": Vector3(0.020, 0.380, -0.920), "edge": Vector3(-0.050, -0.920, -0.380), "loff": 0.07, "twist": -0.08, "lean": -0.44, "roll": 0.01, "ll": 0.76, "sl": -1.0, "lr": -0.54, "sr": -0.32, "rx": -0.01, "rz": -0.1, "ftl": 0.0, "ftr": -0.36, "hx": -0.12,
+	[0.495, {
+		"grip": Vector3(0.220, 0.300, -0.380), "tip": Vector3(0.040, 0.559, -0.828), "edge": Vector3(0.020, -0.829, -0.559), "lgrip": Vector3(-0.250, 0.220, -0.300), "twist": -0.060, "lean": -0.260, "roll": 0.020, "ll": 0.340, "sl": -0.400, "lr": -0.200, "sr": -0.260, "rx": 0.000, "ftl": 0.000, "ftr": -0.040, "hx": -0.100,
 	}, "l"],
-	[0.520, {
-		"grip": Vector3(0.080, 0.175, -0.330), "tip": Vector3(-0.050, 0.420, -0.906), "edge": Vector3(-0.100, -0.950, -0.300), "loff": 0.08, "twist": 0.3, "lean": -0.84, "roll": -0.04, "ll": 0.88, "sl": -1.14, "lr": -0.52, "sr": -0.3, "rx": -0.04, "rz": -0.2, "ftl": 0.0, "ftr": -0.38, "hx": -0.16,
+	[0.560, {
+		"grip": Vector3(0.150, 0.140, -0.330), "tip": Vector3(-0.020, 0.419, -0.908), "edge": Vector3(-0.020, -0.908, -0.419), "lgrip": Vector3(-0.220, 0.150, -0.240), "twist": 0.260, "lean": -0.580, "roll": -0.020, "ll": 0.380, "sl": -0.460, "lr": -0.200, "sr": -0.220, "rx": 0.000, "ftl": 0.000, "ftr": -0.060, "hx": -0.140,
 	}, "out"],
-	[0.630, {
-		"grip": Vector3(0.085, 0.155, -0.335), "tip": Vector3(-0.060, 0.390, -0.919), "edge": Vector3(-0.110, -0.960, -0.260), "loff": 0.08, "twist": 0.34, "lean": -0.9, "roll": -0.04, "ll": 0.9, "sl": -1.16, "lr": -0.5, "sr": -0.28, "rx": -0.04, "rz": -0.22, "ftl": 0.0, "ftr": -0.38, "hx": -0.18,
+	[0.660, {
+		"grip": Vector3(0.140, 0.110, -0.340), "tip": Vector3(-0.020, 0.400, -0.916), "edge": Vector3(-0.020, -0.916, -0.400), "lgrip": Vector3(-0.220, 0.150, -0.240), "twist": 0.280, "lean": -0.620, "roll": -0.020, "ll": 0.380, "sl": -0.460, "lr": -0.200, "sr": -0.220, "rx": 0.000, "ftl": 0.000, "ftr": -0.060, "hx": -0.160,
 	}, "s"],
-	[0.860, {
-		"grip": Vector3(0.070, 0.220, -0.250), "tip": Vector3(0.460, 0.420, -0.780), "edge": Vector3(0.120, -0.880, -0.460), "loff": 0.05, "twist": -0.36, "lean": -0.38, "roll": 0.03, "ll": 0.74, "sl": -0.98, "lr": -0.52, "sr": -0.3, "rx": -0.02, "rz": 0.1, "ftl": 0.0, "ftr": -0.36, "hx": -0.18,
-	}, "s"],
+	[0.860, CHOP_READY, "s"],
 	[1.000, CHOP_READY, "s"]
 ]
-# 挖矿关键帧（v0.46 同为退步弓步凿矿，重锤由腿-胯-腰传到手）
+# 挖矿关键帧（v0.47 同 LDoE 单手镐口径：右手单抡镐子，宽V字站，1.0s一记节奏）
 const MINE_READY := {
-		"grip": Vector3(0.055, 0.235, -0.240), "tip": Vector3(0.360, 0.460, -0.810), "edge": Vector3(-0.100, -0.880, -0.460), "loff": 0.05, "twist": -0.3, "lean": -0.4, "roll": 0.02, "ll": 0.74, "sl": -0.98, "lr": -0.5, "sr": -0.3, "rx": -0.01, "rz": 0.1, "ftl": 0.0, "ftr": -0.36, "hx": -0.18,
+		"grip": Vector3(0.280, 0.340, -0.340), "tip": Vector3(0.239, 0.876, -0.418), "edge": Vector3(-0.003, -0.430, -0.903), "lgrip": Vector3(-0.260, 0.160, -0.280), "twist": -0.120, "lean": -0.240, "roll": 0.020, "ll": 0.280, "sl": -0.340, "lr": -0.180, "sr": -0.260, "rx": 0.000, "ftl": 0.000, "ftr": -0.040, "hx": -0.100,
 	}
 const MINE_KEYS := [
 	[0.000, MINE_READY, "s"],
-	[0.150, {
-		"grip": Vector3(0.115, 0.400, -0.060), "tip": Vector3(0.240, 0.900, -0.360), "edge": Vector3(-0.100, -0.340, -0.940), "loff": 0.06, "twist": -0.44, "lean": -0.22, "roll": 0.03, "ll": 0.70, "sl": -0.92, "lr": -0.54, "sr": -0.20, "rx": 0.03, "rz": 0.14, "ftl": 0.0, "ftr": -0.38, "hx": -0.12,
-	}, "s"],
+	[0.200, {
+		"grip": Vector3(0.320, 0.600, -0.280), "tip": Vector3(0.120, 0.900, -0.420), "edge": Vector3(-0.040, -0.418, -0.907), "lgrip": Vector3(-0.280, 0.260, -0.320), "twist": -0.280, "lean": 0.060, "roll": 0.030, "ll": 0.320, "sl": -0.400, "lr": -0.220, "sr": -0.300, "rx": 0.000, "ftl": 0.000, "ftr": -0.050, "hx": -0.060,
+	}, "out"],
 	[0.320, {
-		"grip": Vector3(0.050, 0.902, -0.125), "tip": Vector3(0.100, 0.800, -0.590), "edge": Vector3(-0.060, -0.340, -0.940), "loff": 0.08, "twist": -0.44, "lean": 0.12, "roll": 0.05, "ll": 0.60, "sl": -0.78, "lr": -0.48, "sr": -0.20, "rx": 0.03, "rz": 0.05, "ftl": 0.0, "ftr": -0.32, "hx": -0.12,
+		"grip": Vector3(0.300, 0.720, -0.230), "tip": Vector3(0.080, 0.899, -0.430), "edge": Vector3(-0.040, -0.428, -0.903), "lgrip": Vector3(-0.260, 0.300, -0.320), "twist": -0.320, "lean": 0.120, "roll": 0.040, "ll": 0.300, "sl": -0.360, "lr": -0.200, "sr": -0.280, "rx": 0.000, "ftl": 0.000, "ftr": -0.050, "hx": -0.050,
 	}, "out"],
-	[0.410, {
-		"grip": Vector3(0.055, 0.906, -0.130), "tip": Vector3(0.090, 0.810, -0.570), "edge": Vector3(-0.050, -0.320, -0.950), "loff": 0.08, "twist": -0.47, "lean": 0.14, "roll": 0.05, "ll": 0.54, "sl": -0.7, "lr": -0.48, "sr": -0.26, "rx": 0.03, "rz": 0.04, "ftl": 0.0, "ftr": -0.32, "hx": -0.12,
+	[0.430, {
+		"grip": Vector3(0.300, 0.725, -0.235), "tip": Vector3(0.080, 0.899, -0.430), "edge": Vector3(-0.040, -0.428, -0.903), "lgrip": Vector3(-0.260, 0.300, -0.320), "twist": -0.340, "lean": 0.120, "roll": 0.040, "ll": 0.300, "sl": -0.360, "lr": -0.200, "sr": -0.280, "rx": 0.000, "ftl": 0.000, "ftr": -0.050, "hx": -0.050,
 	}, "l"],
-	[0.475, {
-		"grip": Vector3(0.030, 0.540, -0.295), "tip": Vector3(-0.020, 0.450, -0.890), "edge": Vector3(-0.040, -0.910, -0.400), "loff": 0.07, "twist": -0.05, "lean": -0.48, "roll": 0.0, "ll": 0.78, "sl": -1.02, "lr": -0.52, "sr": -0.32, "rx": 0.0, "rz": -0.11, "ftl": 0.0, "ftr": -0.36, "hx": -0.14,
+	[0.495, {
+		"grip": Vector3(0.220, 0.300, -0.380), "tip": Vector3(-0.020, 0.522, -0.853), "edge": Vector3(-0.040, -0.853, -0.521), "lgrip": Vector3(-0.250, 0.220, -0.300), "twist": -0.040, "lean": -0.280, "roll": 0.010, "ll": 0.340, "sl": -0.400, "lr": -0.200, "sr": -0.260, "rx": 0.000, "ftl": 0.000, "ftr": -0.040, "hx": -0.100,
 	}, "l"],
-	[0.520, {
-		"grip": Vector3(0.085, 0.180, -0.330), "tip": Vector3(-0.040, 0.490, -0.870), "edge": Vector3(-0.040, -0.950, -0.310), "loff": 0.08, "twist": 0.24, "lean": -0.86, "roll": -0.02, "ll": 0.88, "sl": -1.14, "lr": -0.5, "sr": -0.3, "rx": -0.02, "rz": -0.2, "ftl": 0.0, "ftr": -0.38, "hx": -0.18,
+	[0.560, {
+		"grip": Vector3(0.140, 0.120, -0.330), "tip": Vector3(-0.040, 0.400, -0.916), "edge": Vector3(-0.040, -0.916, -0.398), "lgrip": Vector3(-0.220, 0.150, -0.240), "twist": 0.220, "lean": -0.600, "roll": -0.020, "ll": 0.380, "sl": -0.460, "lr": -0.200, "sr": -0.220, "rx": 0.000, "ftl": 0.000, "ftr": -0.060, "hx": -0.140,
 	}, "out"],
-	[0.630, {
-		"grip": Vector3(0.090, 0.160, -0.335), "tip": Vector3(-0.050, 0.460, -0.886), "edge": Vector3(-0.050, -0.960, -0.280), "loff": 0.08, "twist": 0.26, "lean": -0.92, "roll": -0.02, "ll": 0.9, "sl": -1.16, "lr": -0.48, "sr": -0.28, "rx": -0.02, "rz": -0.22, "ftl": 0.0, "ftr": -0.38, "hx": -0.2,
+	[0.660, {
+		"grip": Vector3(0.140, 0.100, -0.340), "tip": Vector3(-0.040, 0.380, -0.924), "edge": Vector3(-0.040, -0.925, -0.379), "lgrip": Vector3(-0.220, 0.150, -0.240), "twist": 0.240, "lean": -0.640, "roll": -0.020, "ll": 0.380, "sl": -0.460, "lr": -0.200, "sr": -0.220, "rx": 0.000, "ftl": 0.000, "ftr": -0.060, "hx": -0.160,
 	}, "s"],
-	[0.860, {
-		"grip": Vector3(0.055, 0.235, -0.240), "tip": Vector3(0.360, 0.460, -0.810), "edge": Vector3(-0.100, -0.880, -0.460), "loff": 0.05, "twist": -0.3, "lean": -0.4, "roll": 0.02, "ll": 0.74, "sl": -0.98, "lr": -0.5, "sr": -0.3, "rx": -0.01, "rz": 0.1, "ftl": 0.0, "ftr": -0.36, "hx": -0.18,
-	}, "s"],
+	[0.860, MINE_READY, "s"],
 	[1.000, MINE_READY, "s"]
 ]
 
@@ -1977,7 +1973,13 @@ func _apply_action_pose(ps: Dictionary, two_w: float = 0.0) -> void:
 	var lr: float = lerpf(IDLE_HIP_R, float(ps["lr"]), bw)
 	var sr: float = lerpf(-IDLE_KNEE_R, float(ps["sr"]), bw)
 	if ps.has("edge"):
-		_apply_gather_twohand(ps, two_w)
+		# LDoE 口径：右手单手抡工具，左手按 lgrip 护在身体前左侧微屈平衡
+		_apply_gather_ik(ps, two_w)
+		var lgt: Vector3 = (ps["lgrip"] as Vector3) if ps.has("lgrip") else Vector3(-0.26, 0.16, -0.28)
+		var rl2 := _arm_ik_exact(arm_l.position, lgt, -1.0)
+		var ql_idle2 := Quaternion.from_euler(POSE_IDLE["al"])
+		arm_l.basis = Basis(ql_idle2.slerp(Quaternion(rl2[0] as Basis), bw))
+		fore_l.rotation.x = lerpf(float(POSE_IDLE["fl"]), float(rl2[1]), bw)
 	elif ps.has("grip"):
 		_apply_twohand(ps, two_w)
 	elif ps.has("rgrip"):
@@ -1998,19 +2000,23 @@ func _apply_action_pose(ps: Dictionary, two_w: float = 0.0) -> void:
 	leg_r.rotation.x = lr
 	shin_l.rotation.x = sl
 	shin_r.rotation.x = sr
-	if foot_l != null:
-		foot_l.rotation.x = -(ll + sl) + float(ps["ftl"]) * bw
-		foot_r.rotation.x = -(lr + sr) + float(ps["ftr"]) * bw
 	if ps.has("edge"):
-		# 退步弓步采集：骨盆随肩胯链转动（腿挂 root_visual 不跟骨盆转，脚不拧地）、髋部前后重心转移 rz、双脚左右略分开
-		pelvis.rotation = Vector3(float(ps.get("ptilt", 0.0)) * bw, float(ps["twist"]) * 0.55 * bw, float(ps["roll"]) * 0.5 * bw)
-		leg_l.rotation.z = lerpf(leg_l.rotation.z, -0.055, bw)
-		leg_r.rotation.z = lerpf(leg_r.rotation.z, 0.075, bw)
-		root_visual.position.z = float(ps.get("rz", 0.0)) * bw
-	var dl := 0.42 * cos(ll) + 0.405 * cos(ll + sl) + 0.102
-	var dr := 0.42 * cos(lr) + 0.405 * cos(lr + sr) + 0.102
-	root_visual.position.y = (maxf(dl, dr) - 0.907) * bw
-	root_visual.position.x = float(ps["rx"]) * bw
+		# LDoE 宽八字 V 字站：双腿左右外展 ±0.22rad（脚距约 0.58m），脚心反向补偿保持脚掌平踩地面
+		leg_l.rotation.z = -0.22 * bw
+		leg_r.rotation.z = 0.22 * bw
+		pelvis.rotation = Vector3(0.0, float(ps["twist"]) * 0.25 * bw, 0.0)
+	else:
+		leg_l.rotation.z = 0.0
+		leg_r.rotation.z = 0.0
+	root_visual.position.z = 0.0
+	root_visual.position.x = 0.0
+	if foot_l != null:
+		foot_l.rotation = Vector3(-(leg_l.rotation.x + shin_l.rotation.x), 0.0, -leg_l.rotation.z + float(ps["ftl"]) * bw * 0.0)
+		foot_r.rotation = Vector3(-(leg_r.rotation.x + shin_r.rotation.x), 0.0, -leg_r.rotation.z)
+	# 按真实骨骼基向量求脚踝相对 root_visual 的精确垂直落差，自动反解髋高让双脚贴地不悬空
+	var la_loc: Vector3 = leg_l.basis * Vector3(0.0, -0.42, 0.0) + (leg_l.basis * shin_l.basis) * Vector3(0.0, -0.405, 0.0)
+	var lb_loc: Vector3 = leg_r.basis * Vector3(0.0, -0.42, 0.0) + (leg_r.basis * shin_r.basis) * Vector3(0.0, -0.405, 0.0)
+	root_visual.position.y = (maxf(-la_loc.y, -lb_loc.y) - 0.828) * bw
 	head.rotation.x = -float(ps["lean"]) * 0.35 * bw + float(ps["hx"]) * bw
 	head.rotation.y = -float(ps["twist"]) * 0.55 * bw
 

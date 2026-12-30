@@ -19,9 +19,9 @@ const ATTACK_DUR := 0.88      # v0.38b：柴刀挥砍放慢（原 0.46s 抡得�
 const ATTACK_HIT_DELAY := 0.31 # 对齐动画 p=0.348 刀刃劈中帧（0.88×0.348≈0.306s），蓄力约 0.22s → 劈中 0.31s → 咬住/收势
 const ATTACK_RECOVER := 0.10
 # 采集节奏（v0.45）：砍树每 0.96s 一挥（后拉蓄力→急劈咬木，52% 进度处命中）；挖矿每 0.92s 一镐（双手高举凿进矿面）
-const CHOP_DUR := 0.96
+const CHOP_DUR := 1.0
 const CHOP_HIT_DELAY := 0.50
-const MINE_DUR := 0.92
+const MINE_DUR := 1.0
 const MINE_HIT_DELAY := 0.48
 const GATHER_RANGE := 2.45
 const DMG := 34.0
@@ -618,12 +618,13 @@ func _start_swing(mode: String) -> void:
 	var delay := ATTACK_HIT_DELAY
 	if mode == "chop":
 		dur = CHOP_DUR
+		delay = dur * 0.56
 		if gather_target != null and is_instance_valid(gather_target) and gather_target.kind == "hemp":
 			dur = 0.80
-		delay = dur * 0.52
+			delay = dur * 0.52
 	elif mode == "mine":
 		dur = MINE_DUR
-		delay = dur * 0.52
+		delay = dur * 0.56
 	elif model != null and MELEE_DEFS.has(model.weapon_kind):
 		dur = float(MELEE_DEFS[model.weapon_kind]["dur"])
 		delay = float(MELEE_DEFS[model.weapon_kind]["delay"])
