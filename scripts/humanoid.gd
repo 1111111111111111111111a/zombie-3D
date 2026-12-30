@@ -843,8 +843,19 @@ func _build_player(p: Dictionary) -> void:
 	# 眼球坐在眼窝里（眼睑环线盖住眼圈）：哑光眼白 + 大棕虹膜 + 瞳孔 + 一点高光
 	for sx in [-1.0, 1.0]:
 		_smooth(head, ModelKit.ellipsoid(0.0160, 0.0115, 0.0110, Vector3.ZERO, 8, 14), p["eye_white"], Vector3(0.0512 * sx, 0.1935, -0.0875), 0.95)
-		_smooth(head, ModelKit.ellipsoid(0.0126, 0.0126, 0.0082, Vector3.ZERO, 7, 14), p["iris"], Vector3(0.0508 * sx, 0.1935, -0.0918), 0.92)
-		_smooth(head, ModelKit.ellipsoid(0.0048, 0.0050, 0.0062, Vector3.ZERO, 5, 10), p["eye"], Vector3(0.0508 * sx, 0.1935, -0.0940), 0.92)
+		# v0.45 虹膜：改走 eye_iris 着色器（放射纤维 / 内亮环 / 角膜缘暗环 / 瞳孔 / 高光点），不再是纯色椭球
+		if _iris_shader == null:
+			_iris_shader = load(EYE_IRIS_SHADER_PATH)
+		var iris_mi := MeshInstance3D.new()
+		iris_mi.mesh = ModelKit.ellipsoid(0.0128, 0.0128, 0.0084, Vector3.ZERO, 8, 16)
+		var ism := ShaderMaterial.new()
+		ism.shader = _iris_shader
+		ism.set_shader_parameter("iris_color", p["iris"] * 1.22)
+		ism.set_shader_parameter("iris_dark", p["iris"] * 0.62)
+		ism.set_shader_parameter("radius", 0.0128)
+		iris_mi.material_override = ism
+		iris_mi.position = Vector3(0.0508 * sx, 0.1935, -0.0918)
+		head.add_child(iris_mi)
 		_smooth(head, ModelKit.ellipsoid(0.0020, 0.0020, 0.0020, Vector3.ZERO, 4, 8), p["eye_white"], Vector3(0.0508 * sx - 0.0038, 0.1972, -0.0985), 0.92)
 	# ———————— 左臂（肩球 + 圆头袖管 + 肘球 + 卷袖口 + 前臂 + 手 + 拇指）————————
 	arm_l = _node(torso, Vector3(-0.254, 0.446, 0.0))
@@ -1056,6 +1067,8 @@ func _build_player(p: Dictionary) -> void:
 	# 默认穿上「内衬短袖 + 多袋工装背心」蒙皮套装（穿背心即脱掉原夹克，内衬盖住夹克躯干/袖子/领口）。
 	# 资源缺失或非蒙皮件时 attach_garment 只 push_warning 并返回 null，不影响角色本体。
 	var vest_inst := skin_rig.attach_garment("res://assets/models/utility_vest_v035.glb")
+	# v0.45 收肩：把内衬短袖肩部两个"泡泡球"压扁收窄（只改静止顶点位置，蒙皮权重不动）
+	_slim_garment_sleeves(vest_inst)
 	# v0.43 背心 + 内衬短袖也套上材质分层（布料/皮革/金属各自的程序化纹理）
 	_apply_wear_to_garment(vest_inst)
 	# v0.42 主角精细化细节件（左手四指 / 鞋带鞋底齿踝带 / 裤膝补丁与工装袋 / 背包织带扣）
@@ -1190,6 +1203,17 @@ func _build_lash_lines(head: Node3D, p: Dictionary) -> void:
 			var zz: float = -0.0972 - 0.0014 * c
 			_smooth(head, ModelKit.ellipsoid(0.0044, 0.0019, 0.0030, Vector3.ZERO, 4, 8), col,
 				Vector3(cx + u, yy, zz), 0.95, 0.0, Vector3(0.0, 0.0, ang))
+		# v0.45 上眼睑厚度：睫毛线上方一道皮肤色窄脊（盖住睫毛根部，眼睑不再是纸片）
+		for k in 5:
+			var u2: float = -0.0160 + 0.0080 * k
+			var t2: float = clampf(u2 / 0.0192, -0.999, 0.999)
+			var c2: float = sqrt(1.0 - t2 * t2)
+			var y2: float = 0.1935 + 0.0114 * c2 + 0.0016
+			var s2: float = -0.0114 * (u2 / (0.0192 * 0.0192)) / maxf(c2, 0.25)
+			var a2: float = atan(s2)
+			var z2: float = -0.0960 - 0.0012 * c2
+			_smooth(head, ModelKit.ellipsoid(0.0052, 0.0027, 0.0030, Vector3.ZERO, 5, 10), p["skin_shade"],
+				Vector3(cx + u2, y2, z2), 0.82, 0.0, Vector3(0.0, 0.0, a2))
 
 
 # —————————————————— v0.17 头发（发旋 → 大块体积 → 发束/发片交错 → 小发梢参差）——————————————————
@@ -3838,8 +3862,10 @@ func _fseg(parent: Node3D, p0: Vector3, p1: Vector3, r0: float, r1: float, col: 
 const DECAY_SHADER_PATH := "res://shaders/decay_mottle.gdshader"
 const FACE_SKIN_SHADER_PATH := "res://shaders/skin_face.gdshader"
 const WEAR_SHADER_PATH := "res://shaders/surface_wear.gdshader"
+const EYE_IRIS_SHADER_PATH := "res://shaders/eye_iris.gdshader"
 var _face_skin_shader: Shader
 var _wear_shader: Shader
+var _iris_shader: Shader
 var _pal: Dictionary = {}
 var _pal_style: Dictionary = {}
 var _decay_shader: Shader
@@ -3910,7 +3936,51 @@ func _wear_mat(col: Color, style: int, rough: float, metallic: float, dirt: floa
 	sm.set_shader_parameter("roughness_v", rough)
 	sm.set_shader_parameter("metallic_v", metallic)
 	sm.set_shader_parameter("dirt", dirt)
+	# v0.45 导数凹凸强度按材质：布料 0（屏幕空间导数在低像素密度下会把布纹打花，布料改由固有色织纹+接触阴影表现）/ 皮革 0.010 / 金属 0.007 / 皮肤 0.004；朝下接触阴影 0.22
+	var bump_v := 0.0
+	if style == 1:
+		bump_v = 0.010
+	elif style == 2:
+		bump_v = 0.007
+	elif style == 3:
+		bump_v = 0.004
+	sm.set_shader_parameter("bump_strength", bump_v)
+	sm.set_shader_parameter("ao_strength", 0.22)
 	return sm
+
+
+## v0.45 收肩：内衬短袖的两个肩部鼓包（|x|>0.20 的袖山区域）沿肩球中心压扁收窄，去掉"泡泡袖"轮廓。
+## 只改 mesh 顶点的静止位置（MeshDataTool 原地改），蒙皮权重/骨骼/其它 surface 都不动。
+func _slim_garment_sleeves(inst: Node) -> void:
+	if inst == null:
+		return
+	if inst is MeshInstance3D:
+		var mi := inst as MeshInstance3D
+		if mi.mesh == null:
+			return
+		for si in mi.mesh.get_surface_count():
+			var bm := mi.mesh.surface_get_material(si)
+			if bm == null or bm.resource_name.to_lower().find("tee") < 0:
+				continue
+			var mdt := MeshDataTool.new()
+			if mdt.create_from_surface(mi.mesh, si) != OK:
+				continue
+			for vi in mdt.get_vertex_count():
+				var v: Vector3 = mdt.get_vertex(vi)
+				var ax: float = absf(v.x)
+				if ax <= 0.20:
+					continue
+				var t: float = smoothstep(0.20, 0.31, ax)
+				var sx: float = signf(v.x)
+				var cy: float = 1.360   # 袖山中心高度（模型空间）
+				v.z *= 1.0 - 0.17 * t
+				v.y = cy + (v.y - cy) * (1.0 - 0.12 * t)
+				v.x -= sx * 0.014 * t
+				mdt.set_vertex(vi, v)
+			mdt.commit_to_surface(mi.mesh, si)
+		return
+	for ch in inst.get_children():
+		_slim_garment_sleeves(ch)
 
 
 ## v0.43 给蒙皮服装 GLB（工装背心 + 内衬短袖）的每个表面套上材质分层着色器（颜色沿用 GLB 里自带材质色）
