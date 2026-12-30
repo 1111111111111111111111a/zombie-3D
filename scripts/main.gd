@@ -57,6 +57,12 @@ var sgdemo_mode := false    # 土制猎枪单发拉栓演示（--sgdemo 正式�
 var sgdemo_close := false   # 左前上方近景看左手拉栓/抛壳细节（--sgclose）
 var _sg_t := 0.0
 var slashrange_mode := false  # 柴刀去刀光与命中扇形范围验收（--slashrange）
+var mlock_mode := false       # 近战锁定最近的怪验收（--mlock，真实玩法按住开火路径）
+var _mlock_t := 0.0
+var _mlock_stage := 0
+var _mlock_mask := 0
+var _mlock_hits := 0
+var _mlock_non_nearest := 0
 var _sr_t := 0.0
 var _sr_stage := 0
 var _sr_mask := 0
@@ -132,6 +138,7 @@ func _ready() -> void:
 	topgun_mode = "--topgun" in OS.get_cmdline_user_args()
 	mobgun_mode = "--mobgun" in OS.get_cmdline_user_args() or "--mobgunclose" in OS.get_cmdline_user_args()
 	slashrange_mode = "--slashrange" in OS.get_cmdline_user_args()
+	mlock_mode = "--mlock" in OS.get_cmdline_user_args()
 	mobgun_close = "--mobgunclose" in OS.get_cmdline_user_args()
 	sgdemo_mode = "--sgdemo" in OS.get_cmdline_user_args() or "--sgclose" in OS.get_cmdline_user_args()
 	sgdemo_close = "--sgclose" in OS.get_cmdline_user_args()
@@ -259,6 +266,8 @@ func _ready() -> void:
 	_build_hud()
 	if slashrange_mode:
 		_setup_slashrange()
+	if mlock_mode:
+		_setup_mlock()
 	if mobgun_close or sgdemo_close:
 		hud.visible = false
 	if zomdemo_mode or mapdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode or gunpose_mode:
@@ -1922,6 +1931,8 @@ func _process(delta: float) -> void:
 	if slashrange_mode and cam != null and player != null:
 		_run_slashrange(delta)
 		return
+	if mlock_mode and cam != null and player != null:
+		_run_mlock(delta)
 	if hud != null and player != null and not showcase_mode:
 		hud.prompt = player.gather_prompt
 	if hud != null and player != null and not player.demo_control:
@@ -2184,3 +2195,103 @@ func _run_slashrange(delta: float) -> void:
 	# 正式游戏镜头偏移（与默认玩法相机一致）
 	cam.global_position = cam.global_position.lerp(player.global_position + CAM_OFFSET, clampf(delta * 6.0, 0.0, 1.0))
 	cam.look_at(player.global_position + Vector3(0.0, 0.3, 0.0), Vector3.UP)
+
+
+# —— 近战锁定最近的怪验收（--mlock，正式俯视角 + 手机 HUD + 真实按住开火输入路径）——
+func _setup_mlock() -> void:
+	player.demo_control = false
+	player.auto_face_assist = true
+	player.show_hit_range = false
+	player.global_position = Vector3(0.0, 0.0, 1.0)
+	player.velocity = Vector3.ZERO
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.facing = Vector3(0.0, 0.0, -1.0)
+	player.model.equip_weapon("machete")
+	player.model.set_gun_aim(false)
+	for z in get_tree().get_nodes_in_group("zombies"):
+		z.queue_free()
+	for r in get_tree().get_nodes_in_group("resources"):
+		if (r as Node3D).global_position.distance_to(player.global_position) < 10.0:
+			r.queue_free()
+	if not player.hit_landed.is_connected(_on_mlock_hit):
+		player.hit_landed.connect(_on_mlock_hit)
+	_spawn_mlock_ring([15.0, 120.0, 210.0, 300.0], 3.0)
+	_cam_pos = player.global_position + CAM_OFFSET
+
+
+func _spawn_mlock_ring(angles: Array, radius: float) -> void:
+	for a_deg in angles:
+		var r := deg_to_rad(float(a_deg))
+		var p: Vector3 = player.global_position + Vector3(sin(r), 0.0, -cos(r)) * radius
+		spawn_zombie("walker", p, true)
+
+
+func _on_mlock_hit() -> void:
+	var t: Node3D = player.last_melee_target
+	if t == null or not is_instance_valid(t):
+		return
+	_mlock_hits += 1
+	var tp: Vector3 = t.global_position
+	tp.y = 0.0
+	var dt := tp.distance_to(Vector3(player.global_position.x, 0.0, player.global_position.z))
+	# 若命中时目标已被砍掉、此刻在场最近活怪离玩家近得多，记为非最近命中（扣除目标死亡/击退口径差 0.15m）
+	var nearest_d := INF
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if z.dead:
+			continue
+		var zp: Vector3 = z.global_position - player.global_position
+		zp.y = 0.0
+		nearest_d = minf(nearest_d, zp.length())
+	if t.dead:
+		return   # 若这一刀把目标砍死了，t 尸体位置仍是被砍前的位置（击退尚未位移）
+	if dt > nearest_d + 0.15:
+		_mlock_non_nearest += 1
+
+
+func _run_mlock(delta: float) -> void:
+	_mlock_t += delta
+	var t := _mlock_t
+	player.hp = minf(player.MAX_HP, player.hp + 26.0 * delta)   # 仅演示续航防围死，不改游戏真实伤害/血量上限
+	if t >= 0.22 and t - delta < 0.22:
+		hud._touch_down(1, hud._joy_c())
+	var fire_times := {0.35: 1, 6.4: 2, 11.2: 4}
+	for k in fire_times.keys():
+		if t >= float(k) and (_mlock_mask & int(fire_times[k])) == 0:
+			_mlock_mask |= int(fire_times[k])
+			hud._touch_down(0, hud._fire_c())
+
+	# 左手摇杆风筝走位：有怪贴近到 2.35m 内时沿合斥力方向边退边打（走真实 _joy_id 触控与摇杆旋钮）
+	if t >= 0.3 and t < 16.2 and hud._joy_id == 1:
+		var away := Vector3.ZERO
+		var nearest_d := INF
+		for z in get_tree().get_nodes_in_group("zombies"):
+			if z.dead:
+				continue
+			var zp: Vector3 = z.global_position - player.global_position
+			zp.y = 0.0
+			var d := zp.length()
+			nearest_d = minf(nearest_d, d)
+			if d < 3.2 and d > 0.05:
+				away -= zp.normalized() * (3.2 - d)
+		if nearest_d < 2.35 and away.length() > 0.05:
+			var dir2 := Vector2(away.x, away.z).normalized()
+			hud._update_joy_vec(hud._joy_c() + dir2 * 40.0)
+		else:
+			hud._update_joy_vec(hud._joy_c())
+
+	if t >= 0.4 and _mlock_stage == 0:
+		_mlock_stage = 1
+		hud.show_toast("近战锁定最近的怪：走位中也只砍最近那只")
+	elif t >= 6.5 and _mlock_stage == 1:
+		_mlock_stage = 2
+		_spawn_mlock_ring([40.0, 165.0, 275.0], 3.4)
+		hud.show_toast("侧面新怪包抄：自动切锁新的最近目标")
+	elif t >= 11.2 and _mlock_stage == 2:
+		_mlock_stage = 3
+		_spawn_mlock_ring([80.0, 200.0, 320.0], 3.4)
+	elif t >= 16.5 and _mlock_stage == 3:
+		_mlock_stage = 4
+		hud._touch_up(1)
+		hud._touch_up(0)
+		print("MLOCK_RESULT kills=%d hit_events=%d non_nearest_hits=%d hp=%.1f" % [kills, _mlock_hits, _mlock_non_nearest, player.hp])

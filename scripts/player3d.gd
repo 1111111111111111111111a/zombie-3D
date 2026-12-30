@@ -55,6 +55,9 @@ var _swing_dur := ATTACK_DUR
 var _swing_delay := ATTACK_HIT_DELAY
 var _swing_mode := "slash"
 var _hit_done := true
+const MELEE_LOCK_RANGE := 3.4   # 近战锁定最近的怪的最大搜索半径
+var _melee_locked: Node3D = null   # 本次挥砍锁定的目标（蓄力期间持续追踪，命中帧只打它）
+var last_melee_target: Node3D = null   # 上一刀实际命中的唯一目标（验收统计用）
 var _hurt_cd := 0.0
 var _kick_key_was_down := false
 
@@ -188,7 +191,7 @@ func _physics_process(delta: float) -> void:
 			_aim_face_lock = false
 			want_attack = touch_fire or mouse_l or Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_J)
 			if want_attack and not gathering:
-				var zn := _find_gun_target(3.4)
+				var zn := _find_nearest_zombie(3.4)   # 近战纯按距离锁最近的怪（不带角度评分偏移）
 				if zn != null:
 					look_at_pos(zn.global_position)
 		# K 键：双腿并踹 + 后空翻退两步（对面前的丧尸）
@@ -288,12 +291,21 @@ func _physics_process(delta: float) -> void:
 	if _key_just(KEY_H):
 		show_hit_range = not show_hit_range
 	if _swing_t > 0.0:
+		# 近战蓄力期间持续追踪锁定目标：目标横移也能跟上；锁定目标中途死亡立即改锁新的最近怪
+		if _swing_mode == "slash" and not _hit_done and auto_face_assist:
+			if _melee_locked == null or not is_instance_valid(_melee_locked) or _melee_locked.dead:
+				_melee_locked = _find_nearest_zombie(MELEE_LOCK_RANGE)
+			if _melee_locked != null:
+				face_pos(_melee_locked.global_position)
+				rotation.y = yaw
+				facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
 		_swing_t -= delta
 		if not _hit_done and _swing_t <= _swing_dur - _swing_delay:
 			_hit_done = true
 			_do_hit()
 		if _swing_t <= 0.0:
 			_swing_t = -1.0
+			_melee_locked = null
 
 	# 交互提示：靠近可采集物（且不在采集/挥砍中）时显示
 	var near := scan_resource() if (not gathering and _swing_t <= 0.0 and (model == null or not model.is_gun_equipped())) else null
@@ -319,6 +331,7 @@ func switch_weapon(kind: String) -> void:
 		_end_gather(true)
 	_swing_t = -1.0
 	_hit_done = true
+	_melee_locked = null
 	attack_cd = maxf(attack_cd, 0.1)
 	model.switch_weapon(kind)
 
@@ -356,6 +369,24 @@ func _find_gun_target(max_dist: float) -> Node3D:
 		var score := d + ang * 2.2
 		if score < best_score:
 			best_score = score
+			best = z
+	return best
+
+# 纯距离最近索敌：不带角度权重，用于近战「锁定最近的怪」
+func _find_nearest_zombie(max_dist: float) -> Node3D:
+	var tree := get_tree()
+	if tree == null:
+		return null
+	var best: Node3D = null
+	var best_d := max_dist
+	for z in tree.get_nodes_in_group("zombies"):
+		if z.get("dead") == true:
+			continue
+		var to: Vector3 = z.global_position - global_position
+		to.y = 0.0
+		var d := to.length()
+		if d <= best_d:
+			best_d = d
 			best = z
 	return best
 
@@ -611,6 +642,14 @@ func try_attack() -> void:
 			facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
 			_start_swing(mode)
 			return
+	# 近战出手即锁定最近的怪（auto_face_assist 关闭的扇形边界测试保持固定朝向不转锁）
+	_melee_locked = null
+	if auto_face_assist:
+		_melee_locked = _find_nearest_zombie(MELEE_LOCK_RANGE)
+		if _melee_locked != null:
+			face_pos(_melee_locked.global_position)
+			rotation.y = yaw
+			facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
 	_start_swing("slash")
 
 
@@ -622,6 +661,7 @@ func _end_gather(interrupted: bool) -> void:
 	gather_kind = ""
 	_swing_t = -1.0
 	_hit_done = true
+	_melee_locked = null
 	attack_cd = 0.0
 
 
@@ -681,9 +721,18 @@ func _do_hit() -> void:
 	if _swing_mode == "slash":
 		_hit_flash = 0.20
 
-	# 近战单体规则：一次挥砍最多命中 1 只丧尸，不再横扫扇形内全部目标
+	# 近战单体规则 + 锁定最近的怪：优先打本刀锁定目标（仍在攻击距离内），锁定目标跑出范围才退回扇形最近单体
 	var hit_any := false
-	var target_z := pick_melee_target()
+	var target_z: Node3D = null
+	if _swing_mode == "slash" and _melee_locked != null and is_instance_valid(_melee_locked) and not _melee_locked.dead:
+		if _melee_locked.global_position.distance_to(global_position) <= ATTACK_RANGE:
+			face_pos(_melee_locked.global_position)
+			rotation.y = yaw
+			facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
+			target_z = _melee_locked
+	if target_z == null:
+		target_z = pick_melee_target()
+	last_melee_target = target_z
 	if target_z != null:
 		target_z.take_damage(DMG, facing, self)
 		hit_any = true
