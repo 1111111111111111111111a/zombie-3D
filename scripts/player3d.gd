@@ -623,8 +623,13 @@ func _start_swing(mode: String) -> void:
 			dur = 0.80
 			delay = dur * 0.52
 	elif mode == "mine":
-		dur = MINE_DUR
-		delay = dur * 0.56
+		if model != null and model.weapon_kind == "shovel":
+			# 工兵铲「挖掘」：插铲→右脚踩踏板压到底（p=0.56 命中）→撬土，单记 1.6s 才能看清踩与撬
+			dur = 1.6
+			delay = dur * 0.56
+		else:
+			dur = MINE_DUR
+			delay = dur * 0.56
 	elif model != null and MELEE_DEFS.has(model.weapon_kind):
 		dur = float(MELEE_DEFS[model.weapon_kind]["dur"])
 		delay = float(MELEE_DEFS[model.weapon_kind]["delay"])
@@ -869,6 +874,10 @@ func _do_hit() -> void:
 					var md: Dictionary = MELEE_DEFS[model.weapon_kind]
 					eff = float(md.get("wood", 1.0)) if r.kind == "tree" else (float(md.get("hemp", 1.0)) if r.kind == "hemp" else float(md.get("stone", 1.0)))
 				r.hit(facing, eff)
+				if model != null and model.weapon_kind == "shovel" and gather_kind == "mine":
+					# 工兵铲「挖掘」铲刃入土/撬土点扬起泥土碎屑（独立于矿石受击碎屑，突出「插铲踩土、撬土」）
+					var dig_p: Vector3 = global_position + facing * 0.44 + Vector3(-facing.z, 0.0, facing.x) * 0.14 + Vector3(0.0, 0.10, 0.0)
+					FX3D.burst(get_parent(), dig_p, Color(0.46, 0.35, 0.22), 18, 2.8, 0.065, 0.5, -9.0, Vector3.UP, 70.0)
 				hit_any = true
 				stats_b["res_hits"] = int(stats_b["res_hits"]) + 1
 				if gathering and r == gather_target:

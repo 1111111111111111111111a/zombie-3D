@@ -1618,31 +1618,38 @@ const MINE_KEYS := [
 	[1.000, MINE_READY, "s"]
 ]
 
-# 工兵铲「挖掘」关键帧（v0.48 对齐 LDoE 单手宽V站：前插压柄→p=0.56入土/入矿→撬抬铲面→收回戒备；tip=手→铲头(+Y)，edge=铲面法线(+X)）
+# 工兵铲「挖掘」关键帧（v0.49 用户口径：铲刃插到地上→右脚踩铲肩踏板压到底→脚当支点把柄往后拉撬→提起收脚）
+# 1.6s 一记（delay=0.56*dur 在脚踩到底帧）；grip/tip/edge 用地面系（Model 局部，脚下 y=0，前方 -Z）
+# 铲刃口在 weapon 局部 (0,-0.60,0)，铲肩踏板在 (0,-0.34,-0.055)；支撑左腿膝盖朝前正常屈膝下蹲（sl>=-1.25）不后蹬；fw=右脚踩踏板权重
 const DIG_READY := {
-		"grip": Vector3(0.280, 0.240, -0.280), "tip": Vector3(-0.060, 0.322, -0.945), "edge": Vector3(0.000, 0.947, 0.322), "lgrip": Vector3(-0.250, 0.150, -0.260), "twist": -0.140, "lean": -0.280, "roll": 0.020, "ll": 0.280, "sl": -0.340, "lr": -0.180, "sr": -0.260, "rx": 0.000, "ftl": 0.000, "ftr": -0.040, "hx": -0.120,
+		"grip": Vector3(0.132, 0.906, -0.103), "tip": Vector3(0.080, -0.643, -0.762), "edge": Vector3(0.822, 0.475, -0.315), "lgrip": Vector3(-0.250, 0.140, -0.270), "twist": -0.140, "lean": -0.562, "roll": 0.000, "ll": 0.320, "sl": -0.800, "lr": -0.180, "sr": -0.260, "fw": 0.000, "hx": -0.120,
 	}
 const DIG_KEYS := [
 	[0.000, DIG_READY, "s"],
 	[0.200, {
-		"grip": Vector3(0.300, 0.280, -0.200), "tip": Vector3(-0.040, 0.622, -0.782), "edge": Vector3(-0.000, 0.783, 0.622), "lgrip": Vector3(-0.270, 0.200, -0.280), "twist": -0.260, "lean": -0.160, "roll": 0.040, "ll": 0.300, "sl": -0.380, "lr": -0.200, "sr": -0.280, "rx": 0.000, "ftl": 0.000, "ftr": -0.050, "hx": -0.080,
+		"grip": Vector3(0.193, 0.847, -0.316), "tip": Vector3(-0.022, -0.978, -0.207), "edge": Vector3(0.714, -0.160, 0.681), "lgrip": Vector3(-0.240, 0.130, -0.280), "twist": -0.080, "lean": -0.673, "roll": 0.000, "ll": 0.320, "sl": -0.800, "lr": -0.180, "sr": -0.260, "fw": 0.000, "hx": -0.120,
 	}, "out"],
-	[0.330, {
-		"grip": Vector3(0.290, 0.330, -0.240), "tip": Vector3(-0.040, 0.681, -0.731), "edge": Vector3(0.000, 0.732, 0.682), "lgrip": Vector3(-0.260, 0.240, -0.300), "twist": -0.280, "lean": -0.140, "roll": 0.040, "ll": 0.300, "sl": -0.360, "lr": -0.200, "sr": -0.280, "rx": 0.000, "ftl": 0.000, "ftr": -0.050, "hx": -0.080,
-	}, "out"],
-	[0.420, {
-		"grip": Vector3(0.290, 0.335, -0.245), "tip": Vector3(-0.040, 0.681, -0.731), "edge": Vector3(0.000, 0.732, 0.682), "lgrip": Vector3(-0.260, 0.240, -0.300), "twist": -0.280, "lean": -0.140, "roll": 0.040, "ll": 0.300, "sl": -0.360, "lr": -0.200, "sr": -0.280, "rx": 0.000, "ftl": 0.000, "ftr": -0.050, "hx": -0.080,
-	}, "l"],
-	[0.495, {
-		"grip": Vector3(0.210, 0.250, -0.370), "tip": Vector3(-0.040, 0.381, -0.924), "edge": Vector3(0.000, 0.924, 0.382), "lgrip": Vector3(-0.250, 0.180, -0.280), "twist": -0.060, "lean": -0.380, "roll": 0.010, "ll": 0.340, "sl": -0.400, "lr": -0.200, "sr": -0.260, "rx": 0.000, "ftl": 0.000, "ftr": -0.040, "hx": -0.120,
+	[0.300, {
+		"grip": Vector3(0.193, 0.687, -0.316), "tip": Vector3(-0.022, -0.978, -0.207), "edge": Vector3(0.714, -0.160, 0.681), "lgrip": Vector3(-0.240, 0.110, -0.270), "twist": -0.040, "lean": -1.080, "roll": 0.000, "ll": 0.320, "sl": -0.800, "lr": -0.180, "sr": -0.260, "fw": 0.150, "hx": -0.120,
+	}, "s"],
+	[0.380, {
+		"grip": Vector3(0.193, 0.687, -0.316), "tip": Vector3(-0.022, -0.978, -0.207), "edge": Vector3(0.714, -0.160, 0.681), "lgrip": Vector3(-0.240, 0.110, -0.270), "twist": -0.030, "lean": -1.080, "roll": 0.000, "ll": 0.320, "sl": -0.800, "lr": -0.180, "sr": -0.260, "fw": 0.850, "hx": -0.120,
+	}, "s"],
+	[0.480, {
+		"grip": Vector3(0.193, 0.637, -0.316), "tip": Vector3(-0.022, -0.978, -0.207), "edge": Vector3(0.714, -0.160, 0.681), "lgrip": Vector3(-0.240, 0.090, -0.260), "twist": 0.020, "lean": -1.080, "roll": 0.000, "ll": 0.320, "sl": -0.800, "lr": -0.180, "sr": -0.260, "fw": 1.000, "hx": -0.120,
 	}, "l"],
 	[0.560, {
-		"grip": Vector3(0.160, 0.200, -0.425), "tip": Vector3(-0.040, 0.200, -0.979), "edge": Vector3(0.000, 0.980, 0.200), "lgrip": Vector3(-0.220, 0.150, -0.240), "twist": 0.220, "lean": -0.580, "roll": -0.020, "ll": 0.400, "sl": -0.480, "lr": -0.220, "sr": -0.240, "rx": 0.000, "ftl": 0.000, "ftr": -0.060, "hx": -0.140,
+		"grip": Vector3(0.193, 0.567, -0.316), "tip": Vector3(-0.022, -0.978, -0.207), "edge": Vector3(0.714, -0.160, 0.681), "lgrip": Vector3(-0.240, 0.080, -0.250), "twist": 0.060, "lean": -1.080, "roll": 0.000, "ll": 0.360, "sl": -1.040, "lr": -0.180, "sr": -0.260, "fw": 1.000, "hx": -0.120,
 	}, "out"],
-	[0.660, {
-		"grip": Vector3(0.150, 0.230, -0.415), "tip": Vector3(-0.040, 0.380, -0.924), "edge": Vector3(0.000, 0.925, 0.380), "lgrip": Vector3(-0.220, 0.150, -0.240), "twist": 0.200, "lean": -0.550, "roll": -0.020, "ll": 0.400, "sl": -0.480, "lr": -0.220, "sr": -0.240, "rx": 0.000, "ftl": 0.000, "ftr": -0.060, "hx": -0.140,
+	[0.640, {
+		"grip": Vector3(0.193, 0.747, -0.256), "tip": Vector3(-0.022, -0.978, -0.207), "edge": Vector3(0.714, -0.160, 0.681), "lgrip": Vector3(-0.240, 0.100, -0.250), "twist": 0.040, "lean": -0.673, "roll": 0.000, "ll": 0.320, "sl": -0.800, "lr": -0.180, "sr": -0.260, "fw": 1.000, "hx": -0.120,
+	}, "l"],
+	[0.740, {
+		"grip": Vector3(0.180, 0.880, -0.160), "tip": Vector3(0.000, -0.866, -0.500), "edge": Vector3(0.996, -0.047, 0.081), "lgrip": Vector3(-0.250, 0.130, -0.260), "twist": -0.060, "lean": -0.562, "roll": 0.000, "ll": 0.360, "sl": -0.800, "lr": -0.180, "sr": -0.260, "fw": 0.880, "hx": -0.120,
 	}, "s"],
-	[0.860, DIG_READY, "s"],
+	[0.880, {
+		"grip": Vector3(0.204, 0.886, -0.101), "tip": Vector3(-0.040, -0.643, -0.765), "edge": Vector3(0.733, 0.502, -0.460), "lgrip": Vector3(-0.250, 0.140, -0.270), "twist": -0.140, "lean": -0.562, "roll": 0.000, "ll": 0.360, "sl": -0.800, "lr": -0.180, "sr": -0.260, "fw": 0.080, "hx": -0.120,
+	}, "s"],
 	[1.000, DIG_READY, "s"]
 ]
 
@@ -1994,6 +2001,86 @@ func _lerp_pose(a: Dictionary, b: Dictionary, t: float) -> Dictionary:
 # 把采集姿势套到骨架：身体高度按“腿够地”自动反解（屈膝就自然压低，脚不悬空），脚掌自动摆平（后脚按 ftr 踮起）
 # two_w：动作姿势权重（0=待机站姿 → 1=完全动作姿势）：手臂 IK 混合 + 躯干前倾/拧转、双腿、重心一起混合，
 #        所以采集开始时从待机平滑沉进准备站姿、结束时再平滑起身，循环中间权重一直是 1
+# 右腿 2-bone 解析 IK（在 root_visual/Visual 局部系内）：给定脚踝目标点，反解大腿基矩阵与小腿弯曲角
+func _leg_ik_to(leg: Node3D, shin: Node3D, t_vis: Vector3, w: float) -> void:
+	var l1 := 0.40
+	var l2 := 0.405
+	var h: Vector3 = leg.position
+	var dvec := t_vis - h
+	var dist := clampf(dvec.length(), 0.15, l1 + l2 - 0.005)
+	if dvec.length() < 0.001:
+		return
+	var dir := dvec.normalized()
+	var alpha := acos(clampf((l1 * l1 + l2 * l2 - dist * dist) / (2.0 * l1 * l2), -1.0, 1.0))
+	var beta := PI - alpha
+	var pole := Vector3(0.28, 0.05, -1.0)
+	var pp: Vector3 = (pole - dir * pole.dot(dir)).normalized()
+	var gamma := acos(clampf((l1 * l1 + dist * dist - l2 * l2) / (2.0 * l1 * dist), -1.0, 1.0))
+	var tdir: Vector3 = (dir * cos(gamma) + pp * sin(gamma)).normalized()
+	var ya := -tdir
+	var za: Vector3 = (dir - ya * dir.dot(ya)).normalized()
+	var xa: Vector3 = ya.cross(za)
+	var b_goal := Basis(xa, ya, za).orthonormalized()
+	var q_cur := leg.basis.get_rotation_quaternion()
+	leg.basis = Basis(q_cur.slerp(b_goal.get_rotation_quaternion(), w).normalized())
+	shin.rotation.x = lerpf(shin.rotation.x, -beta, w)
+
+# 工兵铲「挖掘」专用姿态：右手插铲/压柄，右脚踩铲肩踏板（fw=1 时脚踝锁在踏板上方随铲运动）后撬起
+func _apply_shovel_dig_pose(ps: Dictionary, two_w: float) -> void:
+	var bw := clampf(two_w, 0.0, 1.0)
+	var ground_node := root_visual.get_parent() as Node3D
+	torso.rotation = Vector3(lerpf(-PACK_LEAN, float(ps["lean"]), bw) - hunch, float(ps["twist"]) * bw, float(ps["roll"]) * bw)
+	pelvis.rotation = Vector3(0.0, float(ps["twist"]) * 0.25 * bw, 0.0)
+	root_visual.position.x = 0.0
+	root_visual.position.z = 0.0
+	# 支撑左腿（外侧微张 -0.20）按欧拉角摆位，并用左腿踝高反解髋部垂直落差，保证左脚始终平踩地面
+	var ll: float = lerpf(IDLE_HIP_L, float(ps["ll"]), bw)
+	var sl: float = lerpf(-IDLE_KNEE_L, float(ps["sl"]), bw)
+	leg_l.rotation = Vector3(ll, 0.0, -0.10 * bw)
+	shin_l.rotation.x = sl
+	var la_loc: Vector3 = leg_l.basis * Vector3(0.0, -0.40, 0.0) + (leg_l.basis * shin_l.basis) * Vector3(0.0, -0.405, 0.0)
+	root_visual.position.y = (-la_loc.y - 0.828) * bw
+	foot_l.rotation = Vector3(-(leg_l.rotation.x + shin_l.rotation.x), 0.0, -leg_l.rotation.z)
+	torso.force_update_transform()
+	# 手与铲方向：由地面系折算到 torso 局部系复用单手采集 IK（刃口在 weapon 局部 -Y，by=-tip）
+	var xf_t_inv := torso.global_transform.affine_inverse()
+	var gb := ground_node.global_transform.basis
+	var gt := ground_node.global_transform
+	var g_t: Vector3 = xf_t_inv * (gt * (ps["grip"] as Vector3))
+	var tip_t: Vector3 = (xf_t_inv.basis * (gb * (ps["tip"] as Vector3))).normalized()
+	var edge_t: Vector3 = (xf_t_inv.basis * (gb * (ps["edge"] as Vector3))).normalized()
+	var ps_t := ps.duplicate()
+	ps_t["grip"] = g_t
+	ps_t["tip"] = tip_t
+	ps_t["edge"] = edge_t
+	_apply_gather_ik(ps_t, bw)
+	var lgt: Vector3 = ps["lgrip"]
+	var rl2 := _arm_ik_exact(arm_l.position, lgt, -1.0)
+	arm_l.basis = Basis(Quaternion.from_euler(POSE_IDLE["al"]).slerp(Quaternion(rl2[0] as Basis), bw))
+	fore_l.rotation.x = lerpf(float(POSE_IDLE["fl"]), float(rl2[1]), bw)
+	head.rotation.x = -float(ps["lean"]) * 0.35 * bw + float(ps["hx"]) * bw
+	head.rotation.y = -float(ps["twist"]) * 0.55 * bw
+	# 右脚：在「地面宽V站姿踝点」与「铲肩踏板上方踝点」之间按 fw 插值，跨步段加 0.24m 抬脚弧线
+	var fw := float(ps.get("fw", 0.0)) * bw
+	var lr: float = lerpf(IDLE_HIP_R, float(ps["lr"]), bw)
+	var sr: float = lerpf(-IDLE_KNEE_R, float(ps["sr"]), bw)
+	var br_e := Basis.from_euler(Vector3(lr, 0.0, 0.20 * bw))
+	var sr_e := Basis.from_euler(Vector3(sr, 0.0, 0.0))
+	var rest_ankle: Vector3 = leg_r.position + br_e * Vector3(0.0, -0.40, 0.0) + (br_e * sr_e) * Vector3(0.0, -0.405, 0.0)
+	rest_ankle.y = 0.072 - root_visual.position.y
+	var t_vis := rest_ankle
+	if weapon != null and fw > 0.001:
+		weapon.force_update_transform()
+		var step_w: Vector3 = weapon.to_global(Vector3(0.0, -0.32, 0.06))
+		var step_ground: Vector3 = ground_node.global_transform.affine_inverse() * step_w
+		# 踝关节在鞋底上方约 0.075m，再加 0.006m 让鞋底落在踏板上
+		var tread_ankle: Vector3 = Vector3(step_ground.x, step_ground.y + 0.081, step_ground.z) - Vector3(0.0, root_visual.position.y, 0.0)
+		var arc_h := sin(PI * clampf(fw, 0.0, 1.0)) * 0.24
+		t_vis = rest_ankle.lerp(tread_ankle, fw) + Vector3(0.0, arc_h, 0.0)
+	_leg_ik_to(leg_r, shin_r, t_vis, bw)
+	var b_lr := leg_r.basis * shin_r.basis
+	foot_r.basis = b_lr.inverse() * Basis(Vector3(1.0, 0.0, 0.0), -0.14 * fw * bw)
+
 func _apply_action_pose(ps: Dictionary, two_w: float = 0.0) -> void:
 	var bw := clampf(two_w, 0.0, 1.0)
 	var ll: float = lerpf(IDLE_HIP_L, float(ps["ll"]), bw)
@@ -2318,8 +2405,8 @@ func _apply_gather_ik(ps: Dictionary, w: float) -> void:
 	if weapon == null:
 		return
 	# 先构造躯干局部系下的 weapon 目标基向量
-	# 工兵铲模型铲头在 weapon 局部 +Y（柄尾 -Y），火把火焰端也在 +Y，因此这两类 by 取 +tip；斧/镐开刃端在 -Y 取 -tip
-	var by := tip if (weapon_kind == "shovel" or weapon_kind == "torch") else -tip
+	# 火把火焰端在 weapon 局部 +Y 取 +tip；斧/镐/工兵铲刃口均在 -Y（工兵铲 +Y 为 D 字柄尾）取 -tip
+	var by := tip if weapon_kind == "torch" else -tip
 	var wb_t: Basis
 	if weapon_kind == "shovel":
 		var bx_s := (edge - by * edge.dot(by)).normalized()
@@ -4883,7 +4970,7 @@ func _process(delta: float) -> void:
 			var wm := 1.0 if chop_loop else _twohand_weight(p)
 			_act_w = move_toward(_act_w, wm, delta / 0.12)
 			if weapon_kind == "shovel":
-				_apply_action_pose(_sample_keys(DIG_KEYS, p), _act_w)
+				_apply_shovel_dig_pose(_sample_keys(DIG_KEYS, p), _act_w)
 			else:
 				_apply_action_pose(_sample_keys(MINE_KEYS, p), _act_w)
 			posed = true
@@ -4931,7 +5018,10 @@ func _process(delta: float) -> void:
 	elif chop_loop and attack_mode == "mine":
 		# 挖矿/挖掘两击之间保持屈膝俯身准备姿，不回笔直待机
 		_act_w = move_toward(_act_w, 1.0, delta / 0.12)
-		_apply_action_pose(DIG_READY if weapon_kind == "shovel" else MINE_READY, _act_w)
+		if weapon_kind == "shovel":
+			_apply_shovel_dig_pose(DIG_READY, _act_w)
+		else:
+			_apply_action_pose(MINE_READY, _act_w)
 		posed = true
 	elif chop_loop and attack_mode == "chop":
 		# 采集中两刀之间的空帧：保持屈膝前倾的准备站姿，绝不停回笔直待机

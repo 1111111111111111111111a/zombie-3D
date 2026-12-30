@@ -2849,10 +2849,10 @@ func _setup_toolb() -> void:
 
 		{"d": 1.5, "pos": p_shov, "slot": 8, "fire": false, "ev": ""},             # 10 切工兵铲走向矿 2
 		{"d": 1.1, "pos": p_shov, "slot": -1, "fire": false, "ev": ""},            # 11 展示「挖掘」标签（与挖矿区分）
-		{"d": 3.2, "pos": p_shov, "slot": -1, "fire": true, "ev": ""},             # 12 工兵铲挖碎矿 2
+		{"d": 4.8, "pos": p_shov, "slot": -1, "fire": true, "ev": ""},             # 12 工兵铲挖碎矿 2（1.6s 踩撬一记，4.8s 打满 3 下碎矿）
 
 		{"d": 1.5, "pos": p_hemp, "slot": -1, "fire": false, "ev": ""},            # 13 持工兵铲走到麻丛旁：按钮标签变「采麻」
-		{"d": 2.65, "pos": p_hemp, "slot": -1, "fire": true, "ev": ""},             # 14 采麻掉布料飞入包
+		{"d": 3.25, "pos": p_hemp, "slot": -1, "fire": true, "ev": ""},             # 14 采麻掉布料飞入包
 
 		{"d": 1.2, "pos": p_cb, "slot": 7, "fire": false, "ev": ""},               # 15 切撬棍走向交战点
 		{"d": 0.8, "pos": p_cb, "slot": -1, "fire": false, "ev": "spawn_crow"},    # 16 刷 3 只丧尸，展示怪靠近时优先战斗键
