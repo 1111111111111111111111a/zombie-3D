@@ -1504,16 +1504,23 @@ func _run_gunpose(delta: float) -> void:
 		_gun_step = 4
 		m.set_gun_aim(false)
 		m.equip_weapon("rifle")
-	if t >= 14.8 and t < 16.4:
-		player.demo_move = Vector3(0.35, 0.0, -1.0).normalized() * 0.9
-	if t >= 16.4 and t < 18.3:
-		player.demo_move = Vector3(-0.45, 0.0, -1.0).normalized()
-		player.demo_run = true
-
-	# 朝向：14.2s 前固定略朝镜头方向站立展示；走跑段由 demo_move 自然带动朝向
-	if t < 14.2:
+	if t < 14.8:
 		player.look_at_pos(player.global_position + Vector3(0.45, 0.0, -5.0))
-	elif t >= 18.3:
+	if t >= 14.8 and t < 17.2:
+		# 步枪沿路直线奔跑携行（朝世界 -Z 跑）
+		player.demo_move = Vector3(0.0, 0.0, -1.0)
+		player.demo_run = true
+	elif t >= 17.2 and t < 17.9:
+		# 停步端枪站稳
+		player.look_at_pos(player.global_position + Vector3(-0.3, 0.0, -5.0))
+	if t >= 17.9 and _gun_step < 5:
+		_gun_step = 5
+		m.equip_weapon("pistol")
+	if t >= 18.6 and t < 20.8:
+		# 手枪沿路折返奔跑携行（朝世界 +Z 跑回起点方向）
+		player.demo_move = Vector3(0.0, 0.0, 1.0)
+		player.demo_run = true
+	elif t >= 20.8:
 		player.look_at_pos(player.global_position + Vector3(0.4, 0.0, -5.0))
 
 	# 镜头：不同段换机位看清握持与抵肩细节
@@ -1537,10 +1544,17 @@ func _run_gunpose(delta: float) -> void:
 		var dist_scale := lerpf(1.0, 0.84, u3)
 		var u4 := smoothstep(11.6, 12.6, t)
 		off = Vector3(lerpf(-1.75, 0.85, u4), 0.38, -2.15) * dist_scale
-	else:
-		# 走跑携行：侧面偏前跟拍
+	elif t < 20.8:
+		# 跑步携行：固定世界前侧 3/4 机位（看枪口朝向、双手托枪和前臂摆动；停步时硬切到另一侧前方）
 		target = player.global_position + Vector3(0.0, 1.15, 0.0)
-		off = Vector3(2.30, 0.35, -1.40)
+		var roff := Vector3(1.95, 0.35, -2.35) if t < 17.6 else Vector3(-1.95, 0.38, 2.35)
+		cam.global_position = target + roff
+		cam.look_at(target, Vector3.UP)
+		return
+	else:
+		# 停步收枪回正
+		target = player.global_position + Vector3(0.0, 1.18, 0.0)
+		off = Vector3(1.85, 0.42, -1.95)
 	var want_cam := player.global_position + basis_p * off
 	cam.global_position = cam.global_position.lerp(want_cam, clampf(delta * 5.0, 0.0, 1.0)) if cam.global_position.length() > 0.01 else want_cam
 	cam.look_at(target, Vector3.UP)
@@ -1592,8 +1606,8 @@ func _run_topgun(delta: float) -> void:
 		else:
 			player.look_at_pos(aim_pt)
 	elif t < 9.4:
-		# 步枪跑步携行（向右前方跑回中路，枪收稳不甩臂）再停步面向前方
-		if t < 8.2:
+		# 步枪跑步携行（向右前方跑回中路，双手握稳、前倾微拧身、枪带惯性滞后）再停步面向前方
+		if t < 8.8:
 			player.demo_move = Vector3(1.0, 0.0, -0.2).normalized()
 			player.demo_run = true
 		else:

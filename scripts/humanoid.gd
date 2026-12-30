@@ -2069,7 +2069,11 @@ func equip_weapon(kind: String) -> void:
 		k = "rifle"
 	if k != "rifle" and k != "pistol":
 		k = "machete"
+	var prev_k := weapon_kind
 	weapon_kind = k
+	if prev_k != k and prev_k != "machete" and k != "machete":
+		# 枪换枪不硬切：权重先回落再抬起，动作上像收枪再端枪（0.2s 过渡）
+		_gun_w = minf(_gun_w, 0.25)
 	_update_weapon_vis()
 	if kind != "machete":
 		attack_t = -1.0
@@ -2242,16 +2246,32 @@ func _apply_gun_stance(delta: float) -> void:
 
 	# 跑步持枪：枪收得更稳更低，不随手臂前后甩动；瞄准时跑步则回到低戒备携行
 	if run_k > 0.01:
-		var rk := run_k * (1.0 - a * 0.0)
-		var run_gr := Vector3(0.17, 1.12, -0.31) if is_r else Vector3(0.11, 1.08, -0.32)
-		var run_mdir := Vector3(-0.26, -0.56, -0.79).normalized() if is_r else Vector3(-0.10, -0.58, -0.81).normalized()
+		# 端枪跑步（按僵毁携行口径 + 去木偶感）：
+		# 1) 上身随跑前倾（约 13°）、肩胯随脚步轻微交替拧转/侧摆（幅度比持刀跑步小，枪端得稳但人不是焊死的）；
+		# 2) 枪更贴近腹胸下方收稳，靠双臂缓冲抵消一部分身体弹跳（枪的世界高度变化小于胸口起伏，有重量惯性而不是和胸口焊死同步）；
+		# 3) 枪口随每一步落地轻微滞后点动、前后小幅惯性涌动，走↔跑由 run_k 平滑混合。
+		var rk := run_k * (1.0 - a)
+		# 携行握位必须在左臂 IK 臂展内（左肩到护木左腕锚点约 0.45–0.48m，臂展上限约 0.53m），保证左手全程托住护木不脱手
+		var run_gr := Vector3(0.08, 1.24, -0.23) if is_r else Vector3(0.06, 1.17, -0.25)
+		var run_mdir := Vector3(-0.34, -0.32, -0.88).normalized() if is_r else Vector3(-0.20, -0.44, -0.87).normalized()
 		gr = gr.lerp(run_gr, rk)
 		mdir = mdir.lerp(run_mdir, rk).normalized()
-		t_twist = lerpf(t_twist, -0.22, rk)
-		h_yaw = lerpf(h_yaw, 0.12, rk)
+		# 步伐相位振荡（lag 为枪相对躯干的相位滞后，模拟手臂缓冲惯性）
+		var ph := run_phase
+		var lag := ph - 1.1
+		t_lean = lerpf(t_lean, -0.19 - 0.025 * sin(ph * 2.0 - 0.5), rk)
+		t_twist = lerpf(t_twist, -0.14 + sin(ph - 0.35) * 0.08, rk)
+		t_roll = lerpf(t_roll, -sin(ph) * 0.040, rk)
+		# 抵消胸口同步弹跳并加滞后半拍的小幅浮动（枪不再和躯干 1:1 同步上下跳）
+		gr.y += (-0.020 * sin(ph * 2.0) - 0.013 * sin(lag * 2.0)) * rk
+		gr.z += sin(lag * 2.0) * 0.012 * rk
+		gr.x += sin(lag) * 0.012 * rk
+		# 枪口方向轻微俯仰点动（不左右甩）
+		mdir = (mdir + Vector3(0.0, -0.045 * sin(lag * 2.0), 0.0)).normalized()
+		h_pitch = lerpf(h_pitch, -0.06 + sin(ph * 2.0 - 0.9) * 0.02, rk)
 	# 待机呼吸与走路轻微起伏（不甩臂，只是整把枪很轻地浮动）
 	var br := sin(_t * TAU / BREATHE_T)
-	var bob := sin(run_phase * 2.0) * 0.012 * walk_k
+	var bob := sin(run_phase * 2.0) * 0.012 * walk_k * (1.0 - run_k)
 	gr.y += br * 0.004 * (1.0 - walk_k) + bob
 	mdir = (mdir + Vector3(0.0, br * 0.008 * (1.0 - walk_k), 0.0)).normalized()
 
@@ -2311,7 +2331,6 @@ func _apply_gun_stance(delta: float) -> void:
 	var ql := arm_l.basis.get_rotation_quaternion().slerp(bl_full.get_rotation_quaternion(), w)
 	arm_l.basis = Basis(ql)
 	fore_l.rotation = Vector3(lerpf(fore_l.rotation.x, frl_full, w), 0.0, 0.0)
-
 	# 双腿前后错开微屈膝的瞄准站姿（左前右后，脚不抬离地面：屈膝略沉髋）
 	if kind == "player":
 		var aw := a * w
