@@ -1941,7 +1941,7 @@ func _apply_twohand(ps: Dictionary, w: float) -> void:
 # ———————— v0.34 枪械模型 + 持枪姿势（步枪双手抵肩 / 手枪双手据枪）————————
 # 左手辅助握持模型：直接挂在枪上（随枪走，永不脱手/悬浮），左臂 IK 把左前臂末端送到手腕锚点 wrist_anchor
 # 枪局部空间手腕锚点常量（左手 IK 目标与桥接管共用，保证严丝合缝）
-const SUP_WRIST_RIFLE := Vector3(-0.008, 0.012, -0.202)
+const SUP_WRIST_RIFLE := Vector3(-0.010, 0.014, -0.226)
 const SUP_WRIST_PISTOL := Vector3(-0.066, -0.056, 0.018)
 
 # 步枪：掌心托在护木下方，四指从护木左侧绕上去扣住护木上沿，拇指按在护木右侧
@@ -1971,7 +1971,7 @@ func _build_sup_hand_pistol(parent: Node3D) -> void:
 	# 四指：从掌内侧绕过握把左前角（y 集中在 -0.052~+0.006，全部在扳机护圈下方）
 	for i in 4:
 		var fy := -0.052 + float(i) * 0.019
-		_fseg(sh, Vector3(-0.034, fy, -0.024), Vector3(-0.006, fy + 0.002, -0.048), 0.0100, 0.0090, _skin_col)
+		_fseg(sh, Vector3(-0.032, fy, -0.022), Vector3(-0.008, fy + 0.002, -0.041), 0.0100, 0.0090, _skin_col)
 	# 左拇指：沿套筒座左侧前伸
 	_fseg(sh, Vector3(-0.042, 0.008, 0.008), Vector3(-0.020, 0.014, -0.026), 0.0110, 0.0095, _skin_col)
 
@@ -2218,30 +2218,33 @@ func _apply_gun_stance(delta: float) -> void:
 	var gr := Vector3.ZERO
 	var mdir := Vector3.FORWARD
 	var cant := 0.0
+	# 按《僵尸毁灭工程》（Project Zomboid）口径：
+	# 瞄准=侧身刃形站姿（左肩前送、右肩后坐抵枪托）+ 双臂前伸、枪身接近水平直指向目标 + 头回正顺枪线看目标（不埋头）；
+	# 未瞄准低戒备=双手端在腰前、枪口斜向下前方约 30°。
 	if is_r:
-		t_lean = lerpf(-0.12, -0.07, a)
-		t_twist = lerpf(-0.30, -0.48, a)
-		t_roll = lerpf(0.02, 0.01, a)
-		h_pitch = lerpf(-0.04, -0.12, a)
-		h_yaw = lerpf(0.14, 0.05, a)
-		gr = Vector3(0.20, 1.10, -0.28).lerp(Vector3(0.165, 1.285, -0.27), a)
-		mdir = Vector3(-0.16, -0.44, -0.885).lerp(Vector3(-0.02, -0.008, -0.9998), a).normalized()
-		cant = lerpf(0.10, 0.04, a)
+		t_lean = lerpf(-0.10, -0.09, a)
+		t_twist = lerpf(-0.22, -0.62, a)
+		t_roll = lerpf(0.02, 0.02, a)
+		h_pitch = lerpf(-0.03, -0.05, a)
+		h_yaw = 0.0   # 后面按 mdir 方位角 - t_twist 精确对齐，保证头正对枪口方向
+		gr = Vector3(0.16, 1.06, -0.33).lerp(Vector3(0.13, 1.31, -0.30), a)
+		mdir = Vector3(-0.32, -0.52, -0.79).normalized().lerp(Vector3(-0.02, 0.0, -1.0).normalized(), a).normalized()
+		cant = lerpf(0.08, 0.03, a)
 	else:
-		t_lean = lerpf(-0.09, -0.11, a)
-		t_twist = lerpf(-0.06, -0.05, a)
+		t_lean = lerpf(-0.09, -0.16, a)
+		t_twist = lerpf(-0.12, -0.28, a)
 		t_roll = 0.0
-		h_pitch = lerpf(-0.06, -0.11, a)
-		h_yaw = lerpf(0.05, 0.03, a)
-		gr = Vector3(0.15, 1.10, -0.30).lerp(Vector3(0.048, 1.33, -0.42), a)
-		mdir = Vector3(-0.08, -0.48, -0.87).lerp(Vector3(-0.015, 0.0, -1.0), a).normalized()
-		cant = lerpf(0.05, 0.0, a)
+		h_pitch = lerpf(-0.04, -0.10, a)
+		h_yaw = 0.0
+		gr = Vector3(0.10, 1.05, -0.34).lerp(Vector3(0.09, 1.38, -0.45), a)
+		mdir = Vector3(-0.10, -0.62, -0.78).normalized().lerp(Vector3(-0.02, 0.0, -1.0).normalized(), a).normalized()
+		cant = lerpf(0.04, 0.0, a)
 
 	# 跑步持枪：枪收得更稳更低，不随手臂前后甩动；瞄准时跑步则回到低戒备携行
 	if run_k > 0.01:
 		var rk := run_k * (1.0 - a * 0.0)
-		var run_gr := Vector3(0.20, 1.14, -0.27) if is_r else Vector3(0.15, 1.10, -0.29)
-		var run_mdir := Vector3(-0.16, -0.54, -0.82).normalized() if is_r else Vector3(-0.08, -0.56, -0.82).normalized()
+		var run_gr := Vector3(0.17, 1.12, -0.31) if is_r else Vector3(0.11, 1.08, -0.32)
+		var run_mdir := Vector3(-0.26, -0.56, -0.79).normalized() if is_r else Vector3(-0.10, -0.58, -0.81).normalized()
 		gr = gr.lerp(run_gr, rk)
 		mdir = mdir.lerp(run_mdir, rk).normalized()
 		t_twist = lerpf(t_twist, -0.22, rk)
@@ -2263,6 +2266,8 @@ func _apply_gun_stance(delta: float) -> void:
 	var cur_tw := torso.rotation.y
 	var cur_rl := torso.rotation.z
 	torso.rotation = Vector3(lerpf(cur_lean, t_lean, w), lerp_angle(cur_tw, t_twist, w), lerpf(cur_rl, t_roll, w))
+	var target_yaw_m := atan2(-mdir.x, -mdir.z)
+	h_yaw = target_yaw_m - lerpf(cur_tw, t_twist, w)
 	head.rotation = Vector3(lerpf(head.rotation.x, h_pitch, w), lerp_angle(head.rotation.y, h_yaw, w), lerpf(head.rotation.z, 0.0, w))
 
 	# root_visual（模型空间相对父节点的变换）与 torso 的合成：torso 在模型空间的位置与朝向
@@ -2306,6 +2311,17 @@ func _apply_gun_stance(delta: float) -> void:
 	var ql := arm_l.basis.get_rotation_quaternion().slerp(bl_full.get_rotation_quaternion(), w)
 	arm_l.basis = Basis(ql)
 	fore_l.rotation = Vector3(lerpf(fore_l.rotation.x, frl_full, w), 0.0, 0.0)
+
+	# 双腿前后错开微屈膝的瞄准站姿（左前右后，脚不抬离地面：屈膝略沉髋）
+	if kind == "player":
+		var aw := a * w
+		leg_l.rotation.x += 0.15 * aw
+		leg_r.rotation.x -= 0.13 * aw
+		shin_l.rotation.x -= 0.12 * aw
+		shin_r.rotation.x -= 0.18 * aw
+		leg_l.rotation.z = lerpf(leg_l.rotation.z, -0.06, aw)
+		leg_r.rotation.z = lerpf(leg_r.rotation.z, 0.08, aw)
+		root_visual.position.y -= 0.025 * aw
 
 # 脚下接触阴影（v0.14）：软边圆斑，随步伐微调大小/浓淡/位置（由 _process 每帧更新）
 func _build_shadow() -> void:
