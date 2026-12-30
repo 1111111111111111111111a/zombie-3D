@@ -19,18 +19,6 @@ var player: Player3D = null
 var touch_ui := true
 var move_vec := Vector2.ZERO
 var fire_held := false
-# 开火键拖动瞄准（类似右半屏虚拟摇杆）：按住进入瞄准、推出外圈阈值才自动射击；短按轻点补一发
-const AIM_FIRE_R := 46.0      # 拖出此半径（HUD 逻辑像素）判定为「到范围开枪」
-const AIM_DEAD_R := 13.0      # 小于此半径不更新瞄准方向，防手指微抖甩头
-const AIM_STICK_MAX := 60.0   # 摇杆帽相对圆心最大绘制偏移
-var aim_drag_active := false
-var aim_drag_firing := false
-var aim_drag_dir := Vector2.ZERO      # 瞄准方向（HUD 系 x右 y下，仅在长度超过死区后更新）
-var aim_drag_len := 0.0               # 当前拖出距离（未限幅）
-var aim_drag_origin := Vector2.ZERO   # 瞄准摇杆圆心（手指按下点）
-var aim_drag_off := Vector2.ZERO      # 摇杆帽绘制偏移
-var _fire_hold_t := 0.0
-var _fire_max_d := 0.0
 var _joy_id := -99          # -99 空闲，>=0 触屏手指编号，-2 鼠标拖动
 var _fire_id := -99
 var _mouse_ui := false
@@ -86,8 +74,6 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
-	if aim_drag_active:
-		_fire_hold_t += delta
 	if hurt_flash > 0.0:
 		hurt_flash = maxf(0.0, hurt_flash - delta * 2.6)
 	if _toast_t > 0.0:
@@ -165,13 +151,6 @@ func _touch_down(idx: int, pos: Vector2) -> bool:
 	if pos.distance_to(_fire_c()) <= 78.0:
 		_fire_id = idx
 		fire_held = true
-		aim_drag_active = true
-		aim_drag_firing = false
-		aim_drag_origin = pos
-		aim_drag_len = 0.0
-		aim_drag_off = Vector2.ZERO
-		_fire_hold_t = 0.0
-		_fire_max_d = 0.0
 		flash_button("fire", 0.18)
 		return true
 	# 左下摇杆热区放宽到周围一圈，手指落点偏一点也能抓起
@@ -187,15 +166,8 @@ func _touch_up(idx: int) -> void:
 		_knob_off = Vector2.ZERO
 		move_vec = Vector2.ZERO
 	if _fire_id == idx:
-		# 短按轻点（未拖出阈值且按下时间 < 0.22s）：补一发常规自动辅助射击/挥砍
-		if _fire_max_d < AIM_FIRE_R and _fire_hold_t < 0.22:
-			trigger_ui("tap_fire")
 		_fire_id = -99
 		fire_held = false
-		aim_drag_active = false
-		aim_drag_firing = false
-		aim_drag_len = 0.0
-		aim_drag_off = Vector2.ZERO
 
 func _update_joy_vec(pos: Vector2) -> void:
 	var d := pos - _joy_c()
@@ -205,17 +177,6 @@ func _update_joy_vec(pos: Vector2) -> void:
 	_knob_off = d
 	var v := d / maxr
 	move_vec = Vector2.ZERO if v.length() < 0.10 else v
-
-func _update_fire_drag(pos: Vector2) -> void:
-	if not aim_drag_active:
-		return
-	var d := pos - aim_drag_origin
-	aim_drag_len = d.length()
-	_fire_max_d = maxf(_fire_max_d, aim_drag_len)
-	aim_drag_off = d.limit_length(AIM_STICK_MAX)
-	if aim_drag_len >= AIM_DEAD_R:
-		aim_drag_dir = d.normalized()
-	aim_drag_firing = aim_drag_len >= AIM_FIRE_R
 
 func _input(event: InputEvent) -> void:
 	if not touch_ui:
@@ -231,11 +192,6 @@ func _input(event: InputEvent) -> void:
 		if event.index == _joy_id:
 			_update_joy_vec(_to_canvas_pos(event.position))
 			get_viewport().set_input_as_handled()
-		elif event.index == _fire_id:
-			_update_fire_drag(_to_canvas_pos(event.position))
-			get_viewport().set_input_as_handled()
-	elif event is InputEventMouseMotion and _fire_id == -2 and aim_drag_active:
-		_update_fire_drag(_to_canvas_pos(event.position))
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		var mp := _to_canvas_pos(event.position)
 		if event.pressed:
@@ -444,9 +400,7 @@ func _draw_touch_ui(c: Control) -> void:
 	c.draw_circle(fc, 66.0, Color(0.24, 0.09, 0.06, 0.58) if kind != "machete" else Color(0.08, 0.09, 0.08, 0.58))
 	c.draw_arc(fc, 66.0, 0.0, TAU, 48, Color(0.96, 0.76, 0.34, 0.55), 2.5, true)
 	var firing_now := fire_held
-	var aim_only_ring := aim_drag_active and not aim_drag_firing
-	var hl_a := 0.85 if (firing_now or fl_on) else (0.42 if aim_only_ring else 0.0)
-	c.draw_arc(fc, 69.0, 0.0, TAU, 48, Color(1.0, 0.80, 0.38, hl_a), 4.0, true)
+	c.draw_arc(fc, 69.0, 0.0, TAU, 48, Color(1.0, 0.80, 0.38, 0.85 if (firing_now or fl_on) else 0.0), 4.0, true)
 	if kind == "machete":
 		_draw_machete_icon(c, fc + Vector2(0.0, -20.0), 1.05, Color(0.95, 0.90, 0.76))
 		_draw_outlined(c, Vector2(fc.x - 40.0, fc.y + 28.0), "挥砍", 24, Color(0.98, 0.94, 0.82), HORIZONTAL_ALIGNMENT_CENTER, 80.0, 5)
@@ -494,28 +448,6 @@ func _draw_touch_ui(c: Control) -> void:
 	for d in [Vector2(0, -1), Vector2(0, 1), Vector2(-1, 0), Vector2(1, 0)]:
 		c.draw_line(ac + Vector2(0, -5) + d * 9.0, ac + Vector2(0, -5) + d * 16.0, acol, 2.2)
 	_draw_outlined(c, Vector2(ac.x - 36.0, ac.y + 27.0), "瞄准", 14, acol, HORIZONTAL_ALIGNMENT_CENTER, 72.0, 4)
-
-	# 5.5) 开火键拖动瞄准摇杆与阈值圈提示
-	if not aim_drag_active:
-		_draw_outlined(c, Vector2(fc.x - 70.0, fc.y - 76.0), "按住拖动瞄准", 14, Color(0.96, 0.88, 0.68, 0.82), HORIZONTAL_ALIGNMENT_CENTER, 140.0, 3)
-	else:
-		var org := aim_drag_origin
-		var rc_fire := Color(1.0, 0.38, 0.20, 0.98) if aim_drag_firing else Color(1.0, 0.80, 0.34, 0.88)
-		c.draw_circle(org, AIM_FIRE_R, Color(1.0, 0.38, 0.20, 0.10) if aim_drag_firing else Color(1.0, 0.80, 0.34, 0.06))
-		c.draw_arc(org, AIM_FIRE_R, 0.0, TAU, 56, rc_fire, 3.4 if aim_drag_firing else 2.4, true)
-		c.draw_arc(org, AIM_DEAD_R, 0.0, TAU, 28, Color(1.0, 1.0, 1.0, 0.34), 1.6, true)
-		for td in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1), Vector2(0, -1)]:
-			c.draw_line(org + td * (AIM_FIRE_R - 5.0), org + td * (AIM_FIRE_R + 5.0), rc_fire, 2.4)
-		var knob_p := org + aim_drag_off
-		c.draw_line(org, knob_p, rc_fire, 4.5, true)
-		c.draw_circle(knob_p, 15.0, Color(0.16, 0.11, 0.07, 0.85))
-		c.draw_circle(knob_p, 12.0, rc_fire)
-		var lbl := "瞄准中 · 推出外圈开火"
-		var lcol := Color(1.0, 0.88, 0.58)
-		if aim_drag_firing:
-			lbl = "拉栓上膛…" if (bool(info.get("bolting", false))) else "推出阈值 · 开火！"
-			lcol = Color(1.0, 0.46, 0.28) if lbl != "拉栓上膛…" else Color(1.0, 0.84, 0.40)
-		_draw_outlined(c, Vector2(org.x - 110.0, org.y - AIM_FIRE_R - 30.0), lbl, 16, lcol, HORIZONTAL_ALIGNMENT_CENTER, 220.0, 4)
 
 	# 6) 切枪 / 换弹提示 toast（顶部居中，自动淡出）
 	if _toast_t > 0.0 and _toast != "":

@@ -55,13 +55,6 @@ var mobgun_mode := false   # v0.37 手机触屏 UI：换弹 + 切换武器正式
 var mobgun_close := false  # 近景看弹匣/拉栓细节（--mobgunclose）
 var sgdemo_mode := false    # 土制猎枪单发拉栓演示（--sgdemo 正式俯视角 + 手机 HUD）
 var sgdemo_close := false   # 左前上方近景看左手拉栓/抛壳细节（--sgclose）
-var dragaim_mode := false     # 右指按住拖动瞄准、推出阈值才射击演示（--dragaim）
-var _drag_t := 0.0
-var _drag_mask := 0
-var _drag_spawned := false
-var _drag_spawn_t := 0.0
-var _aim_gizmo: Node3D = null
-var _aim_gizmo_mat: StandardMaterial3D = null
 var _sg_t := 0.0
 var slashrange_mode := false  # 柴刀去刀光与命中扇形范围验收（--slashrange）
 var _sr_t := 0.0
@@ -140,7 +133,6 @@ func _ready() -> void:
 	mobgun_close = "--mobgunclose" in OS.get_cmdline_user_args()
 	sgdemo_mode = "--sgdemo" in OS.get_cmdline_user_args() or "--sgclose" in OS.get_cmdline_user_args()
 	sgdemo_close = "--sgclose" in OS.get_cmdline_user_args()
-	dragaim_mode = "--dragaim" in OS.get_cmdline_user_args()
 	topwalk_mode = "--topwalk" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
@@ -225,14 +217,6 @@ func _ready() -> void:
 			Vector3(1.9, 0.0, -6.8), Vector3(-2.3, 0.0, -6.4), Vector3(0.2, 0.0, -9.4),
 		])
 		# 收尾近战段用的近处丧尸（稍后才刷）
-	if dragaim_mode:
-		player.demo_control = false
-		player.yaw = 0.0
-		player.rotation.y = 0.0
-		player.facing = Vector3(0.0, 0.0, -1.0)
-		player.model.equip_weapon("machete")
-		player.model.set_gun_aim(false)
-		_build_drag_aim_gizmo()
 	if sgdemo_mode:
 		_gun_step = 0
 		player.demo_control = false
@@ -1710,10 +1694,6 @@ func _run_topgun(delta: float) -> void:
 				m.fire_gun()
 
 func _on_hud_action(action: String) -> void:
-	if action == "tap_fire":
-		if player != null and not player.model.is_switching():
-			player.tap_fire_once()
-		return
 	if player == null:
 		return
 	match action:
@@ -1850,210 +1830,6 @@ func _run_sgdemo(delta: float) -> void:
 		cam.global_position = cam.global_position.lerp(want, clampf(delta * 7.5, 0.0, 1.0))
 		cam.look_at(target, Vector3.UP)
 
-# ———— 右指按住拖动瞄准：同步 HUD 状态到玩家 + 地面瞄准线 + --dragaim 演示 ————
-func _sync_hud_drag_and_fire() -> void:
-	if hud == null or player == null:
-		return
-	player.drag_aim_active = hud.aim_drag_active
-	player.drag_aim_firing = hud.aim_drag_firing
-	if hud.aim_drag_active and hud.aim_drag_dir.length() > 0.05 and cam != null:
-		var cb := cam.global_transform.basis
-		var rx := Vector3(cb.x.x, 0.0, cb.x.z).normalized()
-		var cy := Vector3(cb.z.x, 0.0, cb.z.z).normalized()   # 相机 +Z 朝向镜头外侧（屏幕下方世界方向）
-		player.drag_aim_dir = (rx * hud.aim_drag_dir.x + cy * hud.aim_drag_dir.y).normalized()
-	else:
-		player.drag_aim_dir = Vector3.ZERO
-	if not player.demo_control:
-		player.touch_move = hud.move_vec
-		player.touch_fire = hud.fire_held and (not hud.aim_drag_active or hud.aim_drag_firing)
-		player.ui_block_mouse = hud._mouse_ui or hud._joy_id == -2 or hud._fire_id == -2
-
-func _build_drag_aim_gizmo() -> void:
-	if _aim_gizmo != null:
-		return
-	_aim_gizmo = Node3D.new()
-	_aim_gizmo.name = "DragAimLine"
-	add_child(_aim_gizmo)
-	_aim_gizmo_mat = StandardMaterial3D.new()
-	_aim_gizmo_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_aim_gizmo_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	_aim_gizmo_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	_aim_gizmo_mat.disable_receive_shadows = true
-	_aim_gizmo_mat.albedo_color = Color(1.0, 0.78, 0.28, 0.5)
-	var pts := PackedVector3Array()
-	_quad_strip(pts, Vector3(-0.028, 0.06, -0.55), Vector3(0.028, 0.06, -0.55), Vector3(0.028, 0.06, -4.15), Vector3(-0.028, 0.06, -4.15))
-	_quad_strip(pts, Vector3(-0.34, 0.06, -3.85), Vector3(-0.24, 0.06, -3.92), Vector3(0.02, 0.06, -4.48), Vector3(-0.06, 0.06, -4.38))
-	_quad_strip(pts, Vector3(0.34, 0.06, -3.85), Vector3(0.24, 0.06, -3.92), Vector3(0.06, 0.06, -4.38), Vector3(-0.02, 0.06, -4.48))
-	var am := ArrayMesh.new()
-	var arr := []
-	arr.resize(Mesh.ARRAY_MAX)
-	arr[Mesh.ARRAY_VERTEX] = pts
-	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
-	var mi := MeshInstance3D.new()
-	mi.mesh = am
-	mi.material_override = _aim_gizmo_mat
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_aim_gizmo.add_child(mi)
-	_aim_gizmo.visible = false
-
-func _update_aim_gizmo() -> void:
-	if _aim_gizmo == null:
-		return
-	var on: bool = player != null and player.drag_aim_active and player.drag_aim_dir.length() > 0.05 and player.model.is_gun_equipped()
-	_aim_gizmo.visible = on
-	if on:
-		# 瞄准线起点与方向取真实枪口水平射线，保证地面线就是子弹实际飞行线
-		var wb := player.model.weapon.global_transform.basis.orthonormalized() if player.model.weapon != null else Basis.IDENTITY
-		var bd: Vector3 = -wb.z
-		bd = Vector3(bd.x, 0.0, bd.z)
-		bd = bd.normalized() if bd.length() > 0.05 else player.drag_aim_dir
-		var wpos: Vector3 = player.model.weapon.global_position if player.model.weapon != null else player.global_position
-		_aim_gizmo.global_position = Vector3(wpos.x, player.global_position.y, wpos.z)
-		_aim_gizmo.rotation.y = atan2(-bd.x, -bd.z)
-		_aim_gizmo_mat.albedo_color = Color(1.0, 0.36, 0.18, 0.85) if player.drag_aim_firing else Color(1.0, 0.80, 0.30, 0.52)
-
-func _drag_wdir(dv: Vector2) -> Vector3:
-	if cam == null:
-		return Vector3(dv.x, 0.0, dv.y).normalized()
-	var cb := cam.global_transform.basis
-	var rx := Vector3(cb.x.x, 0.0, cb.x.z).normalized()
-	var cy := Vector3(cb.z.x, 0.0, cb.z.z).normalized()
-	return (rx * dv.x + cy * dv.y).normalized()
-
-func _spawn_drag_cluster(dv: Vector2, dists: Array) -> void:
-	var d := _drag_wdir(dv)
-	var side := Vector3(-d.z, 0.0, d.x)
-	for i in range(dists.size()):
-		var dd := float(dists[i])
-		var lat := (float(i % 2) * 2.0 - 1.0) * 0.22
-		var z := spawn_zombie("walker", player.global_position + d * dd + side * lat, false)
-		if z != null:
-			z.player = null
-			z.aggro_range = 0.0
-			_gun_targets.append(z)
-
-func _muzzle_ground_origin() -> Vector3:
-	if player.model.weapon != null:
-		var wpos: Vector3 = player.model.weapon.global_position
-		return Vector3(wpos.x, player.global_position.y, wpos.z)
-	return player.global_position
-
-func _spawn_drag_clusters() -> void:
-	# 段 1 霰弹靶：近距摆在枪口水平射线附近，鹿弹一发散射能密集命中
-	var org := _muzzle_ground_origin()
-	var d1 := _drag_wdir(Vector2(66.0, -28.0))
-	var s1 := Vector3(-d1.z, 0.0, d1.x)
-	for spec in [[3.5, -0.08], [3.85, 0.12], [4.3, 0.0]]:
-		var z := spawn_zombie("walker", org + d1 * float(spec[0]) + s1 * float(spec[1]), false)
-		if z != null:
-			z.player = null
-			z.aggro_range = 0.0
-	# 段 4 步枪扫射靶：沿「推出左前」到「扫向正上」的扇面弧均匀摆一排 7 只，演示手指扫动带动弹流扫过
-	var dir_b := _drag_wdir(Vector2(-72.0, -24.0))
-	var dir_c := _drag_wdir(Vector2(-30.0, -72.0))
-	var a0 := atan2(dir_b.x, dir_b.z)
-	var a1 := atan2(dir_c.x, dir_c.z)
-	for i in range(7):
-		var u := float(i) / 6.0
-		var ang := lerp_angle(a0, a1, u)
-		var dir := Vector3(sin(ang), 0.0, cos(ang))
-		var z2 := spawn_zombie("walker", player.global_position + dir * 4.4, false)
-		if z2 != null:
-			z2.player = null
-			z2.aggro_range = 0.0
-	# 轻点辅助段：正前方近处 1 只
-	_sg_spawn_pack([Vector3(0.3, 0.0, -3.8)])
-
-func _run_dragaim(delta: float) -> void:
-	if not _drag_spawned:
-		_drag_spawn_t += delta
-		if _drag_spawn_t >= 0.85:
-			# 等第 4 格猎枪装备与站姿混合完成后，按当时真实枪口水平位置生成靶群
-			_drag_spawned = true
-			_spawn_drag_clusters()
-	_drag_t += delta
-	var t := _drag_t
-	if t >= 1.55 and (_drag_mask & 64) == 0:
-		_drag_mask |= 64
-		hud.show_toast("圈内拖动：只瞄准，不开枪")
-	if t >= 3.32 and (_drag_mask & 128) == 0:
-		_drag_mask |= 128
-		hud.show_toast("推出外圈：开枪！拉完栓才打下一发")
-	if t >= 5.10 and (_drag_mask & 256) == 0:
-		_drag_mask |= 256
-		hud.show_toast("没推出阈值就松手：不补枪")
-	if t >= 9.75 and (_drag_mask & 512) == 0:
-		_drag_mask |= 512
-		hud.show_toast("步枪：推外圈连发，不松手拖动扫射")
-	if t >= 0.45 and (_drag_mask & 1) == 0:
-		_drag_mask |= 1
-		hud.trigger_ui("slot_shotgun")
-	if t >= 7.00 and (_drag_mask & 2) == 0:
-		_drag_mask |= 2
-		hud._touch_down(0, hud._fire_c())
-	if t >= 7.10 and (_drag_mask & 4) == 0:
-		_drag_mask |= 4
-		hud._touch_up(0)
-	if t >= 8.40 and (_drag_mask & 8) == 0:
-		_drag_mask |= 8
-		var sr: Rect2 = hud._slot_rect(1)
-		hud._touch_down(1, sr.get_center())
-	if t >= 8.44 and (_drag_mask & 16) == 0:
-		_drag_mask |= 16
-		hud._touch_up(1)
-
-	# 段 1：猎枪先在阈值内瞄准 1s 不射击，再推出阈值（66,-28）按住 1.1s 打两枪+拉栓，4.35s 松手
-	if t >= 1.50 and t < 4.35:
-		_drive_drag_finger(0, [
-			[1.50, Vector2(0, 0)], [1.95, Vector2(28, -11)], [2.95, Vector2(28, -11)],
-			[3.32, Vector2(66, -28)], [4.35, Vector2(66, -28)],
-		], t)
-	elif t >= 4.35 and t < 5.00 and hud._fire_id == 0:
-		hud._touch_up(0)
-
-	# 段 2：按住拖到阈值内（(-24,26) 约 35px < 46px）瞄准后原圈松手 → 全程一发不开
-	if t >= 5.00 and t < 6.35:
-		_drive_drag_finger(0, [
-			[5.00, Vector2(0, 0)], [5.45, Vector2(-24, 26)], [6.35, Vector2(-24, 26)],
-		], t)
-	elif t >= 6.35 and t < 6.90 and hud._fire_id == 0:
-		hud._touch_up(0)
-
-	# 段 4：步枪阈值内瞄准（不射击）→ 推到左前阈值外连发 → 不松手扫向正上 → 松手即停
-	if t >= 9.60 and t < 13.35:
-		_drive_drag_finger(0, [
-			[9.60, Vector2(0, 0)], [10.00, Vector2(26, 18)], [10.80, Vector2(26, 18)],
-			[11.15, Vector2(-72, -24)], [11.75, Vector2(-72, -24)],
-			[12.10, Vector2(-50, -52)], [12.65, Vector2(-50, -52)],
-			[12.95, Vector2(-30, -72)], [13.35, Vector2(-30, -72)],
-		], t)
-	elif t >= 13.35 and t < 13.70 and hud._fire_id == 0:
-		hud._touch_up(0)
-
-	if t >= 13.85 and (_drag_mask & 32) == 0:
-		_drag_mask |= 32
-		hud.show_toast("拖动瞄准：推过外圈才开枪 · 圈内瞄准不射击")
-
-func _drive_drag_finger(idx: int, keys: Array, t: float) -> void:
-	var off: Vector2 = keys[0][1]
-	if t >= float(keys[keys.size() - 1][0]):
-		off = keys[keys.size() - 1][1]
-	else:
-		for i in range(keys.size() - 1):
-			var t0 := float(keys[i][0])
-			var t1 := float(keys[i + 1][0])
-			if t >= t0 and t <= t1:
-				var u := (t - t0) / maxf(t1 - t0, 0.001)
-				u = u * u * (3.0 - 2.0 * u)
-				off = (keys[i][1] as Vector2).lerp(keys[i + 1][1] as Vector2, u)
-				break
-	var pos: Vector2 = hud._fire_c() + off
-	if hud._fire_id != idx:
-		hud._touch_down(idx, hud._fire_c())
-		hud._update_fire_drag(pos)
-	else:
-		hud._update_fire_drag(pos)
-
 func m_bolting_now() -> bool:
 	return player != null and player.model != null and player.model.is_cycling_bolt()
 
@@ -2134,22 +1910,22 @@ func _process(delta: float) -> void:
 		_run_mobgun(delta)
 		if mobgun_close:
 			return
-	if dragaim_mode and cam != null and player != null:
-		_run_dragaim(delta)
-		_sync_hud_drag_and_fire()
-		_update_aim_gizmo()
 	if sgdemo_mode and cam != null and player != null:
 		_run_sgdemo(delta)
 		if sgdemo_close:
-			_sync_hud_drag_and_fire()
+			if not player.demo_control:
+				player.touch_move = hud.move_vec
+				player.touch_fire = hud.fire_held
 			return
 	if slashrange_mode and cam != null and player != null:
 		_run_slashrange(delta)
 		return
 	if hud != null and player != null and not showcase_mode:
 		hud.prompt = player.gather_prompt
-	_sync_hud_drag_and_fire()
-	_update_aim_gizmo()
+	if hud != null and player != null and not player.demo_control:
+		player.touch_move = hud.move_vec
+		player.touch_fire = hud.fire_held
+		player.ui_block_mouse = hud._mouse_ui or hud._joy_id == -2 or hud._fire_id == -2
 	if cam != null and player != null:
 		var target := player.global_position + CAM_OFFSET
 		if CAM_LAG_ENABLED:
