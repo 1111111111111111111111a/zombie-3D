@@ -10,6 +10,10 @@ const ATK_CD := 0.95
 
 var kind := "walker"   # walker / brute
 var hp := 100.0
+var burn_t := 0.0
+var burn_dps := 0.0
+var _burn_tick := 0.0
+var _burn_fx := 0.0
 var max_hp := 100.0
 var speed := 1.9
 var dmg := 8.0
@@ -100,6 +104,7 @@ func setup(k: String, pos: Vector3, player_ref: Node3D) -> void:
 
 func _physics_process(delta: float) -> void:
 	if dead:
+		burn_t = 0.0
 		_dead_t += delta
 		if _dead_t > 3.4:
 			var a := 1.0 - clampf((_dead_t - 3.4) / 1.1, 0.0, 1.0)
@@ -107,6 +112,24 @@ func _physics_process(delta: float) -> void:
 			if _dead_t > 4.6:
 				queue_free()
 		return
+	if burn_t > 0.0:
+		burn_t = maxf(0.0, burn_t - delta)
+		_burn_tick += delta
+		_burn_fx += delta
+		if _burn_fx >= 0.16:
+			_burn_fx = 0.0
+			FX3D.burst(get_parent(), global_position + Vector3(0.0, 1.05 + randf() * 0.5, 0.0), Color(1.0, 0.52, 0.14), 3, 1.1, 0.045, 0.32, 1.5, Vector3(0.0, 1.0, 0.0), 20.0)
+		if _burn_tick >= 0.5:
+			_burn_tick -= 0.5
+			var bd := burn_dps * 0.5
+			hp -= bd
+			if _bar_mat != null:
+				_bar_mat.set_shader_parameter("ratio", clampf(hp / max_hp, 0.0, 1.0))
+			FX3D.spawn_number(get_parent(), global_position + Vector3(0.0, 2.15 * scale_f, 0.0), str(int(round(bd))), Color(1.0, 0.48, 0.16), null, 60)
+			if hp <= 0.0:
+				burn_t = 0.0
+				_die(Vector3(0.0, 0.0, -1.0))
+				return
 	if player == null or not is_instance_valid(player):
 		return
 
@@ -236,7 +259,15 @@ func take_damage(amount: float, dir: Vector3, _from: Node3D = null) -> void:
 		_die(d)
 
 
+func apply_burn(dps: float, dur: float) -> void:
+	if dead:
+		return
+	burn_dps = maxf(burn_dps * 0.5, dps) if burn_t > 0.0 else dps
+	burn_t = maxf(burn_t, dur)
+
+
 func _die(d: Vector3) -> void:
+	burn_t = 0.0
 	dead = true
 	state = "dead"
 	collision_layer = 0

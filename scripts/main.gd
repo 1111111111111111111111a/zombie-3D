@@ -61,7 +61,19 @@ var _sg_t := 0.0
 var slashrange_mode := false  # 柴刀去刀光与命中扇形范围验收（--slashrange）
 var mlock_mode := false       # 近战锁定最近的怪验收（--mlock，真实玩法按住开火路径）
 var survival_mode := false   # 搜刮+回血+背包制作闭环验收（--survival）
-var lootclose_mode := false  # 蹲下翻箱/缠绕绷带动画近景验收（--lootclose）
+var lootclose_mode := false
+var toolb_mode := false          # 方案 B 正式俯视角验收：新武器+耐久+UZI+LDoE 采集键+背包重做（--toolb）
+var toolclose_mode := false      # 新工具/UZI/火把近景握持检查并自动存 PNG（--toolclose）
+var _tb_t := 0.0
+var _tb_stage := -1
+var _tb_done := false
+var _tb_stages := []
+var _tc_t := 0.0
+var _tc_idx := -1
+var _tb_muzzle_start := -1
+var _tb_uzi_shot_start := -1
+var _tb_uzi_fired := 0
+var _tb_uzi_mag_after_fire := -1  # 蹲下翻箱/缠绕绷带动画近景验收（--lootclose）
 var _lc_t := 0.0
 var _survival_core_on := false
 var _survival_loot_on := false
@@ -162,6 +174,8 @@ func _ready() -> void:
 	sgdemo_close = "--sgclose" in OS.get_cmdline_user_args()
 	survival_mode = "--survival" in OS.get_cmdline_user_args()
 	lootclose_mode = "--lootclose" in OS.get_cmdline_user_args()
+	toolb_mode = "--toolb" in OS.get_cmdline_user_args()
+	toolclose_mode = "--toolclose" in OS.get_cmdline_user_args()
 	topwalk_mode = "--topwalk" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
@@ -288,7 +302,7 @@ func _ready() -> void:
 		_setup_slashrange()
 	if mlock_mode:
 		_setup_mlock()
-	if mobgun_close or sgdemo_close:
+	if mobgun_close or sgdemo_close or toolclose_mode:
 		hud.visible = false
 	if zomdemo_mode or mapdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode or gunpose_mode:
 		hud.visible = false
@@ -300,6 +314,10 @@ func _ready() -> void:
 		_setup_survival()
 	if lootclose_mode:
 		_setup_lootclose()
+	if toolb_mode:
+		_setup_toolb()
+	if toolclose_mode:
+		_setup_toolclose()
 	if showcase_mode:
 		hud.visible = false
 		if "--gait" in OS.get_cmdline_user_args():
@@ -811,6 +829,15 @@ func _spawn_rock(pos: Vector3, seed_val: int, s: float = 1.0) -> ResourceNode3D:
 	return r
 
 
+func _spawn_hemp(pos: Vector3, seed_val: int, s: float = 1.0) -> ResourceNode3D:
+	var r := ResourceNode3D.new()
+	r.setup("hemp", seed_val, s)
+	r.position = pos
+	add_child(r)
+	r.collected.connect(_on_collected)
+	r.impact.connect(_on_resource_impact)
+	return r
+
 func _build_scatter() -> void:
 	# 树丛
 	var clusters := [
@@ -884,6 +911,15 @@ func _build_scatter() -> void:
 	# 演示用：正前方的树 + 右前方的石
 	tree_demo = _spawn_tree(Vector3(1.6, 0.0, -7.6), 701, 1.0)
 	rock_demo = _spawn_rock(Vector3(7.0, 0.0, -5.4), 702, 1.0)
+	# 麻丛（采麻掉布料 → 2 布料做 1 绷带闭环）；避开补给箱 2.15m 自动搜刮圈
+	var hemp_pts := [
+		Vector2(-2.6, -5.4), Vector2(-4.8, -8.6), Vector2(4.9, -14.6), Vector2(-6.2, -2.6),
+		Vector2(4.6, -4.4), Vector2(6.8, -2.2), Vector2(-9.4, -11.8), Vector2(10.6, -13.4),
+		Vector2(-12.6, -5.6), Vector2(13.8, -3.8), Vector2(-10.8, 5.8), Vector2(7.8, 10.2),
+		Vector2(-16.4, 3.4), Vector2(18.2, -9.4),
+	]
+	for i in hemp_pts.size():
+		_spawn_hemp(Vector3(hemp_pts[i].x, 0.0, hemp_pts[i].y), 810 + i, 1.0)
 
 
 # —————————————————— 玩家 / 镜头 / HUD ——————————————————
@@ -953,7 +989,11 @@ func _res_label(kind: String, n: int) -> String:
 		return "+%d 木材" % n
 	if kind == "crystal":
 		return "+%d 稀有矿" % n
-	return "+%d 石头" % n
+	if kind == "cloth":
+		return "+%d 布料" % n
+	if kind == "stone":
+		return "+%d 石头" % n
+	return "+%d %s" % [n, String(Player3D.ITEM_NAMES.get(kind, kind))]
 
 
 # 掉落生成 → 弹出落地 → 飞向角色拾取 → 入包 + 飘字“+资源×N”（v0.15）
@@ -1734,12 +1774,17 @@ func _run_topgun(delta: float) -> void:
 func _on_hud_action(action: String) -> void:
 	if player == null:
 		return
+	if action.begins_with("slot_"):
+		var sk := action.substr(5)
+		player.switch_weapon(sk)
+		return
 	if action.begins_with("craft:"):
 		var rid := action.substr(6)
 		if player.craft_recipe(rid):
 			_play_surv_sfx("craft_done", -4.0)
-			hud.show_toast("制作完成：" + _craft_reward_text(rid))
-			FX3D.spawn_number(self, player.global_position + Vector3(0.0, 2.25, 0.0), _craft_reward_text(rid), Color(0.48, 1.0, 0.58), hud.font, 52)
+			var ctxt := _craft_reward_text(rid)
+			hud.show_toast("制作完成：" + ctxt)
+			FX3D.spawn_number(self, player.global_position + Vector3(0.0, 2.25, 0.0), ctxt, Color(0.48, 1.0, 0.58), hud.font, 52)
 			_sv_stats["crafts"] = int(_sv_stats["crafts"]) + 1
 		return
 	match action:
@@ -1979,6 +2024,10 @@ func _process(delta: float) -> void:
 		_run_survival(delta)
 	if lootclose_mode and cam != null and player != null:
 		_run_lootclose_step(delta)
+	if toolb_mode and cam != null and player != null:
+		_run_toolb(delta)
+	if toolclose_mode and cam != null and player != null:
+		_run_toolclose_step(delta)
 	if hud != null and player != null and not showcase_mode:
 		hud.prompt = player.gather_prompt
 	if hud != null and player != null and not player.demo_control:
@@ -2000,6 +2049,10 @@ func _process(delta: float) -> void:
 		if lootclose_mode:
 			_run_lootclose_cam(delta)
 			cam.v_offset = sin(_time * 53.0 + 1.3) * 0.16 * _shake
+		elif toolclose_mode:
+			_run_toolclose_cam(delta)
+			cam.h_offset = 0.0
+			cam.v_offset = 0.0
 		else:
 			cam.h_offset = 0.0
 			cam.v_offset = 0.0
@@ -2368,7 +2421,7 @@ func _setup_survival() -> void:
 	_survival_core_on = survival_mode or not (
 		demo_mode or lootclose_mode or slashrange_mode or mlock_mode or mobgun_mode or sgdemo_mode
 		or mapdemo_mode or zomdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode
-		or gunpose_mode or topgun_mode or topwalk_mode or topdown_mode
+		or gunpose_mode or topgun_mode or topwalk_mode or topdown_mode or toolclose_mode
 	)
 	if not _survival_core_on:
 		return
@@ -2419,6 +2472,9 @@ func _craft_reward_text(rid: String) -> String:
 		"shells": return "+4 猎枪弹"
 		"rifle_ammo": return "+20 步枪弹"
 		"pistol_ammo": return "+12 手枪弹"
+		"uzi_ammo": return "+32 UZI 弹"
+	if player != null and player.last_craft_text != "":
+		return player.last_craft_text
 	return "制作完成"
 
 
@@ -2716,5 +2772,328 @@ func _run_lootclose_cam(_delta: float) -> void:
 	else:
 		cam.global_position = Vector3(-1.56, 1.56, -1.26)
 		cam.look_at(Vector3(-0.03, 1.12, -0.22), Vector3.UP)
+	cam.h_offset = 0.0
+	cam.v_offset = 0.0
+
+
+# —————————————————— 方案 B 验收：新工具武器 + 耐久 + UZI + LDoE 采集键 ——————————————————
+func _setup_toolb() -> void:
+	player.demo_control = false
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.global_position = Vector3(0.0, 0.0, -7.0)
+	player.velocity = Vector3.ZERO
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.facing = Vector3(0.0, 0.0, -1.0)
+	player.auto_face_assist = true
+	player.hp = player.MAX_HP
+	player.model.set_gun_aim(false)
+	player.model.equip_weapon("machete")
+	if hud != null:
+		hud.touch_ui = true
+		hud.visible = true
+		hud.show_toast("方案 B 验收：石斧/石镐/撬棍/工兵铲/火把 + 耐久采集键 + UZI")
+
+	# 清理演示区（中心 0,-7 半径 18m）原有树石、麻丛、补给箱与散怪，布置专用可核对道具
+	for r in get_tree().get_nodes_in_group("resources"):
+		if is_instance_valid(r) and (r as Node3D).global_position.distance_to(Vector3(0, 0, -8.0)) < 18.0:
+			r.queue_free()
+	var keep_t := []
+	for t in _trees:
+		if t != null and is_instance_valid(t):
+			keep_t.append(t)
+	_trees.clear()
+	for t in keep_t:
+		_trees.append(t)
+	for cr in _crates.duplicate():
+		if cr != null and is_instance_valid(cr) and (cr as Node3D).global_position.distance_to(Vector3(0, 0, -8.0)) < 20.0:
+			_crates.erase(cr)
+			cr.queue_free()
+	for z in get_tree().get_nodes_in_group("zombies"):
+		z.queue_free()
+
+	_spawn_tree(Vector3(0.0, 0.0, -11.4), 9101, 1.0)         # 石斧演示树（3HP，石斧 eff 1.6 → 2 刀倒）
+	_spawn_rock(Vector3(4.8, 0.0, -11.6), 9201, 1.0)         # 石镐演示矿（4HP，石镐 eff 1.5 → 3 镐碎）
+	_spawn_rock(Vector3(7.2, 0.0, -8.8), 9202, 1.0)          # 工兵铲「挖掘」演示矿
+	_spawn_hemp(Vector3(1.4, 0.0, -4.6), 9301, 1.0)          # 采麻演示麻丛 1
+	_spawn_hemp(Vector3(2.6, 0.0, -4.0), 9302, 1.0)          # 采麻演示麻丛 2
+
+	var p_tree := Vector3(0.0, 0.0, -9.5)
+	var p_far := Vector3(0.0, 0.0, -7.0)
+	var p_rock := Vector3(3.5, 0.0, -10.0)
+	var p_shov := Vector3(6.0, 0.0, -7.5)
+	var p_hemp := Vector3(1.3, 0.0, -2.9)
+	var p_cb := Vector3(0.5, 0.0, -0.5)
+
+	# 每段：d=时长，pos=走向目标（null 原地），slot=入场触屏点按的槽位（-1 不切），fire=按住右下主键，ev=入场特殊事件
+	_tb_stages = [
+		{"d": 1.1, "pos": p_far, "slot": 5, "fire": false, "ev": ""},              # 0 切石斧，未靠近树：普通攻击键（拳头）
+		{"d": 1.5, "pos": p_tree, "slot": -1, "fire": false, "ev": ""},            # 1 走近树：按钮变石斧+砍伐
+		{"d": 1.0, "pos": p_tree, "slot": -1, "fire": false, "ev": ""},            # 2 静看砍伐采集键+耐久条
+		{"d": 1.3, "pos": p_tree, "slot": -1, "fire": true, "ev": ""},             # 3 砍第 1 刀（耐久 65→64）
+		{"d": 1.5, "pos": p_far, "slot": -1, "fire": false, "ev": ""},             # 4 走开超范围：按钮变回普通攻击键
+		{"d": 1.5, "pos": p_tree, "slot": -1, "fire": false, "ev": ""},            # 5 再走回来：又变石斧砍伐键
+		{"d": 2.4, "pos": p_tree, "slot": -1, "fire": true, "ev": ""},             # 6 第 2 刀砍倒树得木材（耐久 63）
+
+		{"d": 1.5, "pos": p_rock, "slot": 6, "fire": false, "ev": ""},             # 7 切石镐走向矿 1
+		{"d": 1.0, "pos": p_rock, "slot": -1, "fire": false, "ev": ""},            # 8 展示「挖矿」标签与石镐图标
+		{"d": 2.8, "pos": p_rock, "slot": -1, "fire": true, "ev": ""},             # 9 3 镐碎矿得石头
+
+		{"d": 1.5, "pos": p_shov, "slot": 8, "fire": false, "ev": ""},             # 10 切工兵铲走向矿 2
+		{"d": 1.1, "pos": p_shov, "slot": -1, "fire": false, "ev": ""},            # 11 展示「挖掘」标签（与挖矿区分）
+		{"d": 3.0, "pos": p_shov, "slot": -1, "fire": true, "ev": ""},             # 12 工兵铲挖碎矿 2
+
+		{"d": 1.5, "pos": p_hemp, "slot": -1, "fire": false, "ev": ""},            # 13 持工兵铲走到麻丛旁：按钮标签变「采麻」
+		{"d": 2.5, "pos": p_hemp, "slot": -1, "fire": true, "ev": ""},             # 14 采麻掉布料飞入包
+
+		{"d": 1.2, "pos": p_cb, "slot": 7, "fire": false, "ev": ""},               # 15 切撬棍走向交战点
+		{"d": 0.8, "pos": p_cb, "slot": -1, "fire": false, "ev": "spawn_crow"},    # 16 刷 3 只丧尸，展示怪靠近时优先战斗键
+		{"d": 2.8, "pos": p_cb, "slot": -1, "fire": true, "ev": ""},               # 17 撬棍 46 伤近战，锁最近单体+扣耐久
+
+		{"d": 1.0, "pos": Vector3(0.5, 0.0, -1.2), "slot": 9, "fire": false, "ev": "spawn_torch"},  # 18 切火把+刷新火把靶怪
+		{"d": 2.4, "pos": Vector3(0.5, 0.0, -1.2), "slot": -1, "fire": true, "ev": ""},             # 19 火把挥打点燃（灼烧 DoT 生效）
+		{"d": 1.6, "pos": Vector3(0.5, 0.0, -1.2), "slot": -1, "fire": false, "ev": ""},            # 20 停手观察持续灼烧橙字，火把耐久不再掉
+
+		{"d": 0.8, "pos": Vector3(0.5, 0.0, -1.2), "slot": 4, "fire": false, "ev": "prep_uzi"},    # 21 切 UZI（槽位 4）
+		{"d": 2.4, "pos": Vector3(0.5, 0.0, -1.2), "slot": -1, "fire": true, "ev": ""},             # 22 UZI 全自动按住右下开火连射
+		{"d": 2.4, "pos": Vector3(0.5, 0.0, -1.2), "slot": -1, "fire": false, "ev": "reload"},     # 23 点换弹键：1.62s UZI 换弹动作与进度弧
+
+		{"d": 1.2, "pos": p_cb, "slot": 7, "fire": false, "ev": "prebreak"},      # 24 切回撬棍并压残耐久到 2（红耐久条）
+		{"d": 2.8, "pos": p_cb, "slot": -1, "fire": true, "ev": ""},              # 25 命中耗尽→损坏碎裂+自动切后备柴刀
+
+		{"d": 1.7, "pos": p_cb, "slot": -1, "fire": false, "ev": "openbag"},      # 26 打开背包「工具与修理」页
+		{"d": 1.3, "pos": p_cb, "slot": -1, "fire": false, "ev": "craftcrow"},    # 27 真实点击制作「撬棍」重做满耐久
+		{"d": 1.8, "pos": p_cb, "slot": -1, "fire": false, "ev": "closebag"},     # 28 关闭背包：手持新做满耐久撬棍收尾
+	]
+
+func _tb_tap_slot(i: int) -> void:
+	if hud == null:
+		return
+	var c := hud._slot_rect(i).get_center()
+	hud._touch_down(60 + i, c)
+	hud._touch_up(60 + i)
+
+func _tb_press_fire(on: bool) -> void:
+	if hud == null:
+		return
+	var want := on and not hud.bag_open
+	if want and not hud.fire_held:
+		hud._touch_down(77, hud._fire_c())
+	elif not want and hud.fire_held:
+		hud._touch_up(77)
+
+func _tb_spawn_targets(specs: Array, hp_val: float) -> void:
+	for off in specs:
+		var z := spawn_zombie("walker", player.global_position + Vector3(off.x, 0.0, off.y), true)
+		if z != null:
+			z.force_chase = true
+			z.max_hp = hp_val
+			z.hp = hp_val
+			z.dmg = 1.5
+
+func _tb_clear_zombies() -> void:
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if is_instance_valid(z):
+			z.queue_free()
+
+func _run_toolb(delta: float) -> void:
+	if not has_meta("tb_init"):
+		set_meta("tb_init", true)
+		for a in OS.get_cmdline_user_args():
+			if String(a).begins_with("--tbstart="):
+				_tb_t = float(String(a).substr(10))
+				var acc := 0.0
+				var last_slot := 0
+				for st0 in _tb_stages:
+					if int(st0.get("slot", -1)) >= 0:
+						last_slot = int(st0["slot"])
+					acc += float(st0["d"])
+					if _tb_t <= acc:
+						player.model.equip_weapon(Player3D.TOOLBAR_KINDS[last_slot])
+						break
+	_tb_t += delta
+	var total_t := 0.0
+	for st in _tb_stages:
+		total_t += float(st["d"])
+
+	# 推进到当前时间所在分镜
+	var acc := 0.0
+	var idx := _tb_stages.size() - 1
+	for i in _tb_stages.size():
+		acc += float(_tb_stages[i]["d"])
+		if _tb_t <= acc:
+			idx = i
+			break
+
+	if _tb_t >= total_t:
+		_tb_press_fire(false)
+		hud.move_vec = Vector2.ZERO
+		if not _tb_done:
+			_tb_done = true
+			var uzi_spent := _tb_uzi_fired
+			print("TOOLB_RESULT inv_wood=%d inv_stone=%d inv_cloth=%d broken_crowbar=%s tools_crafted=%d repairs=%d burns=%d melee_hits=%d res_hits=%d broken_cnt=%d uzi_shots_est=%d hp=%.1f cur_wep=%s cur_dur=%.1f" % [
+				int(player.inv.get("wood", 0)), int(player.inv.get("stone", 0)), int(player.inv.get("cloth", 0)),
+				str(player.is_weapon_broken("crowbar")), int(player.stats_b["tools_crafted"]), int(player.stats_b["repairs"]),
+				int(player.stats_b["burns_applied"]), int(player.stats_b["melee_hits"]), int(player.stats_b["res_hits"]),
+				int(player.stats_b["broken"]), uzi_spent, player.hp, player.model.weapon_kind, player.weapon_cur_dur()])
+		return
+
+	var st: Dictionary = _tb_stages[idx]
+	if _tb_stage != idx:
+		_tb_stage = idx
+		if int(st.get("slot", -1)) >= 0:
+			_tb_tap_slot(int(st["slot"]))
+		_tb_press_fire(false)
+		# 每段开始把演示主角生命回满（展示自然受击反馈但不中途倒地）
+		player.hp = player.MAX_HP
+		player.hp_changed.emit(player.hp, player.MAX_HP)
+		match String(st.get("ev", "")):
+			"spawn_crow":
+				_tb_spawn_targets([Vector2(1.8, -1.6), Vector2(-1.9, -1.5), Vector2(0.4, -2.4)], 80.0)
+			"spawn_torch":
+				_tb_clear_zombies()
+				_tb_spawn_targets([Vector2(1.1, -1.7), Vector2(-1.0, -1.9)], 150.0)
+			"prep_uzi":
+				_tb_clear_zombies()
+				_tb_uzi_shot_start = player.model.get_mag_ammo("uzi")
+				_tb_spawn_targets([Vector2(1.4, -7.5), Vector2(-1.6, -8.2), Vector2(2.6, -9.0), Vector2(-2.8, -9.5)], 60.0)
+			"reload":
+				_tb_uzi_mag_after_fire = player.model.get_mag_ammo("uzi")
+				_tb_uzi_fired = _tb_uzi_shot_start - _tb_uzi_mag_after_fire
+				hud.trigger_ui("reload")
+			"prebreak":
+				_tb_clear_zombies()
+				player.debug_set_dur("crowbar", 2.0)
+				hud.show_toast("演示：将撬棍耐久压至 2 点，测试耗尽损坏")
+				_tb_spawn_targets([Vector2(1.4, -1.3), Vector2(-1.3, -1.2)], 95.0)
+			"openbag":
+				player.add_item("parts", 8)
+				hud.open_bag()
+				hud.bag_tab = 1
+			"craftcrow":
+				# 通过真实背包点击路径点第 3 个工具配方（制作/重做撬棍）
+				var bc := hud._bag_craft_btn_rect(2).get_center()
+				hud._touch_down(51, bc)
+				hud._touch_up(51)
+				print("TOOLB_CRAFT_CLICK broken_after=", player.is_weapon_broken("crowbar"), " dur=", player.weapon_cur_dur("crowbar"), " cur_wep=", player.model.weapon_kind)
+			"closebag":
+				var cc := hud._bag_close_rect().get_center()
+				hud._touch_down(52, cc)
+				hud._touch_up(52)
+	elif _tb_t >= 0.0:
+		# 持续按住主攻击键状态同步（背包打开时自动松开）
+		_tb_press_fire(bool(st.get("fire", false)))
+
+	# 摇杆输入：平滑按比例走向目标点（幅值 <0.86 保持走而非冲刺）
+	var goal: Vector3 = st.get("pos", player.global_position)
+	var d := goal - player.global_position
+	d.y = 0.0
+	if d.length() < 0.14 or hud.bag_open:
+		hud.move_vec = Vector2.ZERO
+	else:
+		var mag := clampf(d.length() * 0.85, 0.24, 0.62)
+		hud.move_vec = Vector2(d.x, d.z).normalized() * mag
+
+# —— 近景握持与刃口检查（--toolclose）：6 把新装备逐一自动切出并保存 PNG 到 /tmp/toolclose_*.png ——
+func _setup_toolclose() -> void:
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.global_position = Vector3(0.0, 0.0, 20.0)
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.facing = Vector3(0.0, 0.0, -1.0)
+	player.model.set_gun_aim(false)
+	# 清掉周围丧尸以免近景干扰
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if is_instance_valid(z) and (z as Node3D).global_position.distance_to(player.global_position) < 20.0:
+			z.queue_free()
+
+func _run_toolclose_step(delta: float) -> void:
+	if "--choponly" in OS.get_cmdline_user_args() and _tc_t < 1.0:
+		_tc_t = 13.2
+	_tc_t += delta
+	var order := ["stone_axe", "stone_pickaxe", "crowbar", "shovel", "torch", "uzi"]
+	if _tc_t < 13.2:
+		var idx := mini(int(_tc_t / 2.2), order.size() - 1)
+		if idx != _tc_idx:
+			_tc_idx = idx
+			player.model.equip_weapon(order[idx])
+		player.model.rotation.y = sin(_tc_t * 2.0) * 0.12
+		var local_t := fmod(_tc_t, 2.2)
+		for mark_i in 2:
+			var key := "shot_%d_%d" % [idx, mark_i]
+			var mt := 0.95 if mark_i == 0 else 1.95
+			if local_t >= mt and not has_meta(key):
+				set_meta(key, true)
+				_tc_save("/tmp/toolclose_%s_%d.png" % [order[idx], mark_i])
+	else:
+		if _tc_t < 22.2:
+			# 13.2s 起：石斧/石镐/工兵铲各打一记完整砍柴动作，抓「蓄力顶 / 命中劈入」两帧核对刃口朝向
+			var corder := ["stone_axe", "stone_pickaxe", "shovel"]
+			var ct := _tc_t - 13.2
+			var ci := mini(int(ct / 3.0), corder.size() - 1)
+			if _tc_idx != 100 + ci:
+				_tc_idx = 100 + ci
+				player.model.equip_weapon(corder[ci])
+				player.model.chop_loop = true
+				player.model.play_attack(0.95, "chop")
+			var frac := player.model.attack_t / 0.95
+			if frac <= 0.62 and not has_meta("craise_%d" % ci):
+				set_meta("craise_%d" % ci, true)
+				_tc_save("/tmp/chop_%s_raise.png" % corder[ci])
+			if frac <= 0.22 and not has_meta("chit_%d" % ci):
+				set_meta("chit_%d" % ci, true)
+				_tc_save("/tmp/chop_%s_hit.png" % corder[ci])
+		else:
+			# 22.2s 起：UZI 托握 + 全自动点射 + 1.62s 换弹特写
+			var tu := _tc_t - 22.2
+			if _tc_idx != 999:
+				_tc_idx = 999
+				player.model.chop_loop = false
+				player.model.equip_weapon("uzi")
+				player.model.set_gun_aim(false)
+			player.model.rotation.y = sin(tu * 1.5) * 0.10
+			if tu >= 0.8 and tu < 1.8 and not player.model.is_reloading():
+				if not has_meta("uzi_fire_cd") or _tc_t >= float(get_meta("uzi_fire_cd")):
+					if player.model.fire_gun():
+						set_meta("uzi_fire_cd", _tc_t + 0.12)
+			if tu >= 2.4 and not has_meta("uzi_rel_done"):
+				set_meta("uzi_rel_done", true)
+				player.model.start_reload()
+
+func _tc_save(out_p: String) -> void:
+	var img := get_viewport().get_texture().get_image()
+	if img != null:
+		img.save_png(out_p)
+		print("TOOLCLOSE_SAVED ", out_p)
+
+func _run_toolclose_cam(_delta: float) -> void:
+	if _tc_t >= 22.2:
+		var cu := player.global_position
+		var wu: Vector3 = player.model.weapon.global_position
+		cam.global_position = cu + Vector3(1.05, 1.46, -1.48)
+		cam.look_at(wu.lerp(cu + Vector3(0.05, 1.15, -0.15), 0.35), Vector3.UP)
+		cam.h_offset = 0.0
+		cam.v_offset = 0.0
+		return
+	if _tc_t >= 13.2:
+		var cc := player.global_position
+		cam.global_position = cc + Vector3(1.55, 1.72, -2.35)
+		cam.look_at(cc + Vector3(0.0, 1.05, -0.45), Vector3.UP)
+		cam.h_offset = 0.0
+		cam.v_offset = 0.0
+		return
+	var wpos: Vector3 = player.model.weapon.global_position if player.model != null else (player.global_position + Vector3(0.3, 1.1, -0.4))
+	var c := player.global_position
+	var idx := maxi(0, _tc_idx)
+	# 前 1.1s 正前右 3/4，后 1.1s 右侧微俯，兼顾检查握点贴合与刃口/枪口朝向
+	if fmod(_tc_t, 2.2) < 1.1:
+		cam.global_position = c + Vector3(1.05, 1.52, -1.55)
+		cam.look_at(wpos.lerp(c + Vector3(0.05, 1.12, -0.2), 0.35), Vector3.UP)
+	else:
+		cam.global_position = c + Vector3(1.85, 1.32, -0.35)
+		cam.look_at(wpos.lerp(c + Vector3(0.0, 1.12, -0.2), 0.30), Vector3.UP)
 	cam.h_offset = 0.0
 	cam.v_offset = 0.0

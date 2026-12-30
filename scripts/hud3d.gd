@@ -29,6 +29,9 @@ var _toast_t := 0.0
 
 # —— 生存背包 / 拾取流 / 搜刮木箱标记 ——
 var bag_open := false
+var bag_tab := 0
+const SLOT_KINDS := ["machete", "rifle", "pistol", "shotgun", "uzi", "stone_axe", "stone_pickaxe", "crowbar", "shovel", "torch"]
+const WEP_NAMES := {"machete":"柴刀", "rifle":"步枪", "pistol":"手枪", "shotgun":"猎枪", "uzi":"UZI", "stone_axe":"石斧", "stone_pickaxe":"石镐", "crowbar":"撬棍", "shovel":"工兵铲", "torch":"火把", "unarmed":"徒手"}
 var inv_counts := {}
 var cam: Camera3D = null
 var crates_ref: Array = []
@@ -158,11 +161,15 @@ func _crouch_c() -> Vector2:
 	return Vector2(262.0, _h - 138.0)
 
 func _slot_rect(i: int) -> Rect2:
-	var sw := 112.0
-	var sh := 76.0
-	var gap := 12.0
-	var x0 := _w * 0.5 - (4.0 * sw + 3.0 * gap) * 0.5
-	return Rect2(x0 + float(i) * (sw + gap), _h - 22.0 - sh, sw, sh)
+	# 两行 × 5 格：行0（槽 0–4：柴刀/步枪/手枪/猎枪/UZI），行1（槽 5–9：石斧/石镐/撬棍/工兵铲/火把）
+	var sw := 96.0
+	var sh := 60.0
+	var gap := 8.0
+	var col := i % 5
+	var row := int(i / 5)
+	var x0 := 630.0 - (5.0 * sw + 4.0 * gap) * 0.5
+	var y0 := _h - 14.0 - sh - gap - sh
+	return Rect2(x0 + float(col) * (sw + gap), y0 + float(row) * (sh + gap), sw, sh)
 
 func _to_canvas_pos(screen_pos: Vector2) -> Vector2:
 	return canvas.get_global_transform_with_canvas().affine_inverse() * screen_pos
@@ -178,17 +185,16 @@ func _touch_down(idx: int, pos: Vector2) -> bool:
 		flash_button("backpack", 0.22)
 		open_bag()
 		return true
-	# 底部四格切枪栏
-	for i in 4:
-		var r := _slot_rect(i).grow(4.0)
+		# 两行十格切武器栏
+	for i in 10:
+		var r := _slot_rect(i).grow(3.0)
 		if r.has_point(pos):
-			var act: String = ["slot_machete", "slot_rifle", "slot_pistol", "slot_shotgun"][i]
-			trigger_ui(act)
+			trigger_ui("slot_" + String(SLOT_KINDS[i]))
 			return true
-	if pos.distance_to(_reload_c()) <= 48.0:
+	if pos.distance_to(_reload_c()) <= 48.0 and (player == null or player.model == null or player.model.is_gun_equipped()):
 		trigger_ui("reload")
 		return true
-	if pos.distance_to(_aim_c()) <= 46.0:
+	if pos.distance_to(_aim_c()) <= 46.0 and (player == null or player.model == null or player.model.is_gun_equipped()):
 		trigger_ui("aim")
 		return true
 	if pos.distance_to(_crouch_c()) <= 38.0:
@@ -350,7 +356,7 @@ func _on_draw() -> void:
 		_draw_survival_buttons(c)
 	if bag_open:
 		_draw_bag_panel(c)
-	c.draw_string(font, Vector2(336.0, _h - 5.0), "键盘：WASD 移动  1–4 切枪  R 换弹  右键瞄准  空格开火  C 蹲  B 背包  G 绷带", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.94, 0.93, 0.88, 0.46))
+	c.draw_string(font, Vector2(338.0, _h - 2.0), "键盘：WASD 移动  1–9/0 切武器  R 换弹  右键瞄准  空格开火  C 蹲  B 背包  G 绷带", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.94, 0.93, 0.88, 0.46))
 
 	# —— 开场标题 ——
 	if title_alpha > 0.002:
@@ -399,7 +405,9 @@ func _draw_touch_ui(c: Control) -> void:
 	var kind := "machete"
 	if player != null and player.model != null:
 		kind = player.model.weapon_kind
-	var info: Dictionary = player.model.get_gun_info() if (player != null and player.model != null) else {}
+	var model = player.model if player != null else null
+	var is_gun: bool = model.is_gun_equipped() if model != null else (kind != "machete")
+	var info: Dictionary = model.get_gun_info() if (model != null and is_gun) else {}
 	var crouched_now := player.crouched if player != null else false
 
 	# 1) 左下虚拟摇杆
@@ -415,47 +423,78 @@ func _draw_touch_ui(c: Control) -> void:
 	# 蹲伏小圆键（摇杆右侧）
 	_draw_round_btn(c, _crouch_c(), 30.0, "蹲", "", _crouch_c(), crouched_now, false, false)
 
-	# 2) 底部四格切枪栏：柴刀 / 步枪 / 手枪 / 猎枪
-	var kinds := ["machete", "rifle", "pistol", "shotgun"]
-	var labels := ["柴刀", "步枪", "手枪", "猎枪"]
-	for i in 4:
+	# 2) 底部两行 × 5 格快捷栏
+	for i in 10:
+		var k: String = SLOT_KINDS[i]
 		var r := _slot_rect(i)
-		var act: bool = kind == kinds[i]
-		if act:
-			r.position.y -= 6.0
+		var act: bool = kind == k
+		var broken: bool = player.is_weapon_broken(k) if (player != null and model != null and Player3D.MELEE_DEFS.has(k)) else false
 		c.draw_style_box(_sb_slot_act if act else _sb_slot_idle, r)
-		# 左图标右文字
-		var ic := Vector2(r.position.x + 29.0, r.position.y + 36.0)
-		if kinds[i] == "machete":
-			_draw_machete_icon(c, ic, 1.0, Color(0.86, 0.85, 0.78))
-		elif kinds[i] == "rifle":
-			_draw_rifle_icon(c, ic, 0.92, Color(0.82, 0.82, 0.72))
-		elif kinds[i] == "pistol":
-			_draw_pistol_icon(c, ic, 1.0, Color(0.82, 0.82, 0.78))
-		else:
-			_draw_shotgun_icon(c, ic, 0.92)
+		if broken:
+			c.draw_rect(Rect2(r.position + Vector2(3, 3), r.size - Vector2(6, 6)), Color(0.24, 0.05, 0.04, 0.52))
+		var ic := Vector2(r.position.x + 20.0, r.position.y + 27.0)
+		_draw_weapon_icon(c, k, ic, 0.62, Color(0.86, 0.85, 0.78) if not broken else Color(0.46, 0.44, 0.42))
 		var lcol := Color(0.99, 0.90, 0.64) if act else Color(0.92, 0.89, 0.82)
-		_draw_outlined(c, Vector2(r.position.x + 58.0, r.position.y + 35.0), labels[i], 19, lcol, HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+		_draw_outlined(c, Vector2(r.position.x + 39.0, r.position.y + 25.0), String(WEP_NAMES.get(k, k)), 14, lcol, HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
 		var sub := "近战"
 		var sub_col := Color(0.78, 0.82, 0.74)
-		if kinds[i] != "machete" and player != null and player.model != null:
-			sub = "%d/%d" % [player.model.get_mag_ammo(kinds[i]), player.model.get_reserve_ammo(kinds[i])]
-			if player.model.get_mag_ammo(kinds[i]) == 0:
+		var ratio := 1.0
+		if model != null and Humanoid.is_gun_kind(k):
+			var mg := model.get_mag_ammo(k)
+			sub = "%d/%d" % [mg, model.get_reserve_ammo(k)]
+			if mg == 0:
 				sub_col = Color(1.0, 0.55, 0.38)
-		_draw_outlined(c, Vector2(r.position.x + 58.0, r.position.y + 59.0), sub, 15, sub_col, HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-		c.draw_string(font, Vector2(r.position.x + 8.0, r.position.y + 19.0), str(i + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0, 1.0, 1.0, 0.42))
+			ratio = clampf(float(mg) / float(max(1, model.get_mag_capacity(k))), 0.0, 1.0)
+		elif model != null:
+			sub = "损坏" if broken else "耐久%d" % int(round(player.weapon_cur_dur(k)))
+			sub_col = Color(1.0, 0.46, 0.36) if broken else Color(0.72, 0.94, 0.68)
+			ratio = player.weapon_dur_ratio(k) if player != null else 1.0
+		_draw_outlined(c, Vector2(r.position.x + 39.0, r.position.y + 46.0), sub, 12, sub_col, HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+		# 槽底细条：枪械弹匣比 / 近战耐久条
+		var bbg := Rect2(r.position.x + 7.0, r.position.y + r.size.y - 7.0, r.size.x - 14.0, 3.5)
+		c.draw_rect(bbg, Color(0.0, 0.0, 0.0, 0.45))
+		var bcol := Color(0.55, 0.80, 0.98, 0.88) if model != null and Humanoid.is_gun_kind(k) else (Color(0.42, 0.88, 0.40) if ratio > 0.5 else (Color(0.96, 0.76, 0.22) if ratio > 0.2 else Color(0.96, 0.30, 0.24)))
+		c.draw_rect(Rect2(bbg.position, Vector2(bbg.size.x * ratio, bbg.size.y)), bcol if not broken else Color(0.55, 0.2, 0.16, 0.7))
+		var klbl := str(i + 1) if i < 9 else "0"
+		c.draw_string(font, Vector2(r.position.x + 6.0, r.position.y + 15.0), klbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 1.0, 1.0, 0.42))
 
-	# 3) 右下主开火/挥砍大圆键（带弹药条 / 换弹进度）
+	# 3) 右下主键：LDoE 口径（靠近可采目标→当前工具图标+动作标签+键下耐久条；走开→普通攻击键）
 	var fc := _fire_c()
 	var fl_on := _flash.has("fire")
-	c.draw_circle(fc, 66.0, Color(0.24, 0.09, 0.06, 0.58) if kind != "machete" else Color(0.08, 0.09, 0.08, 0.58))
-	c.draw_arc(fc, 66.0, 0.0, TAU, 48, Color(0.96, 0.76, 0.34, 0.55), 2.5, true)
-	var firing_now := fire_held
-	c.draw_arc(fc, 69.0, 0.0, TAU, 48, Color(1.0, 0.80, 0.38, 0.85 if (firing_now or fl_on) else 0.0), 4.0, true)
-	if kind == "machete":
-		_draw_machete_icon(c, fc + Vector2(0.0, -20.0), 1.05, Color(0.95, 0.90, 0.76))
-		_draw_outlined(c, Vector2(fc.x - 40.0, fc.y + 28.0), "挥砍", 24, Color(0.98, 0.94, 0.82), HORIZONTAL_ALIGNMENT_CENTER, 80.0, 5)
+	var gi := {}
+	if player != null and player.has_method("gather_button_info"):
+		gi = player.gather_button_info()
+	var gather_active: bool = bool(gi.get("active", false)) and not is_gun
+	if not is_gun:
+		var gcol := Color(0.12, 0.30, 0.12, 0.64) if gather_active else Color(0.08, 0.09, 0.08, 0.58)
+		c.draw_circle(fc, 66.0, gcol)
+		c.draw_arc(fc, 66.0, 0.0, TAU, 48, Color(0.55, 1.0, 0.45, 0.9) if gather_active else Color(0.96, 0.76, 0.34, 0.55), 3.0 if gather_active else 2.5, true)
+		c.draw_arc(fc, 69.0, 0.0, TAU, 48, Color(1.0, 0.80, 0.38, 0.85 if fire_held else 0.0), 4.0, true)
+		# 采集中外圈进度弧
+		if gather_active and player.gathering and gi.get("target") != null and is_instance_valid(gi["target"]):
+			var tgt: ResourceNode3D = gi["target"]
+			c.draw_arc(fc, 72.0, -PI * 0.5, -PI * 0.5 + TAU * clampf(float(tgt.eff_hits) / maxf(1.0, float(tgt.max_hp)), 0.0, 1.0), 48, Color(0.75, 1.0, 0.45, 0.95), 4.0, true)
+		if gather_active:
+			_draw_weapon_icon(c, kind, fc + Vector2(0.0, -21.0), 1.08, Color(0.96, 0.93, 0.80))
+		else:
+			_draw_blade_or_fist(c, fc + Vector2(0.0, -21.0), kind)
+		var albl := String(gi.get("action", "挥砍")) if gather_active else ("挥拳" if kind == "unarmed" else "挥砍")
+		_draw_outlined(c, Vector2(fc.x - 45.0, fc.y + 28.0), albl, 23, Color(0.72, 1.0, 0.54) if gather_active else Color(0.98, 0.94, 0.82), HORIZONTAL_ALIGNMENT_CENTER, 90.0, 5)
+		# 键下一条耐久条（LDoE 醒目标识）
+		var bw := 112.0 if gather_active else 88.0
+		var bh := 10.0 if gather_active else 6.0
+		var bx := fc.x - bw * 0.5
+		var by := fc.y + (52.0 if gather_active else 50.0)
+		c.draw_rect(Rect2(bx - 2, by - 2, bw + 4, bh + 4), Color(0.0, 0.0, 0.0, 0.72))
+		var dcol := Color(0.42, 0.90, 0.40) if float(gi.get("ratio", 1.0)) > 0.5 else (Color(0.96, 0.76, 0.22) if float(gi.get("ratio", 1.0)) > 0.2 else Color(0.96, 0.30, 0.24))
+		c.draw_rect(Rect2(bx, by, bw * float(gi.get("ratio", 1.0)), bh), dcol)
+		if gather_active:
+			c.draw_rect(Rect2(fc.x - 42.0, by + 12.0, 84.0, 17.0), Color(0.0, 0.0, 0.0, 0.55))
+			_draw_outlined(c, Vector2(fc.x - 55.0, by + 25.0), "耐久 %d/%d" % [int(round(float(gi.get("dur", 0)))), int(round(float(gi.get("max_dur", 1))))], 13, Color(0.88, 0.98, 0.84), HORIZONTAL_ALIGNMENT_CENTER, 110.0, 3)
 	else:
+		c.draw_circle(fc, 66.0, Color(0.24, 0.09, 0.06, 0.58))
+		c.draw_arc(fc, 66.0, 0.0, TAU, 48, Color(0.96, 0.76, 0.34, 0.55), 2.5, true)
+		c.draw_arc(fc, 69.0, 0.0, TAU, 48, Color(1.0, 0.80, 0.38, 0.85 if fire_held else 0.0), 4.0, true)
 		var mag := int(info.get("mag", 0))
 		var res := int(info.get("reserve", 0))
 		var reloading := bool(info.get("reloading", false))
@@ -474,33 +513,33 @@ func _draw_touch_ui(c: Control) -> void:
 			var ncol := Color(1.0, 0.48, 0.34) if mag == 0 else Color(1.0, 0.96, 0.88)
 			_draw_outlined(c, Vector2(fc.x - 50.0, fc.y + 20.0), str(mag), 34, ncol, HORIZONTAL_ALIGNMENT_CENTER, 100.0, 6)
 		c.draw_string(font, Vector2(fc.x - 50.0, fc.y + 39.0), "备弹 %d" % res, HORIZONTAL_ALIGNMENT_CENTER, 100.0, 14, Color(0.88, 0.84, 0.74, 0.88))
-		# 键下弹药/换弹进度条（弹匣比例或换弹进度）
 		var bw := 88.0
 		c.draw_style_box(_bar_bg, Rect2(fc.x - bw * 0.5, fc.y + 48.0, bw, 6.0))
 		var ratio := (float(mag) / maxf(float(info.get("mag_max", 30)), 1.0)) if not (reloading or bolting) else (rp if reloading else bp)
 		if ratio > 0.01:
 			c.draw_rect(Rect2(fc.x - bw * 0.5, fc.y + 48.0, bw * clampf(ratio, 0.0, 1.0), 6.0), Color(1.0, 0.78, 0.32) if (reloading or bolting) else Color(0.92, 0.70, 0.30))
 
-	# 4) 换弹圆键（外圈换弹进度弧）
-	var rc := _reload_c()
-	var is_rl := bool(info.get("reloading", false))
-	var mag_full := kind == "machete" or int(info.get("mag", 0)) >= int(info.get("mag_max", 1))
-	_draw_round_btn(c, rc, 40.0, "换弹", "", rc, false, is_rl, mag_full)
-	if is_rl:
-		var rp2 := float(info.get("reload_p", 0.0))
-		c.draw_arc(rc, 45.0, -PI * 0.5, -PI * 0.5 + TAU * clampf(rp2, 0.0, 1.0), 40, Color(1.0, 0.80, 0.32, 0.96), 4.5, true)
+	# 4) 换弹圆键（仅枪械；UZI 也可换弹）
+	if is_gun:
+		var rc := _reload_c()
+		var is_rl := bool(info.get("reloading", false))
+		var mag_full := int(info.get("mag", 0)) >= int(info.get("mag_max", 1))
+		_draw_round_btn(c, rc, 40.0, "换弹", "", rc, false, is_rl, mag_full)
+		if is_rl:
+			var rp2 := float(info.get("reload_p", 0.0))
+			c.draw_arc(rc, 45.0, -PI * 0.5, -PI * 0.5 + TAU * clampf(rp2, 0.0, 1.0), 40, Color(1.0, 0.80, 0.32, 0.96), 4.5, true)
 
-	# 5) 瞄准切换圆键（准星图标 + 文字）
-	var ac := _aim_c()
-	var aim_on := bool(info.get("aim", false))
-	_draw_round_btn(c, ac, 38.0, "", "", ac, aim_on, false, false)
-	var acol := Color(1.0, 0.82, 0.40) if aim_on else Color(0.90, 0.88, 0.80)
-	c.draw_arc(ac + Vector2(0, -5), 11.0, 0.0, TAU, 28, acol, 2.2, true)
-	for d in [Vector2(0, -1), Vector2(0, 1), Vector2(-1, 0), Vector2(1, 0)]:
-		c.draw_line(ac + Vector2(0, -5) + d * 9.0, ac + Vector2(0, -5) + d * 16.0, acol, 2.2)
-	_draw_outlined(c, Vector2(ac.x - 36.0, ac.y + 27.0), "瞄准", 14, acol, HORIZONTAL_ALIGNMENT_CENTER, 72.0, 4)
+		# 5) 瞄准切换圆键（仅枪械）
+		var ac := _aim_c()
+		var aim_on := bool(info.get("aim", false))
+		_draw_round_btn(c, ac, 38.0, "", "", ac, aim_on, false, false)
+		var acol := Color(1.0, 0.82, 0.40) if aim_on else Color(0.90, 0.88, 0.80)
+		c.draw_arc(ac + Vector2(0, -5), 11.0, 0.0, TAU, 28, acol, 2.2, true)
+		for d in [Vector2(0, -1), Vector2(0, 1), Vector2(-1, 0), Vector2(1, 0)]:
+			c.draw_line(ac + Vector2(0, -5) + d * 9.0, ac + Vector2(0, -5) + d * 16.0, acol, 2.2)
+		_draw_outlined(c, Vector2(ac.x - 36.0, ac.y + 27.0), "瞄准", 14, acol, HORIZONTAL_ALIGNMENT_CENTER, 72.0, 4)
 
-	# 6) 切枪 / 换弹提示 toast（顶部居中，自动淡出）
+	# 6) toast
 	if _toast_t > 0.0 and _toast != "":
 		var a := clampf(_toast_t / 0.4, 0.0, 1.0)
 		var fsz := 20
@@ -513,6 +552,74 @@ func _draw_touch_ui(c: Control) -> void:
 		c.draw_style_box(sb, Rect2(bx, by, tw + 44.0, 36.0))
 		_draw_outlined(c, Vector2(bx, by + 25.0), _toast, fsz, Color(0.99, 0.92, 0.76, a), HORIZONTAL_ALIGNMENT_CENTER, tw + 44.0, 4)
 
+func _draw_blade_or_fist(c: Control, p: Vector2, kind: String) -> void:
+	if kind != "machete":
+		# LDoE 普通攻击键：拳头图标（区别于靠近资源时的当前工具图标）
+		c.draw_circle(p + Vector2(1, -3), 14.0, Color(0.88, 0.73, 0.57))
+		for fi in 4:
+			c.draw_circle(p + Vector2(-10.0 + float(fi) * 7.0, -14.0), 4.6, Color(0.90, 0.76, 0.60))
+		c.draw_circle(p + Vector2(-12.0, 1.0), 5.5, Color(0.84, 0.69, 0.53))
+		c.draw_rect(Rect2(p + Vector2(-11, 8), Vector2(24, 13)), Color(0.34, 0.32, 0.28))
+	else:
+		_draw_machete_icon(c, p, 1.05, Color(0.95, 0.90, 0.76))
+
+func _draw_weapon_icon(c: Control, kind: String, p: Vector2, sc: float, col: Color) -> void:
+	match kind:
+		"machete":
+			_draw_machete_icon(c, p, sc, col)
+		"rifle":
+			_draw_rifle_icon(c, p, sc, col)
+		"shotgun":
+			_draw_shotgun_icon(c, p, sc)
+		"pistol":
+			_draw_pistol_icon(c, p, sc, col)
+		"uzi":
+			_draw_uzi_icon(c, p, sc, col)
+		"stone_axe":
+			_draw_stone_axe_icon(c, p, sc, col)
+		"stone_pickaxe":
+			_draw_pickaxe_icon(c, p, sc, col)
+		"crowbar":
+			_draw_crowbar_icon(c, p, sc, col)
+		"shovel":
+			_draw_shovel_icon(c, p, sc, col)
+		"torch":
+			_draw_torch_icon(c, p, sc)
+		_:
+			_draw_blade_or_fist(c, p, kind)
+
+func _draw_uzi_icon(c: Control, p: Vector2, sc: float, col: Color) -> void:
+	c.draw_rect(Rect2(p + Vector2(-20.0, -7.0) * sc, Vector2(34.0, 13.0) * sc), col)
+	c.draw_rect(Rect2(p + Vector2(-27.0, -5.0) * sc, Vector2(8.0, 5.0) * sc), col.darkened(0.25))
+	c.draw_rect(Rect2(p + Vector2(-15.0, 5.0) * sc, Vector2(8.0, 18.0) * sc), col.darkened(0.2))
+	c.draw_rect(Rect2(p + Vector2(5.0, 5.0) * sc, Vector2(6.0, 12.0) * sc), col.darkened(0.22))
+	c.draw_rect(Rect2(p + Vector2(13.0, -4.5) * sc, Vector2(13.0, 6.0) * sc), col.darkened(0.1))
+	c.draw_rect(Rect2(p + Vector2(25.0, -3.5) * sc, Vector2(8.0, 4.0) * sc), col.darkened(0.3))
+
+func _draw_stone_axe_icon(c: Control, p: Vector2, sc: float, col: Color) -> void:
+	c.draw_line(p + Vector2(-17, 18) * sc, p + Vector2(14, -19) * sc, Color(0.50, 0.35, 0.20), 5.5 * sc, true)
+	c.draw_colored_polygon(PackedVector2Array([p + Vector2(2, -25) * sc, p + Vector2(23, -24) * sc, p + Vector2(25, -7) * sc, p + Vector2(8, -6) * sc]), Color(0.68, 0.69, 0.66))
+
+func _draw_pickaxe_icon(c: Control, p: Vector2, sc: float, col: Color) -> void:
+	c.draw_line(p + Vector2(-18, 19) * sc, p + Vector2(13, -17) * sc, Color(0.50, 0.35, 0.20), 5.5 * sc, true)
+	c.draw_colored_polygon(PackedVector2Array([
+		p + Vector2(-6, -24) * sc, p + Vector2(12, -31) * sc, p + Vector2(31, -12) * sc,
+		p + Vector2(27, -7) * sc, p + Vector2(11, -21) * sc, p + Vector2(-2, -17) * sc]), Color(0.68, 0.70, 0.69))
+
+func _draw_crowbar_icon(c: Control, p: Vector2, sc: float, col: Color) -> void:
+	c.draw_line(p + Vector2(-20, 21) * sc, p + Vector2(17, -21) * sc, Color(0.70, 0.25, 0.19), 5.0 * sc, true)
+	c.draw_line(p + Vector2(17, -21) * sc, p + Vector2(25, -13) * sc, Color(0.74, 0.30, 0.22), 5.0 * sc, true)
+	c.draw_line(p + Vector2(-20, 21) * sc, p + Vector2(-14, 21) * sc, Color(0.5, 0.2, 0.16), 5.0 * sc, true)
+
+func _draw_shovel_icon(c: Control, p: Vector2, sc: float, col: Color) -> void:
+	c.draw_line(p + Vector2(-21, 22) * sc, p + Vector2(9, -12) * sc, Color(0.52, 0.36, 0.20), 5.0 * sc, true)
+	c.draw_colored_polygon(PackedVector2Array([p + Vector2(4, -16) * sc, p + Vector2(24, -26) * sc, p + Vector2(30, -6) * sc, p + Vector2(14, 6) * sc]), Color(0.66, 0.67, 0.64))
+	c.draw_line(p + Vector2(-25, 18) * sc, p + Vector2(-17, 26) * sc, Color(0.42, 0.30, 0.18), 5.0 * sc, true)
+
+func _draw_torch_icon(c: Control, p: Vector2, sc: float) -> void:
+	c.draw_line(p + Vector2(-17, 20) * sc, p + Vector2(11, -13) * sc, Color(0.48, 0.32, 0.18), 6.5 * sc, true)
+	c.draw_colored_polygon(PackedVector2Array([p + Vector2(6, -12) * sc, p + Vector2(24, -16) * sc, p + Vector2(23, -30) * sc, p + Vector2(13, -35) * sc, p + Vector2(9, -24) * sc]), Color(1.0, 0.62, 0.16))
+	c.draw_colored_polygon(PackedVector2Array([p + Vector2(11, -14) * sc, p + Vector2(20, -17) * sc, p + Vector2(18, -26) * sc]), Color(1.0, 0.92, 0.45))
 
 func _draw_round_btn(c: Control, center: Vector2, r: float, label: String, _sub: String, _pos: Vector2, active: bool, busy: bool, dim: bool) -> void:
 	var al := 0.42 if dim else 0.62
@@ -579,24 +686,29 @@ func _bag_close_rect() -> Rect2:
 func _bag_card_rect(i: int) -> Rect2:
 	var pr := _bag_panel_rect()
 	var col := i % 2
-	var row := i / 2
-	return Rect2(pr.position.x + 28.0 + float(col) * 206.0, pr.position.y + 96.0 + float(row) * 120.0, 192.0, 108.0)
+	var row := int(i / 2)
+	return Rect2(pr.position.x + 28.0 + float(col) * 204.0, pr.position.y + 104.0 + float(row) * 104.0, 190.0, 94.0)
 
 func _bag_use_rect(i: int) -> Rect2:
 	var r := _bag_card_rect(i)
-	return Rect2(r.position.x + 12.0, r.position.y + 66.0, r.size.x - 24.0, 32.0)
+	return Rect2(r.position.x + 12.0, r.position.y + 54.0, r.size.x - 24.0, 30.0)
+
+func _bag_tab_rect(i: int) -> Rect2:
+	var pr := _bag_panel_rect()
+	return Rect2(pr.position.x + 28.0 + float(i) * 208.0, pr.position.y + 56.0, 198.0, 36.0)
 
 func _bag_recipe_rect(i: int) -> Rect2:
 	var pr := _bag_panel_rect()
-	return Rect2(pr.position.x + 468.0, pr.position.y + 96.0 + float(i) * 98.0, 374.0, 88.0)
+	return Rect2(pr.position.x + 448.0, pr.position.y + 104.0 + float(i) * 62.0, 394.0, 56.0)
 
 func _bag_craft_btn_rect(i: int) -> Rect2:
 	var r := _bag_recipe_rect(i)
-	return Rect2(r.position.x + r.size.x - 104.0, r.position.y + 23.0, 90.0, 42.0)
+	return Rect2(r.position.x + r.size.x - 100.0, r.position.y + 10.0, 90.0, 36.0)
 
 
 func open_bag() -> void:
 	bag_open = true
+	bag_tab = 0
 	move_vec = Vector2.ZERO
 	fire_held = false
 	_joy_id = -99
@@ -630,6 +742,24 @@ func _bag_click(pos: Vector2) -> bool:
 	if _bag_close_rect().has_point(pos) or not _bag_panel_rect().has_point(pos):
 		close_bag()
 		return true
+	for bi in 2:
+		if _bag_tab_rect(bi).has_point(pos):
+			bag_tab = bi
+			return true
+	for i in BAG_ITEM_ORDER.size():
+		if i < 2 and _bag_use_rect(i).has_point(pos):
+			var k: String = BAG_ITEM_ORDER[i]
+			close_bag()
+			trigger_ui("use_bandage" if k == "bandage" else "use_food")
+			return true
+	var recipes: Array = Player3D.TOOL_RECIPES if bag_tab == 1 else Player3D.CRAFT_RECIPES
+	for j in recipes.size():
+		if _bag_craft_btn_rect(j).has_point(pos):
+			var rid := String(recipes[j]["id"])
+			flash_button("craft_" + rid, 0.24)
+			trigger_ui("craft:" + rid)
+			return true
+	return true
 	for i in BAG_ITEM_ORDER.size():
 		if i < 2 and _bag_use_rect(i).has_point(pos):
 			var k: String = BAG_ITEM_ORDER[i]
@@ -759,55 +889,86 @@ func _draw_bag_panel(c: Control) -> void:
 	c.draw_rect(Rect2(0.0, 0.0, _w, _h), Color(0.02, 0.025, 0.02, 0.58))
 	var pr := _bag_panel_rect()
 	c.draw_style_box(_sb_panel, pr)
-	_draw_outlined(c, pr.position + Vector2(28.0, 56.0), "背包 · 物资与补给制作", 28, Color(0.99, 0.93, 0.78), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
-	c.draw_string(font, pr.position + Vector2(430.0, 55.0), "（B 键或点关闭收起）", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.80, 0.78, 0.70))
+	_draw_outlined(c, pr.position + Vector2(28.0, 40.0), "背包 · 物资与就地制作", 24, Color(0.99, 0.93, 0.78), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
 	var cr := _bag_close_rect()
 	c.draw_style_box(_sb_card, cr)
 	_draw_outlined(c, Vector2(cr.position.x, cr.position.y + 29.0), "关闭", 20, Color(1.0, 0.86, 0.62), HORIZONTAL_ALIGNMENT_CENTER, cr.size.x, 4)
 
-	c.draw_string(font, pr.position + Vector2(28.0, 82.0), "随身物品（绷带 / 罐头点下方按钮使用）", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.86, 0.84, 0.76))
-	var sub_notes := ["读条 3.0s · 回血 +40", "读条 2.4s · 回血 +25", "材料：布料×2 制作绷带", "材料：零件合成各类子弹", "砍树获得", "挖矿获得"]
+	# 页签
+	for bi in 2:
+		var tr := _bag_tab_rect(bi)
+		var on := (bag_tab == bi)
+		c.draw_rect(tr, Color(0.34, 0.28, 0.12, 0.96) if on else Color(0.12, 0.13, 0.12, 0.96))
+		c.draw_rect(tr, Color(1.0, 0.82, 0.38, 0.9) if on else Color(0.6, 0.6, 0.55, 0.35), false, 2.0)
+		_draw_outlined(c, Vector2(tr.position.x, tr.position.y + 25.0), "补给与弹药" if bi == 0 else "工具与修理", 18, Color(1.0, 0.92, 0.66) if on else Color(0.80, 0.80, 0.76), HORIZONTAL_ALIGNMENT_CENTER, tr.size.x, 3)
+
+	var sub_notes := ["读条 3.0s · 回血 +40", "读条 2.4s · 回血 +25", "布料×2 做绷带", "零件做子弹/修工具", "砍树获得", "挖矿获得"]
 	for i in BAG_ITEM_ORDER.size():
 		var k: String = BAG_ITEM_ORDER[i]
 		var r := _bag_card_rect(i)
 		c.draw_style_box(_sb_card, r)
-		_draw_surv_icon(c, k, r.position + Vector2(28.0, 28.0), 0.85)
-		_draw_outlined(c, r.position + Vector2(52.0, 35.0), String(Player3D.ITEM_NAMES.get(k, k)), 21, Color(0.96, 0.93, 0.86), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+		_draw_surv_icon(c, k, r.position + Vector2(24.0, 26.0), 0.78)
+		_draw_outlined(c, r.position + Vector2(44.0, 32.0), String(Player3D.ITEM_NAMES.get(k, k)), 18, Color(0.96, 0.93, 0.86), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
 		var n := int(inv_counts.get(k, 0))
-		c.draw_string(font, Vector2(r.position.x + 122.0, r.position.y + 37.0), "×%d" % n, HORIZONTAL_ALIGNMENT_RIGHT, 60.0, 22, Color(1.0, 0.90, 0.62) if n > 0 else Color(1.0, 0.5, 0.4))
+		_draw_outlined(c, Vector2(r.position.x + 128.0, r.position.y + 32.0), "×%d" % n, 19, Color(1.0, 0.90, 0.62) if n > 0 else Color(1.0, 0.5, 0.4), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
 		if i < 2:
-			var ok := n > 0 and (player == null or player.hp < player.MAX_HP - 0.01)
 			var br := _bag_use_rect(i)
-			c.draw_style_box(_sb_btn_ok if ok else _sb_btn_dim, br)
-			_draw_outlined(c, Vector2(br.position.x, br.position.y + 23.0), "使用回血" if n > 0 else "未拥有", 17, Color(0.85, 1.0, 0.88) if ok else Color(0.65, 0.65, 0.62), HORIZONTAL_ALIGNMENT_CENTER, br.size.x, 4)
+			c.draw_style_box(_sb_btn_ok if n > 0 else _sb_btn_dim, br)
+			_draw_outlined(c, Vector2(br.position.x, br.position.y + 21.0), "使用回血" if n > 0 else "未拥有", 15, Color(0.85, 1.0, 0.88) if n > 0 else Color(0.65, 0.65, 0.62), HORIZONTAL_ALIGNMENT_CENTER, br.size.x, 4)
 		else:
-			c.draw_string(font, r.position + Vector2(14.0, 88.0), sub_notes[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.78, 0.78, 0.72))
+			c.draw_string(font, r.position + Vector2(12.0, 74.0), sub_notes[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.78, 0.78, 0.72))
 
-	var rp0 := pr.position + Vector2(468.0, 82.0)
-	c.draw_string(font, rp0, "就地手搓（无需工作台）", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.86, 0.84, 0.76))
-	for j in Player3D.CRAFT_RECIPES.size():
-		var rec: Dictionary = Player3D.CRAFT_RECIPES[j]
+	# 左下当前近战耐久状态条
+	if player != null and player.model != null and not player.model.is_gun_equipped():
+		var ck: String = player.model.weapon_kind
+		var mx: float = player.weapon_max_dur(ck)
+		var bp0 := pr.position + Vector2(30.0, pr.size.y - 52.0)
+		if mx > 0.0:
+			var ratio: float = player.weapon_dur_ratio(ck)
+			c.draw_string(font, bp0, "当前近战：%s   耐久 %d/%d" % [String(WEP_NAMES.get(ck, ck)), int(player.weapon_cur_dur(ck)), int(mx)], HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.86, 0.94, 0.84))
+			c.draw_rect(Rect2(bp0.x, bp0.y + 10, 380, 11), Color(0.16, 0.16, 0.14))
+			c.draw_rect(Rect2(bp0.x, bp0.y + 10, 380 * ratio, 11), Color(0.42, 0.88, 0.40) if ratio > 0.5 else (Color(0.96, 0.76, 0.22) if ratio > 0.2 else Color(0.96, 0.30, 0.24)))
+		else:
+			c.draw_string(font, bp0, "当前为徒手（无耐久损耗，16 伤害保底防身）", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.82, 0.86, 0.80))
+	else:
+		c.draw_string(font, pr.position + Vector2(30.0, pr.size.y - 36.0), "枪械不掉耐久；近战/工具每命中 1 次扣 1 耐久", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.78, 0.84, 0.78))
+
+	# 右侧配方页
+	var recipes: Array = Player3D.TOOL_RECIPES if bag_tab == 1 else Player3D.CRAFT_RECIPES
+	var note := "弹药补给与医疗（制作枪械弹不耗耐久）" if bag_tab == 0 else "坏掉的工具点配方重做；磨损未坏的点「保养」回满"
+	c.draw_string(font, Vector2(pr.position.x + 448.0, pr.position.y + 94.0), note, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.84, 0.88, 0.78))
+	for j in recipes.size():
+		var rec: Dictionary = recipes[j]
 		var rr := _bag_recipe_rect(j)
 		c.draw_style_box(_sb_card, rr)
-		var outk := String(rec.get("out_kind", "parts"))
-		_draw_surv_icon(c, outk, rr.position + Vector2(30.0, 34.0), 0.9)
-		_draw_outlined(c, rr.position + Vector2(58.0, 32.0), String(rec["name"]), 21, Color(0.98, 0.94, 0.84), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+		var rid := String(rec["id"])
+		var ic_kind := "parts"
+		if String(rec.get("out_kind", "")) == "bandage":
+			ic_kind = "bandage"
+		elif String(rec.get("out_tool", "")) != "":
+			ic_kind = String(rec["out_tool"])
+		elif bool(rec.get("repair_current", false)):
+			ic_kind = player.model.weapon_kind if (player != null and player.model != null) else "machete"
+		if SLOT_KINDS.has(ic_kind):
+			_draw_weapon_icon(c, ic_kind, rr.position + Vector2(24.0, 28.0), 0.72, Color(0.9, 0.88, 0.78))
+		else:
+			_draw_surv_icon(c, ic_kind, rr.position + Vector2(24.0, 28.0), 0.78)
+		_draw_outlined(c, rr.position + Vector2(46.0, 22.0), String(rec["name"]), 16, Color(0.98, 0.94, 0.84), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
 		var cost: Dictionary = rec["cost"]
 		var parts := PackedStringArray()
+		var short_map := {"wood": "木", "stone": "石", "cloth": "布", "parts": "件"}
 		var lack := false
 		for ck in cost.keys():
 			var have := int(inv_counts.get(ck, 0))
 			var need := int(cost[ck])
 			if have < need:
 				lack = true
-			parts.append("%s %d/%d" % [String(Player3D.ITEM_NAMES.get(ck, ck)), have, need])
-		var can_c := not lack
-		var crow := " + ".join(parts) + (" · 可制作" if can_c else " · 缺料")
-		c.draw_string(font, rr.position + Vector2(58.0, 63.0), crow, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.52, 1.0, 0.60) if can_c else Color(1.0, 0.62, 0.45))
+			parts.append("%s%d/%d" % [String(short_map.get(ck, ck)), have, need])
+		var can_c: bool = player.can_craft(rid) if player != null else (not lack)
+		c.draw_string(font, rr.position + Vector2(198.0, 21.0), " ".join(parts), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.55, 0.98, 0.62) if not lack else Color(1.0, 0.58, 0.42))
+		c.draw_string(font, rr.position + Vector2(46.0, 44.0), String(rec["sub"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.76, 0.82, 0.74))
 		var br2 := _bag_craft_btn_rect(j)
 		c.draw_style_box(_sb_btn_ok if can_c else _sb_btn_dim, br2)
-		_draw_outlined(c, Vector2(br2.position.x, br2.position.y + 29.0), "制作", 20, Color(0.88, 1.0, 0.90) if can_c else Color(0.58, 0.58, 0.56), HORIZONTAL_ALIGNMENT_CENTER, br2.size.x, 4)
-		if _flash.has("craft_" + String(rec["id"])):
+		_draw_outlined(c, Vector2(br2.position.x, br2.position.y + 24.0), "保养" if bool(rec.get("repair_current", false)) else "制作", 18, Color(0.88, 1.0, 0.90) if can_c else Color(0.58, 0.58, 0.56), HORIZONTAL_ALIGNMENT_CENTER, br2.size.x, 4)
+		if _flash.has("craft_" + rid):
 			c.draw_rect(rr.grow(2.0), Color(0.45, 1.0, 0.55, 0.35), false, 3.0)
-
-	_draw_outlined(c, pr.position + Vector2(28.0, pr.size.y - 18.0), "来源：击杀丧尸掉落物资 · 走近地面发光补给木箱 3.2s 自动搜刮（附带弹药补给）", 16, Color(0.86, 0.84, 0.74), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)

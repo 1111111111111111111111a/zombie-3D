@@ -25,6 +25,21 @@ const MINE_DUR := 0.60
 const MINE_HIT_DELAY := 0.30
 const GATHER_RANGE := 2.45
 const DMG := 34.0
+# —— 方案 B：近战/工具数值与耐久（wood/stone/hemp 为对资源的采集效率系数；max_dur=0 为徒手无耐久）——
+const MELEE_DEFS := {
+	"machete": {"name":"柴刀", "dmg":34.0, "dur":0.88, "delay":0.31, "max_dur":80.0, "wood":1.0, "stone":1.0, "hemp":1.0, "range":1.70, "burn":0.0},
+	"stone_axe": {"name":"石斧", "dmg":32.0, "dur":0.88, "delay":0.32, "max_dur":65.0, "wood":1.6, "stone":0.6, "hemp":1.0, "range":1.70, "burn":0.0},
+	"stone_pickaxe": {"name":"石镐", "dmg":28.0, "dur":0.74, "delay":0.27, "max_dur":65.0, "wood":0.5, "stone":1.5, "hemp":0.8, "range":1.70, "burn":0.0},
+	"crowbar": {"name":"撬棍", "dmg":46.0, "dur":0.76, "delay":0.28, "max_dur":100.0, "wood":1.0, "stone":1.35, "hemp":1.0, "range":1.76, "burn":0.0},
+	"shovel": {"name":"工兵铲", "dmg":56.0, "dur":1.02, "delay":0.36, "max_dur":90.0, "wood":0.7, "stone":1.5, "hemp":1.0, "range":1.78, "burn":0.0},
+	"torch": {"name":"火把", "dmg":26.0, "dur":0.80, "delay":0.30, "max_dur":80.0, "wood":0.8, "stone":0.5, "hemp":1.0, "range":1.68, "burn":8.0},
+	"unarmed": {"name":"徒手", "dmg":16.0, "dur":0.55, "delay":0.20, "max_dur":0.0, "wood":0.4, "stone":0.25, "hemp":1.0, "range":1.45, "burn":0.0},
+}
+const TOOLBAR_KINDS := ["machete", "rifle", "pistol", "shotgun", "uzi", "stone_axe", "stone_pickaxe", "crowbar", "shovel", "torch"]
+var weapon_dur := {"machete":80.0, "crowbar":100.0, "shovel":90.0, "torch":80.0, "stone_axe":65.0, "stone_pickaxe":65.0}
+var weapon_broken := {}
+var last_craft_text := ""
+var stats_b := {"melee_hits":0, "res_hits":0, "broken":0, "repairs":0, "tools_crafted":0, "burns_applied":0}
 # v0.18 踢击 + 后空翻退两步（K 键 / 演示触发）：1.20s 一套
 const KICK_DUR := 1.20
 const KICK_HIT_DELAY := 0.22     # 蹬踢到位、踢中身体的时刻（p≈0.183，与 humanoid._apply_kick_pose 对齐）
@@ -80,10 +95,19 @@ const FOOD_DUR := 2.4
 const FOOD_HEAL := 25.0
 const ITEM_NAMES := {"bandage": "绷带", "food": "罐头", "cloth": "布料", "parts": "零件", "wood": "木材", "stone": "石头"}
 const CRAFT_RECIPES := [
-	{"id": "bandage", "out_kind": "bandage", "name": "绷带 ×1", "sub": "1.5s 恢复 40 生命", "cost": {"cloth": 2}},
+	{"id": "bandage", "out_kind": "bandage", "name": "绷带 ×1", "sub": "3.0s 恢复 40 生命", "cost": {"cloth": 2}},
 	{"id": "shells", "out_kind": "", "ammo": {"shotgun": 4}, "name": "猎枪弹 ×4", "sub": "土制猎枪备弹", "cost": {"parts": 3}},
 	{"id": "rifle_ammo", "out_kind": "", "ammo": {"rifle": 20}, "name": "步枪弹 ×20", "sub": "步枪备弹补给", "cost": {"parts": 3}},
 	{"id": "pistol_ammo", "out_kind": "", "ammo": {"pistol": 12}, "name": "手枪弹 ×12", "sub": "手枪备弹补给", "cost": {"parts": 2}},
+	{"id": "uzi_ammo", "out_kind": "", "ammo": {"uzi": 32}, "name": "UZI 弹 ×32", "sub": "冲锋枪弹匣补给", "cost": {"parts": 3}},
+]
+const TOOL_RECIPES := [
+	{"id": "tool_axe", "out_tool": "stone_axe", "name": "重做/制作 石斧", "sub": "伐木×1.6，2刀倒树", "cost": {"wood": 3, "stone": 2}},
+	{"id": "tool_pick", "out_tool": "stone_pickaxe", "name": "重做/制作 石镐", "sub": "挖矿×1.5，3镐碎矿", "cost": {"wood": 3, "stone": 3}},
+	{"id": "tool_crowbar", "out_tool": "crowbar", "name": "制作 撬棍", "sub": "46高伤近战·耐久100", "cost": {"parts": 4}},
+	{"id": "tool_shovel", "out_tool": "shovel", "name": "制作 工兵铲", "sub": "56重击·擅长挖掘", "cost": {"wood": 2, "parts": 3}},
+	{"id": "tool_torch", "out_tool": "torch", "name": "制作 火把", "sub": "照明+点燃灼烧3秒", "cost": {"wood": 2, "cloth": 2}},
+	{"id": "repair_melee", "repair_current": true, "name": "保养当前近战", "sub": "手持近战耐久回满", "cost": {"parts": 2}},
 ]
 var heal_kind := ""
 var heal_t := 0.0
@@ -170,15 +194,12 @@ func _physics_process(delta: float) -> void:
 		want_crouch = crouched
 		running = (Input.is_key_pressed(KEY_SHIFT) or touch_move.length() > 0.86) and not want_crouch
 
-		# 切枪快捷键（1 柴刀 / 2 步枪 / 3 手枪 / 4 土制猎枪）、R 换弹（背包面板打开时锁定不切）
-		if _key_just(KEY_1) and not ui_menu_open:
-			switch_weapon("machete")
-		if _key_just(KEY_2) and not ui_menu_open:
-			switch_weapon("rifle")
-		if _key_just(KEY_3) and not ui_menu_open:
-			switch_weapon("pistol")
-		if _key_just(KEY_4) and not ui_menu_open:
-			switch_weapon("shotgun")
+				# 快捷栏快捷键 1–9、0 对应两行共 10 格；R 换弹（背包面板打开时锁定不切）
+		var key_list := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_0]
+		if not ui_menu_open:
+			for ki in key_list.size():
+				if _key_just(int(key_list[ki])):
+					switch_weapon(TOOLBAR_KINDS[ki])
 		if _key_just(KEY_R) and not ui_menu_open:
 			request_reload()
 
@@ -348,10 +369,18 @@ func _physics_process(delta: float) -> void:
 			_swing_t = -1.0
 			_melee_locked = null
 
-	# 交互提示：靠近可采集物（且不在采集/挥砍中）时显示
-	var near := scan_resource() if (not gathering and _swing_t <= 0.0 and (model == null or not model.is_gun_equipped())) else null
-	if near != null:
-		gather_prompt = ("点击攻击键 · 砍伐" if near.kind == "tree" else "点击攻击键 · 挖掘")
+		# LDoE 采集键提示：靠近可采集物且周围 2.6m 内无怪时，右下大圆键显示当前工具图标 + 砍伐/挖矿/挖掘/采麻 + 耐久条
+	var near := get_gather_hint_target()
+	if near != null and not gathering:
+		var kn := cur_melee_name()
+		if near.kind == "tree":
+			gather_prompt = "点击「砍伐」采木材 · 当前工具：%s" % kn
+		elif near.kind == "hemp":
+			gather_prompt = "点击「采麻」收布料（可做绷带） · 当前工具：%s" % kn
+		elif model != null and model.weapon_kind == "shovel":
+			gather_prompt = "点击「挖掘」采石料 · 当前工具：%s" % kn
+		else:
+			gather_prompt = "点击「挖矿」采石料 · 当前工具：%s" % kn
 	else:
 		gather_prompt = ""
 
@@ -365,6 +394,11 @@ func _key_just(key: int) -> bool:
 # 切换武器（手机切枪栏 / 键盘 1·2·3 统一入口）
 func switch_weapon(kind: String) -> void:
 	if model == null:
+		return
+	if not Humanoid.is_valid_weapon_kind(kind):
+		return
+	if MELEE_DEFS.has(kind) and is_weapon_broken(kind):
+		model.notice.emit("「%s」已损坏，打开背包在「工具修理」页重做" % String(MELEE_DEFS[kind]["name"]))
 		return
 	if model.weapon_kind == kind and not model.is_switching():
 		return
@@ -562,7 +596,7 @@ func _scan_action() -> String:
 			return "slash"
 	var r := scan_resource()
 	if r != null:
-		return "chop" if r.kind == "tree" else "mine"
+		return "chop" if (r.kind == "tree" or r.kind == "hemp") else "mine"
 	return "slash"
 
 
@@ -572,9 +606,15 @@ func _start_swing(mode: String) -> void:
 	if mode == "chop":
 		dur = CHOP_DUR
 		delay = CHOP_HIT_DELAY
+		if gather_target != null and is_instance_valid(gather_target) and gather_target.kind == "hemp":
+			dur = 0.68
+			delay = 0.30
 	elif mode == "mine":
 		dur = MINE_DUR
 		delay = MINE_HIT_DELAY
+	elif model != null and MELEE_DEFS.has(model.weapon_kind):
+		dur = float(MELEE_DEFS[model.weapon_kind]["dur"])
+		delay = float(MELEE_DEFS[model.weapon_kind]["delay"])
 	_swing_mode = mode
 	_swing_dur = dur
 	_swing_delay = delay
@@ -710,7 +750,23 @@ func _end_gather(interrupted: bool) -> void:
 
 # 单体索敌：优先正前方 ±60° 扇形（半径 ATTACK_RANGE 内）距离最近的 1 只；
 # 扇形内无候选时，才在完全贴身内圈（<ATTACK_INNER_RADIUS）里取最近的 1 只，避免背后擦边抢走正面挥砍
-func pick_melee_target() -> Node3D:
+func cur_melee_range() -> float:
+	if model != null and MELEE_DEFS.has(model.weapon_kind):
+		return float(MELEE_DEFS[model.weapon_kind]["range"])
+	return ATTACK_RANGE
+
+func cur_melee_dmg() -> float:
+	if model != null and MELEE_DEFS.has(model.weapon_kind):
+		return float(MELEE_DEFS[model.weapon_kind]["dmg"])
+	return DMG
+
+func cur_melee_name() -> String:
+	if model != null and MELEE_DEFS.has(model.weapon_kind):
+		return String(MELEE_DEFS[model.weapon_kind]["name"])
+	return "武器"
+
+func pick_melee_target(max_r: float = -1.0) -> Node3D:
+	var rng := cur_melee_range() if max_r < 0.0 else max_r
 	var tree := get_tree()
 	if tree == null:
 		return null
@@ -724,7 +780,7 @@ func pick_melee_target() -> Node3D:
 		var to: Vector3 = z.global_position - global_position
 		to.y = 0.0
 		var d := to.length()
-		if d > ATTACK_RANGE:
+		if d > rng:
 			continue
 		var ang := facing.angle_to(to.normalized()) if d > 0.001 else 0.0
 		if ang <= ATTACK_HALF_ARC:
@@ -766,19 +822,25 @@ func _do_hit() -> void:
 
 	# 近战单体规则 + 锁定最近的怪：优先打本刀锁定目标（仍在攻击距离内），锁定目标跑出范围才退回扇形最近单体
 	var hit_any := false
+	var cur_r := cur_melee_range()
 	var target_z: Node3D = null
 	if _swing_mode == "slash" and _melee_locked != null and is_instance_valid(_melee_locked) and not _melee_locked.dead:
-		if _melee_locked.global_position.distance_to(global_position) <= ATTACK_RANGE:
+		if _melee_locked.global_position.distance_to(global_position) <= cur_r:
 			face_pos(_melee_locked.global_position)
 			rotation.y = yaw
 			facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
 			target_z = _melee_locked
 	if target_z == null:
-		target_z = pick_melee_target()
+		target_z = pick_melee_target(cur_r)
 	last_melee_target = target_z
 	if target_z != null:
-		target_z.take_damage(DMG, facing, self)
+		target_z.take_damage(cur_melee_dmg(), facing, self)
 		hit_any = true
+		stats_b["melee_hits"] = int(stats_b["melee_hits"]) + 1
+		if model != null and model.weapon_kind == "torch" and target_z.has_method("apply_burn"):
+			target_z.apply_burn(8.0, 3.0)
+			stats_b["burns_applied"] = int(stats_b["burns_applied"]) + 1
+			FX3D.burst(get_parent(), target_z.global_position + Vector3(0.0, 1.1, 0.0), Color(1.0, 0.55, 0.14), 18, 3.4, 0.05, 0.5, -3.0, Vector3.UP, 80.0)
 	if not hit_any:
 		var r: ResourceNode3D = null
 		if gathering and gather_target != null and is_instance_valid(gather_target) and not gather_target.dead:
@@ -789,8 +851,13 @@ func _do_hit() -> void:
 			var to: Vector3 = r.global_position - global_position
 			to.y = 0.0
 			if to.length() <= GATHER_RANGE + 0.6:
-				r.hit(facing)
+				var eff := 1.0
+				if model != null and MELEE_DEFS.has(model.weapon_kind):
+					var md: Dictionary = MELEE_DEFS[model.weapon_kind]
+					eff = float(md.get("wood", 1.0)) if r.kind == "tree" else (float(md.get("hemp", 1.0)) if r.kind == "hemp" else float(md.get("stone", 1.0)))
+				r.hit(facing, eff)
 				hit_any = true
+				stats_b["res_hits"] = int(stats_b["res_hits"]) + 1
 				if gathering and r == gather_target:
 					face_pos(r.global_position)
 					rotation.y = yaw
@@ -803,7 +870,107 @@ func _do_hit() -> void:
 
 	if hit_any:
 		hit_landed.emit()
+		# 耐久消耗：每次命中（丧尸或资源）扣 1 点耐久，空挥不扣；火把点燃的后续灼烧不另扣
+		_consume_weapon_dur()
 
+
+
+# —— 方案 B：武器耐久、损坏与 LDoE 采集键信息 ——
+func weapon_max_dur(kind: String = "") -> float:
+	var k := kind if kind != "" else (model.weapon_kind if model != null else "machete")
+	if MELEE_DEFS.has(k):
+		return float(MELEE_DEFS[k]["max_dur"])
+	return 0.0
+
+func weapon_cur_dur(kind: String = "") -> float:
+	var k := kind if kind != "" else (model.weapon_kind if model != null else "machete")
+	if not weapon_dur.has(k):
+		return weapon_max_dur(k)
+	return float(weapon_dur[k])
+
+func weapon_dur_ratio(kind: String = "") -> float:
+	var mx := weapon_max_dur(kind)
+	if mx <= 0.0:
+		return 1.0
+	return clampf(weapon_cur_dur(kind) / mx, 0.0, 1.0)
+
+func is_weapon_broken(kind: String) -> bool:
+	return bool(weapon_broken.get(kind, false))
+
+func debug_set_dur(kind: String, val: float) -> void:
+	if weapon_dur.has(kind):
+		weapon_dur[kind] = clampf(val, 0.0, weapon_max_dur(kind))
+
+func _consume_weapon_dur() -> void:
+	if model == null:
+		return
+	var k := model.weapon_kind
+	var mx := weapon_max_dur(k)
+	if mx <= 0.0 or is_weapon_broken(k):
+		return
+	var left := maxf(0.0, weapon_cur_dur(k) - 1.0)
+	weapon_dur[k] = left
+	if left <= 0.01:
+		_break_melee(k)
+
+func _break_melee(k: String) -> void:
+	if is_weapon_broken(k):
+		return
+	weapon_broken[k] = true
+	weapon_dur[k] = 0.0
+	stats_b["broken"] = int(stats_b["broken"]) + 1
+	var cn := String(MELEE_DEFS.get(k, {"name": k})["name"])
+	if gathering:
+		_end_gather(true)
+	model.play_hit()
+	FX3D.burst(get_parent(), global_position + Vector3(0.0, 1.05, 0.0), Color(0.68, 0.66, 0.60), 22, 4.2, 0.05, 0.6, -10.0, Vector3.UP, 90.0)
+	FX3D.spawn_number(get_parent(), global_position + Vector3(0.0, 2.25, 0.0), cn + " 损坏！", Color(1.0, 0.42, 0.30), null, 76)
+	model._play_sfx("rock_break", -2.0, 1.28)
+	# 后备顺序：柴刀 → 其他未损坏近战 → 步枪 → 徒手
+	var order := ["machete", "crowbar", "stone_axe", "shovel", "stone_pickaxe", "torch", "rifle"]
+	var fallback := "unarmed"
+	for fk in order:
+		if fk != k and (not MELEE_DEFS.has(fk) or not is_weapon_broken(fk)):
+			fallback = fk
+			break
+	model.notice.emit("「%s」耐久耗尽损坏！自动换为%s（背包可重做）" % [cn, String(MELEE_DEFS.get(fallback, {"name":"步枪"})["name"])])
+	switch_weapon(fallback)
+
+# LDoE 采集键目标：手持近战/工具、周围 2.45m 有可采资源且 2.6m 内无丧尸抢战斗优先级
+func get_gather_hint_target() -> ResourceNode3D:
+	if model == null or model.is_gun_equipped():
+		return null
+	if ui_menu_open or is_healing() or hp <= 0.0:
+		return null
+	if _swing_t > 0.0 and _swing_mode == "kick":
+		return null
+	var mode := _scan_action()
+	if mode != "chop" and mode != "mine":
+		return null
+	return scan_resource()
+
+func gather_button_info() -> Dictionary:
+	var k := model.weapon_kind if model != null else "machete"
+	var r := get_gather_hint_target()
+	var label := "挥砍"
+	if r != null:
+		if r.kind == "tree":
+			label = "砍伐"
+		elif r.kind == "hemp":
+			label = "采麻"
+		else:
+			label = "挖掘" if k == "shovel" else "挖矿"
+	elif k == "unarmed":
+		label = "挥拳"
+	return {
+		"active": r != null,
+		"action": label,
+		"target": r,
+		"kind": k,
+		"dur": weapon_cur_dur(k),
+		"max_dur": weapon_max_dur(k),
+		"ratio": weapon_dur_ratio(k),
+	}
 
 func take_damage(dmg: float) -> void:
 	if _hurt_cd > 0.0 or hp <= 0.0:
@@ -877,33 +1044,69 @@ func _finish_heal() -> void:
 	healed.emit(amt, k)
 
 
-func can_craft(rid: String) -> bool:
+func _find_recipe(rid: String) -> Dictionary:
 	for r in CRAFT_RECIPES:
 		if String(r["id"]) == rid:
-			for ck in r["cost"].keys():
-				if int(inv.get(ck, 0)) < int(r["cost"][ck]):
-					return false
-			return true
-	return false
+			return r
+	for r in TOOL_RECIPES:
+		if String(r["id"]) == rid:
+			return r
+	return {}
 
+func can_craft(rid: String) -> bool:
+	var r := _find_recipe(rid)
+	if r.is_empty():
+		return false
+	if bool(r.get("repair_current", false)):
+		if model == null:
+			return false
+		var ck := model.weapon_kind
+		if not MELEE_DEFS.has(ck) or is_weapon_broken(ck) or weapon_max_dur(ck) <= 0.0:
+			return false
+		if weapon_cur_dur(ck) >= weapon_max_dur(ck) - 0.01:
+			return false
+	for ck in r["cost"].keys():
+		if int(inv.get(ck, 0)) < int(r["cost"][ck]):
+			return false
+	return true
 
 func craft_recipe(rid: String) -> bool:
-	for r in CRAFT_RECIPES:
-		if String(r["id"]) != rid:
-			continue
-		var cost: Dictionary = r["cost"]
-		for ck in cost.keys():
-			if int(inv.get(ck, 0)) < int(cost[ck]):
-				if model != null:
-					model.notice.emit("材料不足：需要 %s×%d" % [ITEM_NAMES.get(ck, ck), int(cost[ck])])
-				return false
-		for ck in cost.keys():
-			add_item(String(ck), -int(cost[ck]))
-		if String(r.get("out_kind", "")) != "":
-			add_item(String(r["out_kind"]), 1)
-		elif r.get("ammo") is Dictionary and model != null:
-			for ak in r["ammo"].keys():
-				model.reserve_ammo[ak] = int(model.reserve_ammo.get(ak, 0)) + int(r["ammo"][ak])
-		crafted.emit(rid)
-		return true
-	return false
+	var r := _find_recipe(rid)
+	if r.is_empty():
+		return false
+	if not can_craft(rid):
+		var lacks := PackedStringArray()
+		for ck in r["cost"].keys():
+			if int(inv.get(ck, 0)) < int(r["cost"][ck]):
+				lacks.append("%s×%d" % [String(ITEM_NAMES.get(ck, ck)), int(r["cost"][ck])])
+		var msg := ""
+		if not lacks.is_empty():
+			msg = "材料不足：需要 " + " + ".join(lacks)
+		elif bool(r.get("repair_current", false)):
+			msg = "先切到一把已磨损且未损坏的近战/工具再保养"
+		model.notice.emit(msg if msg != "" else "当前无法制作")
+		return false
+	var cost: Dictionary = r["cost"]
+	for ck in cost.keys():
+		add_item(String(ck), -int(cost[ck]))
+	last_craft_text = "+1 " + String(r["name"])
+	if String(r.get("out_kind", "")) != "":
+		add_item(String(r["out_kind"]), 1)
+	elif r.get("ammo") is Dictionary and model != null:
+		for ak in r["ammo"].keys():
+			model.reserve_ammo[ak] = int(model.reserve_ammo.get(ak, 0)) + int(r["ammo"][ak])
+		last_craft_text = String(r["name"]) + " 已入包"
+	elif String(r.get("out_tool", "")) != "":
+		var tk := String(r["out_tool"])
+		weapon_broken[tk] = false
+		weapon_dur[tk] = weapon_max_dur(tk)
+		stats_b["tools_crafted"] = int(stats_b["tools_crafted"]) + 1
+		last_craft_text = "已做好「%s」（耐久满）" % String(MELEE_DEFS[tk]["name"])
+		switch_weapon(tk)
+	elif bool(r.get("repair_current", false)) and model != null:
+		var ck := model.weapon_kind
+		weapon_dur[ck] = weapon_max_dur(ck)
+		stats_b["repairs"] = int(stats_b["repairs"]) + 1
+		last_craft_text = "「%s」耐久已修满" % cur_melee_name()
+	crafted.emit(rid)
+	return true

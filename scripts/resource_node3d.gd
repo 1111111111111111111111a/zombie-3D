@@ -18,6 +18,8 @@ const STUMP_TIME := 3.0
 const RESPAWN_TREE := 26.0
 const RESPAWN_ROCK := 24.0
 const RARE_CHANCE := 0.15
+const HITS_HEMP := 2.0
+const RESPAWN_HEMP := 18.0
 
 # 美术定稿模型（GLB：原点 y=0、线性顶点色；树橡树 v9 / 松树 v7，石矿 v4）
 const TREE_OAK_GREEN := "res://assets/models/env/env_tree_v9_green.glb"
@@ -37,6 +39,7 @@ static var _snd_cache := {}
 var kind := "tree"
 var max_hp := HITS_TREE
 var hits := 0
+var eff_hits := 0.0   # 浮点采集进度（不同工具效率系数不同，如石斧伐木 1.6/刀、石镐挖矿 1.5/镐）
 var dead := false
 var respawn_time := 0.0
 
@@ -73,9 +76,10 @@ static func _stream(name_: String) -> AudioStream:
 func setup(k: String, seed_val: int = 0, size_scale: float = 1.0) -> void:
 	kind = k
 	_rng.seed = seed_val * 7919 + 13
-	max_hp = HITS_TREE if kind == "tree" else HITS_ROCK
-	respawn_time = RESPAWN_TREE if kind == "tree" else RESPAWN_ROCK
+	max_hp = HITS_TREE if kind == "tree" else (HITS_HEMP if kind == "hemp" else HITS_ROCK)
+	respawn_time = RESPAWN_TREE if kind == "tree" else (RESPAWN_HEMP if kind == "hemp" else RESPAWN_ROCK)
 	hits = 0
+	eff_hits = 0.0
 	dead = false
 	add_to_group("resources")
 
@@ -88,6 +92,14 @@ func setup(k: String, seed_val: int = 0, size_scale: float = 1.0) -> void:
 	scale = Vector3.ONE * size_scale
 	if kind == "tree":
 		_build_tree()
+	elif kind == "hemp":
+		_build_hemp()
+		# 麻丛是软草本，不设硬碰撞挡玩家走位，贴近即可采
+		_body.collision_layer = 0
+		_body.collision_mask = 0
+		for ch in _body.get_children():
+			if ch is CollisionShape3D:
+				ch.disabled = true
 	else:
 		_build_rock()
 	_build_bar()
@@ -221,9 +233,51 @@ func _build_sfx() -> void:
 
 
 # —— 头顶进度条：深色底 + 类型色填充（砍树=木色、挖矿=石色），始终朝向镜头，不被树冠遮挡 ——
+
+# 麻丛：一簇高挑麻秆 + 对生长叶 + 浅绿麻穗，低矮丛生便于俯视角辨识（采麻掉布料，2 布料可搓 1 绷带）
+func _build_hemp() -> void:
+	_bar_top_y = 1.45
+	var soil := FX3D.faceted_sphere(0.42, 6, 3, 0.12)
+	_part(_pivot, soil, Color(0.22, 0.19, 0.13), Vector3(0.0, 0.02, 0.0), Vector3.ZERO, Vector3(1.0, 0.16, 1.0))
+	var stalk_col := Color(0.30, 0.44, 0.17)
+	var leaf_col := Color(0.36, 0.56, 0.22)
+	var leaf_hi := Color(0.46, 0.66, 0.28)
+	var bud_col := Color(0.62, 0.70, 0.36)
+	for i in 7:
+		var a := float(i) * TAU / 7.0 + _rng.randf_range(-0.2, 0.2)
+		var spread := _rng.randf_range(0.12, 0.26)
+		var base := Vector3(cos(a) * spread * 0.45, 0.0, sin(a) * spread * 0.45)
+		var top := Vector3(cos(a) * (spread + 0.20), _rng.randf_range(0.82, 1.12), sin(a) * (spread + 0.20))
+		var dvec := top - base
+		var mid := (base + top) * 0.5
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.011; cm.bottom_radius = 0.019; cm.height = dvec.length(); cm.radial_segments = 6
+		var up := dvec.normalized()
+		var bx := up.cross(Vector3.FORWARD).normalized() if absf(up.dot(Vector3.FORWARD)) < 0.99 else Vector3.RIGHT
+		var bz := bx.cross(up).normalized()
+		var st_basis := Basis(bx, up, bz)
+		_part(_pivot, cm, stalk_col, mid, st_basis.get_euler(), Vector3.ONE, 0.9)
+		# 顶部麻穗
+		_part(_pivot, ModelKit.ellipsoid(0.045, 0.11, 0.045, Vector3.ZERO, 5, 8), bud_col, top + Vector3(0, 0.04, 0), Vector3(sin(a) * 0.28, 0.0, -cos(a) * 0.28))
+		# 沿秆 3 对长叶（两片朝向两侧外展）
+		for lv in 3:
+			var frac := 0.36 + float(lv) * 0.22
+			var p := base.lerp(top, frac)
+			var la := a + (PI * 0.5 if lv % 2 == 0 else -PI * 0.5)
+			for side in [-1, 1]:
+				var dir_l := Vector3(cos(la) * side, 0.42, sin(la) * side).normalized()
+				var leaf := ModelKit.ellipsoid(0.022, 0.14, 0.006, Vector3.ZERO, 4, 8)
+				_part(_pivot, leaf, leaf_hi if (i + lv) % 2 == 0 else leaf_col, p + dir_l * 0.11, Vector3(0.0, -la, -dir_l.angle_to(Vector3.UP) * side * 0.0 + (1.1 * side)))
+	# 低俯角叶片补几片贴地大叶子让草丛更饱满
+	for i in 6:
+		var ang := float(i) * TAU / 6.0 + 0.3
+		_part(_pivot, ModelKit.ellipsoid(0.05, 0.20, 0.014, Vector3.ZERO, 4, 8), leaf_col,
+			Vector3(cos(ang) * 0.18, 0.16, sin(ang) * 0.18), Vector3(sin(ang) * 1.05, ang, cos(ang) * 1.05))
+
+
 func _build_bar() -> void:
 	_bar_root = Node3D.new()
-	_bar_root.position = Vector3(0.0, _bar_top_y if _bar_top_y > 0.0 else (4.30 if kind == "tree" else 1.78), 0.0)
+	_bar_root.position = Vector3(0.0, _bar_top_y if _bar_top_y > 0.0 else (4.30 if kind == "tree" else (1.45 if kind == "hemp" else 1.78)), 0.0)
 	_bar_root.visible = false
 	add_child(_bar_root)
 	var bg := MeshInstance3D.new()
@@ -253,7 +307,7 @@ func _build_bar() -> void:
 	mf.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mf.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	mf.billboard_keep_scale = true
-	mf.albedo_color = Color(0.86, 0.72, 0.42) if kind == "tree" else Color(0.80, 0.84, 0.90)
+	mf.albedo_color = Color(0.86, 0.72, 0.42) if kind == "tree" else (Color(0.64, 0.94, 0.48) if kind == "hemp" else Color(0.80, 0.84, 0.90))
 	mf.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mf.no_depth_test = true
 	mf.render_priority = 2
@@ -268,16 +322,17 @@ func _build_bar() -> void:
 func _update_bar() -> void:
 	if _bar_root == null:
 		return
-	var ratio := clampf(float(hits) / float(max_hp), 0.0, 1.0)
+	var ratio := clampf(eff_hits / float(max_hp), 0.0, 1.0)
 	_bar_fill.scale.x = maxf(0.001, ratio)
-	_bar_root.visible = hits > 0 and not dead
+	_bar_root.visible = eff_hits > 0.01 and not dead
 
 
 # —— 进度保留 50%：被中断时把已砍的进度砍半，砍痕/裂纹也回退到对应数量 ——
 func soften_progress() -> void:
-	if dead or hits <= 0:
+	if dead or eff_hits <= 0.01:
 		return
-	hits = int(float(hits) * 0.5)
+	eff_hits *= 0.5
+	hits = int(floor(eff_hits + 0.001))
 	while _marks.size() > hits * _marks_per_hit():
 		var m: Node3D = _marks.pop_back()
 		if is_instance_valid(m):
@@ -365,20 +420,29 @@ func _play(name_: String, pitch_lo: float = 0.94, pitch_hi: float = 1.06, second
 	pl.play()
 
 
-# —— 被砍/被挖一下：返回是否已枯竭 ——
-func hit(dir: Vector3) -> bool:
+# —— 被砍/被挖/被采一下：power 为本工具对该资源的效率进度（默认 1.0 保持旧行为）；返回是否已枯竭 ——
+func hit(dir: Vector3, power: float = 1.0) -> bool:
 	if dead:
 		return false
-	hits += 1
+	eff_hits += maxf(0.05, power)
+	hits = int(floor(eff_hits + 0.001))
 	_shake = 1.0
 	var d := Vector3(dir.x, 0.0, dir.z)
 	if d.length() < 0.01:
 		d = Vector3(0.0, 0.0, -1.0)
 	d = d.normalized()
 	var ld := (_pivot.global_transform.basis.inverse() * d).normalized()
-	_add_marks(ld)
+	if kind != "hemp":
+		while _marks.size() < hits * _marks_per_hit():
+			_add_marks(ld)
 	_update_bar()
-	if kind == "tree":
+	if kind == "hemp":
+		# 采麻：麻叶纤维飞散 + 轻微沙沙声
+		var ph := global_position + Vector3(0.0, 0.55, 0.0)
+		FX3D.burst(get_parent(), ph, Color(0.42, 0.68, 0.28), 16, 3.2, 0.055, 0.55, -7.0, Vector3(d.x, 0.7, d.z).normalized(), 65.0)
+		FX3D.burst(get_parent(), ph + Vector3(0.0, 0.25, 0.0), Color(0.76, 0.82, 0.48), 8, 2.2, 0.04, 0.65, -4.0, Vector3.UP, 90.0)
+		_play("chop_hit", 1.22, 1.38)
+	elif kind == "tree":
 		# 每下：木屑飞溅 + 树冠抖落叶子 + 木质闷响
 		var p := global_position + Vector3(0.0, 1.42, 0.0) + d * 0.30
 		FX3D.burst(get_parent(), p, Color(0.52, 0.37, 0.22), 14, 4.4, 0.06, 0.55, -11.0, (d + Vector3(0.0, 0.5, 0.0)).normalized(), 70.0)
@@ -411,7 +475,9 @@ func _die(d: Vector3) -> void:
 			if c is CollisionShape3D:
 				c.disabled = true
 	_shake = 1.6
-	if kind == "tree":
+	if kind == "hemp":
+		FX3D.burst(get_parent(), global_position + Vector3(0.0, 0.5, 0.0), Color(0.44, 0.70, 0.28), 26, 4.0, 0.06, 0.6, -6.0, Vector3.UP, 90.0)
+	elif kind == "tree":
 		# 最后一击：树冠猛抖 + 大量落叶
 		FX3D.burst(get_parent(), global_position + Vector3(0.0, 2.5, 0.0), Color(0.24, 0.38, 0.16), 30, 4.6, 0.09, 1.0, -6.0, Vector3.UP, 130.0)
 	else:
@@ -433,6 +499,13 @@ func _shatter_tree() -> void:
 	collected.emit("wood", amount, fall_pos + Vector3(0.0, 0.6, 0.0))
 
 
+func _break_hemp() -> void:
+	_pivot.visible = false
+	impact.emit(global_position, 0.35)
+	var amount := 2 + (1 if _rng.randf() < 0.5 else 0)
+	collected.emit("cloth", amount, global_position + Vector3(0.0, 0.35, 0.0))
+
+
 func _break_rock() -> void:
 	# 矿石崩裂：几块大碎片飞散 + 碎石/火星/扬尘 + 清脆破裂声
 	FX3D.spawn_debris(get_parent(), global_position + Vector3(0.0, 0.45, 0.0), Color(0.44, 0.44, 0.42), 6, 0.24, 4.2)
@@ -450,6 +523,7 @@ func _break_rock() -> void:
 func _respawn() -> void:
 	dead = false
 	hits = 0
+	eff_hits = 0.0
 	_dead_t = 0.0
 	_stump_t = -1.0
 	_did_fall = false
@@ -507,7 +581,17 @@ func _process(delta: float) -> void:
 	_t += delta
 	if dead:
 		_dead_t += delta
-		if kind == "tree":
+		if kind == "hemp":
+			if not _did_break:
+				var wq := clampf(1.0 - _dead_t / 0.18, 0.0, 1.0)
+				_pivot.scale = Vector3(wq, wq * 0.6, wq)
+			if not _did_break and _dead_t >= 0.18:
+				_did_break = true
+				_break_hemp()
+			if _did_break and _dead_t >= respawn_time:
+				_respawn()
+			return
+		elif kind == "tree":
 			if not _did_fall:
 				var p := clampf(_dead_t / FALL_TIME, 0.0, 1.0)
 				var e := 1.0 - pow(1.0 - p, 2.0)

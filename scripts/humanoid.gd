@@ -31,6 +31,28 @@ var weapon_kind := "machete"
 var machete_node: Node3D
 var rifle_node: Node3D
 var shotgun_node: Node3D
+# —— 方案 B 新增武器节点：UZI 冲锋枪 + 6 类近战/工具（撬棍/工兵铲/火把/石斧/石镐；unarmed 无模型）——
+var uzi_node: Node3D
+var crowbar_node: Node3D
+var shovel_node: Node3D
+var torch_node: Node3D
+var stone_axe_node: Node3D
+var stone_pickaxe_node: Node3D
+var _uzi_sup_hand: Node3D
+var _uzi_flash: Node3D
+var _uzi_bolt_node: Node3D
+var _uzi_bolt_base := Vector3.ZERO
+var _torch_flame_node: Node3D
+var _torch_light: OmniLight3D
+var _all_tool_nodes: Array = []
+
+const GUN_KINDS := ["rifle", "pistol", "shotgun", "uzi"]
+const VALID_KINDS := ["machete", "rifle", "pistol", "shotgun", "uzi", "stone_axe", "stone_pickaxe", "crowbar", "shovel", "torch", "unarmed"]
+const WEAPON_CN := {
+	"machete": "柴刀", "rifle": "步枪", "pistol": "手枪", "shotgun": "土制猎枪", "uzi": "乌兹冲锋枪",
+	"stone_axe": "石斧", "stone_pickaxe": "石镐", "crowbar": "撬棍", "shovel": "工兵铲", "torch": "火把", "unarmed": "徒手",
+}
+const UZI_MAG_MAX := 32
 var _sg_flash: Node3D
 var _sg_bolt_node: Node3D
 var _sg_bolt_base := Vector3.ZERO
@@ -57,8 +79,8 @@ signal notice(text: String)
 const RIFLE_MAG_MAX := 30
 const PISTOL_MAG_MAX := 12
 const SHOTGUN_MAG_MAX := 6
-var mag_ammo := {"rifle": 30, "pistol": 12, "shotgun": 6}
-var reserve_ammo := {"rifle": 150, "pistol": 60, "shotgun": 36}
+var mag_ammo := {"rifle": 30, "pistol": 12, "shotgun": 6, "uzi": 32}
+var reserve_ammo := {"rifle": 150, "pistol": 60, "shotgun": 36, "uzi": 96}
 var _reload_t := -1.0
 var _reload_dur := 2.05
 var _reload_kind := ""
@@ -879,6 +901,7 @@ func _build_player(p: Dictionary) -> void:
 	shotgun_node = _node(weapon, Vector3.ZERO)
 	_build_shotgun(shotgun_node)
 	_sg_sup_hand = _build_sup_hand_shotgun(shotgun_node)
+	_build_b_melee_and_uzi()
 	# 换弹时左手拿着的独立弹匣道具（放在角色模型空间，跟随左腕坐标，交接零跳变）
 	_held_rifle_mag = _node(self, Vector3.ZERO)
 	_cbox(_held_rifle_mag, Vector3(0.034, 0.155, 0.066), Vector3.ZERO, Color(0.22, 0.23, 0.16), 0.010, 0.2, 0.65, Vector3(-0.28, 0.0, 0.0))
@@ -2048,9 +2071,10 @@ func _apply_twohand(ps: Dictionary, w: float) -> void:
 	var rl := _twohand_ik(arm_l.position, grip_torso, -1.0)
 	var bl: Basis = rl[0]
 	var frl: float = rl[1]
+	var wl := 0.0 if weapon_kind == "torch" else w
 	var ql_idle := Quaternion.from_euler(POSE_IDLE["al"])
-	arm_l.basis = Basis(ql_idle.slerp(Quaternion(bl), w))
-	fore_l.rotation.x = lerpf(float(POSE_IDLE["fl"]), frl, w)
+	arm_l.basis = Basis(ql_idle.slerp(Quaternion(bl), wl))
+	fore_l.rotation.x = lerpf(float(POSE_IDLE["fl"]), frl, wl)
 
 # ———————— v0.34 枪械模型 + 持枪姿势（步枪双手抵肩 / 手枪双手据枪）————————
 # 左手辅助握持模型：直接挂在枪上（随枪走，永不脱手/悬浮），左臂 IK 把左前臂末端送到手腕锚点 wrist_anchor
@@ -2312,24 +2336,94 @@ func _make_flash(parent: Node3D, pos: Vector3) -> Node3D:
 	f.visible = false
 	return f
 
+# —— 方案 B 新武器装载：保留 GLB 原生材质；工具柄沿 Y 轴、工作头朝 -Y（weapon 局部 -Y = 刀尖挥出方向）——
+func _attach_glb_clean(path: String, parent: Node3D, pos: Vector3, rot_deg: Vector3 = Vector3.ZERO) -> Node3D:
+	var ps := load(path) as PackedScene
+	if ps == null:
+		push_error("missing GLB " + path)
+		return null
+	var inst := ps.instantiate() as Node3D
+	parent.add_child(inst)
+	inst.position = pos
+	inst.rotation_degrees = rot_deg
+	return inst
+
+func _build_b_melee_and_uzi() -> void:
+	# 刃口统一口径：weapon +Y 顺柄向上、weapon +Z 为劈入/刃口方向、weapon X 为刀面（斧面/铲面）法线，与柴刀一致
+	# 撬棍弯钩在 GLB -Z 端 → 转 180° 使弯钩朝 weapon +Z 劈砍侧
+	crowbar_node = _node(weapon, Vector3.ZERO)
+	_attach_glb_clean("res://assets/models/crowbar_v035.glb", crowbar_node, Vector3(0.0, -0.03, 0.0), Vector3(0.0, 180.0, 0.0))
+	# 工兵铲铲宽沿 GLB Z、铲面法线沿 GLB X → 不绕 Y 旋转即让铲面法线对齐 weapon X（侧刃劈入，不拿平铲面拍地）
+	shovel_node = _node(weapon, Vector3.ZERO)
+	_attach_glb_clean("res://assets/models/entrenching_shovel_v035.glb", shovel_node, Vector3(0.0, -0.03, 0.0), Vector3(0.0, 0.0, 0.0))
+	# 石斧斧刃与石镐长尖均在 GLB -Z 端 → 绕 Y 转 180° 对齐 weapon +Z（砍树/碎矿时刃尖朝目标劈入）
+	stone_axe_node = _node(weapon, Vector3.ZERO)
+	_attach_glb_clean("res://assets/models/stone_axe_v035.glb", stone_axe_node, Vector3(0.0, -0.04, 0.0), Vector3(0.0, 180.0, 0.0))
+	stone_pickaxe_node = _node(weapon, Vector3.ZERO)
+	_attach_glb_clean("res://assets/models/stone_pickaxe_v035.glb", stone_pickaxe_node, Vector3(0.0, -0.04, 0.0), Vector3(0.0, 180.0, 0.0))
+	# 火把：内层 rot_x=180 翻转使火焰（GLB y=-0.61..-0.40）朝 +Y 朝上燃烧；内层 pos.y=0.04 让木柄下端露出拳底约 13cm、火焰中心落在 y≈+0.54
+	torch_node = _node(weapon, Vector3.ZERO)
+	_attach_glb_clean("res://assets/models/torch_v035.glb", torch_node, Vector3(0.0, 0.04, 0.0), Vector3(180.0, 0.0, 0.0))
+	# GLB 自带雕塑火焰（外层亮橙 surf7 + 内芯亮黄 surf8），隐藏额外椭球避免双火苗错位；只保留暖色照明随火苗跳动
+	_torch_flame_node = _node(torch_node, Vector3(0.0, 0.54, 0.0))
+	_smooth(_torch_flame_node, ModelKit.ellipsoid(0.05, 0.09, 0.05, Vector3.ZERO, 6, 10), Color(1.0, 0.55, 0.14))
+	_torch_flame_node.visible = false
+	_torch_light = OmniLight3D.new()
+	_torch_light.light_color = Color(1.0, 0.68, 0.32)
+	_torch_light.light_energy = 1.5
+	_torch_light.omni_range = 7.5
+	_torch_light.omni_attenuation = 1.3
+	_torch_light.shadow_enabled = false
+	_torch_light.position = Vector3(0.0, 0.54, 0.0)
+	torch_node.add_child(_torch_light)
+
+	# 乌兹冲锋枪：GLB 中心轴 x≈+0.017，主握把中心约在 (0.017, -0.03, -0.015)，枪口沿 -Z 在 y≈0.085
+	uzi_node = _node(weapon, Vector3.ZERO)
+	_attach_glb_clean("res://assets/models/uzi_v035.glb", uzi_node, Vector3(-0.017, 0.032, 0.008), Vector3.ZERO)
+	_uzi_flash = _make_flash(uzi_node, Vector3(0.0, 0.122, -0.605))
+	_uzi_flash.visible = false
+	# UZI 前握把辅助左手（腕点 = SUP_WRIST_UZI，掌心贴前握把左侧、四指扣到上面）
+	_uzi_sup_hand = _node(uzi_node, Vector3.ZERO)
+	var uw := SUP_WRIST_UZI
+	_fseg(_uzi_sup_hand, uw, Vector3(-0.018, 0.016, -0.238), 0.023, 0.027, _skin_col)
+	_cbox(_uzi_sup_hand, Vector3(0.050, 0.044, 0.058), Vector3(-0.016, 0.018, -0.240), _skin_col, 0.010, 0.0, 0.85)
+	for i in 4:
+		var fz := -0.222 - float(i) * 0.015
+		_fseg(_uzi_sup_hand, Vector3(-0.012, 0.010, fz), Vector3(0.014, 0.038, fz - 0.004), 0.0095, 0.009, _skin_col)
+	_fseg(_uzi_sup_hand, Vector3(-0.020, 0.030, -0.222), Vector3(0.004, 0.054, -0.232), 0.0105, 0.0095, _skin_col)
+
+	_all_tool_nodes = [machete_node, crowbar_node, shovel_node, torch_node, stone_axe_node, stone_pickaxe_node]
+	_update_weapon_vis()
+
+const SUP_WRIST_UZI := Vector3(-0.048, 0.006, -0.230)
+
+func _all_weapon_nodes() -> Array:
+	return [machete_node, rifle_node, pistol_node, shotgun_node, uzi_node, crowbar_node, shovel_node, torch_node, stone_axe_node, stone_pickaxe_node]
+
 func _update_weapon_vis() -> void:
 	for m in _left_palm_meshes:
 		if is_instance_valid(m):
 			(m as Node3D).visible = not is_gun_equipped()
-	if machete_node != null:
-		machete_node.visible = weapon_kind == "machete"
-	if rifle_node != null:
-		rifle_node.visible = weapon_kind == "rifle"
-	if pistol_node != null:
-		pistol_node.visible = weapon_kind == "pistol"
-	if shotgun_node != null:
-		shotgun_node.visible = weapon_kind == "shotgun"
+	var pairs := [
+		[machete_node, "machete"], [rifle_node, "rifle"], [pistol_node, "pistol"], [shotgun_node, "shotgun"],
+		[uzi_node, "uzi"], [crowbar_node, "crowbar"], [shovel_node, "shovel"], [torch_node, "torch"],
+		[stone_axe_node, "stone_axe"], [stone_pickaxe_node, "stone_pickaxe"],
+	]
+	for pr in pairs:
+		if pr[0] != null:
+			(pr[0] as Node3D).visible = weapon_kind == pr[1]
+
+static func is_gun_kind(k: String) -> bool:
+	return k in GUN_KINDS
+
+static func is_valid_weapon_kind(k: String) -> bool:
+	return k in VALID_KINDS
 
 func equip_weapon(kind: String) -> void:
 	var k := kind
 	if k == "gun":
 		k = "rifle"
-	if k != "rifle" and k != "pistol" and k != "shotgun":
+	if not is_valid_weapon_kind(k):
 		k = "machete"
 	var prev_k := weapon_kind
 	cancel_reload()
@@ -2337,19 +2431,20 @@ func equip_weapon(kind: String) -> void:
 	_switch_elapsed = -1.0
 	_switch_dip = 0.0
 	weapon_kind = k
-	if prev_k != k and prev_k != "machete" and k != "machete":
+	if prev_k != k and is_gun_kind(prev_k) and is_gun_kind(k):
 		_gun_w = minf(_gun_w, 0.25)
+	if not is_gun_kind(k):
+		_gun_w = 0.0
 	_update_weapon_vis()
-	if kind != "machete":
-		attack_t = -1.0
-		chop_loop = false
+	attack_t = -1.0
+	chop_loop = false
 
 # 带动画的切换武器：先收枪/收刀 0.20s → 切换模型 → 端出新武器 0.24s；切枪会取消当前换弹
 func switch_weapon(kind: String) -> bool:
 	var k := kind
 	if k == "gun":
 		k = "rifle"
-	if k != "rifle" and k != "pistol" and k != "shotgun":
+	if not is_valid_weapon_kind(k):
 		k = "machete"
 	if k == weapon_kind and _switch_elapsed < 0.0:
 		return false
@@ -2371,7 +2466,7 @@ func set_gun_aim(on: bool) -> void:
 	gun_aim_target = 1.0 if on else 0.0
 
 func is_gun_equipped() -> bool:
-	return weapon_kind != "machete"
+	return weapon_kind in GUN_KINDS
 
 func get_mag_capacity(kind: String = "") -> int:
 	var k := kind if kind != "" else weapon_kind
@@ -2381,6 +2476,8 @@ func get_mag_capacity(kind: String = "") -> int:
 		return PISTOL_MAG_MAX
 	if k == "shotgun":
 		return SHOTGUN_MAG_MAX
+	if k == "uzi":
+		return UZI_MAG_MAX
 	return 0
 
 func get_mag_ammo(kind: String = "") -> int:
@@ -2427,7 +2524,7 @@ func start_reload() -> bool:
 		_play_sfx("dry_fire", -5.0, 1.0)
 		return false
 	_reload_kind = weapon_kind
-	_reload_dur = 2.05 if weapon_kind == "rifle" else (2.35 if weapon_kind == "shotgun" else 1.45)
+	_reload_dur = 2.05 if weapon_kind == "rifle" else (2.35 if weapon_kind == "shotgun" else (1.62 if weapon_kind == "uzi" else 1.45))
 	_reload_t = 0.0
 	_reload_flags = 0
 	_play_sfx("dry_fire", -8.0, 1.2)
@@ -2455,6 +2552,7 @@ func _reset_weapon_mods() -> void:
 		_held_rifle_mag.visible = false
 	if _held_pistol_mag != null:
 		_held_pistol_mag.visible = false
+		_held_pistol_mag.scale = Vector3.ONE
 	if _sg_bolt_node != null and _bolt_t < 0.0:
 		_sg_bolt_node.position = _sg_bolt_base
 
@@ -2504,7 +2602,7 @@ func yaw_rot_safe() -> float:
 	return rotation.y if get_parent() == null else get_parent().global_rotation.y
 
 func fire_gun() -> bool:
-	if weapon_kind == "machete" or _gun_cd > 0.0 or _reload_t >= 0.0 or _switch_elapsed >= 0.0 or _bolt_t >= 0.0:
+	if not is_gun_equipped() or _gun_cd > 0.0 or _reload_t >= 0.0 or _switch_elapsed >= 0.0 or _bolt_t >= 0.0:
 		return false
 	if weapon_kind == "shotgun":
 		return _fire_shotgun()
@@ -2514,16 +2612,19 @@ func fire_gun() -> bool:
 		return false
 	mag_ammo[weapon_kind] = get_mag_ammo() - 1
 	var is_r := weapon_kind == "rifle"
-	_gun_cd = 0.125 if is_r else 0.19
-	_play_sfx("gunshot_rifle" if is_r else "gunshot_pistol", -3.0 if is_r else -4.5, _gun_rng.randf_range(0.95, 1.06))
-	_gun_recoil = minf(1.3, _gun_recoil + (0.85 if is_r else 1.05))
+	var is_u := weapon_kind == "uzi"
+	_gun_cd = 0.095 if is_u else (0.125 if is_r else 0.19)
+	if is_u:
+		_play_sfx("gunshot_pistol", -5.5, _gun_rng.randf_range(1.28, 1.40))
+	else:
+		_play_sfx("gunshot_rifle" if is_r else "gunshot_pistol", -3.0 if is_r else -4.5, _gun_rng.randf_range(0.95, 1.06))
+	_gun_recoil = minf(1.3, _gun_recoil + (0.42 if is_u else (0.85 if is_r else 1.05)))
 	_gun_flash_t = 0.05
 	_gun_kick_roll = _gun_rng.randf_range(-1.0, 1.0)
 	# 当前枪口在模型空间的位置与朝向：由右手当前姿态推 weapon 的全局变换
 	if weapon == null or not is_inside_tree():
 		return true
-	var m_dir_local := Vector3(0.0, 0.0, -1.0)
-	var muzzle_local := Vector3(0.016, 0.088, -0.575) if is_r else Vector3(0.016, 0.094, -0.198)
+	var muzzle_local := Vector3(0.016, 0.088, -0.575) if is_r else (Vector3(0.0, 0.122, -0.60) if is_u else Vector3(0.016, 0.094, -0.198))
 	var wb := weapon.global_transform.basis.orthonormalized()
 	var mw := weapon.global_position + wb * muzzle_local
 	var mdir := (-wb.z).normalized()
@@ -2544,14 +2645,14 @@ func fire_gun() -> bool:
 			if proj <= 0.0:
 				continue
 			var perp := (to - mdir * proj).length()
-			if perp < 0.55 and dist < best_d:
+			if perp < (0.60 if is_u else 0.55) and dist < best_d:
 				best_d = dist
 				best_z = z
 		if best_z != null:
 			var hit_pos := mw + mdir * best_d
 			end_p = hit_pos
 			if best_z.has_method("take_damage"):
-				best_z.take_damage(28.0 if is_r else 20.0, Vector3(mdir.x, 0.0, mdir.z).normalized(), get_parent())
+				best_z.take_damage(17.0 if is_u else (28.0 if is_r else 20.0), Vector3(mdir.x, 0.0, mdir.z).normalized(), get_parent())
 			var scene_h := get_tree().current_scene
 			if scene_h is Node3D:
 				FX3D.burst(scene_h as Node3D, hit_pos, Color(0.62, 0.14, 0.11), 12, 3.5, 0.055, 0.4, -10.0, mdir, 55.0)
@@ -2759,6 +2860,10 @@ func _update_gun_fx(delta: float) -> void:
 		_pistol_flash.visible = _gun_flash_t > 0.0 and weapon_kind == "pistol"
 		if _pistol_flash.visible:
 			_pistol_flash.scale = Vector3.ONE * _gun_rng.randf_range(0.85, 1.2)
+	if _uzi_flash != null:
+		_uzi_flash.visible = _gun_flash_t > 0.0 and weapon_kind == "uzi"
+		if _uzi_flash.visible:
+			_uzi_flash.scale = Vector3.ONE * _gun_rng.randf_range(0.75, 1.10)
 	if _sg_flash != null:
 		_sg_flash.visible = _gun_flash_t > 0.0 and weapon_kind == "shotgun"
 		if _sg_flash.visible:
@@ -2782,9 +2887,15 @@ func _update_gun_fx(delta: float) -> void:
 		_reset_weapon_mods()
 		if _pistol_slide_node != null:
 			_pistol_slide_node.position = _pistol_slide_base + Vector3(0.0, 0.0, _gun_recoil * 0.020)
-	if machete_node != null:
-		machete_node.position = Vector3(0.02 * _switch_dip, -0.07 * _switch_dip, 0.03 * _switch_dip)
-		machete_node.rotation = Vector3(0.5 * _switch_dip, 0.0, -0.2 * _switch_dip)
+	for tn in _all_tool_nodes:
+		if tn != null:
+			(tn as Node3D).position = Vector3(0.02 * _switch_dip, -0.07 * _switch_dip, 0.03 * _switch_dip)
+			(tn as Node3D).rotation = Vector3(0.5 * _switch_dip, 0.0, -0.2 * _switch_dip)
+	if _torch_flame_node != null:
+		var fl := 1.0 + 0.18 * sin(_t * 23.0) + 0.10 * sin(_t * 37.0 + 1.1)
+		_torch_flame_node.scale = Vector3(1.0 + 0.10 * sin(_t * 19.0), fl, 1.0 + 0.10 * cos(_t * 29.0))
+	if _torch_light != null:
+		_torch_light.light_energy = 1.45 + 0.22 * sin(_t * 21.0)
 	# 落地的弹匣：重力下落 + 触地轻弹一下 + 超时回收
 	for i in range(_dropped_mags.size() - 1, -1, -1):
 		var dm: Dictionary = _dropped_mags[i]
@@ -2858,18 +2969,11 @@ func _update_reload_switch(delta: float) -> void:
 			_update_weapon_vis()
 			attack_t = -1.0
 			chop_loop = false
-			if weapon_kind == "machete":
+			if not is_gun_equipped():
 				_gun_w = 0.0
-				notice.emit("切换为柴刀")
-			elif weapon_kind == "rifle":
-				_gun_w = maxf(_gun_w, 0.45)
-				notice.emit("切换为步枪")
-			elif weapon_kind == "shotgun":
-				_gun_w = maxf(_gun_w, 0.45)
-				notice.emit("切换为土制猎枪")
 			else:
 				_gun_w = maxf(_gun_w, 0.45)
-				notice.emit("切换为手枪")
+			notice.emit("切换为" + String(WEAPON_CN.get(weapon_kind, weapon_kind)))
 			_play_sfx("reload_mag", -7.0, 0.85)
 		if _switch_elapsed < 0.20:
 			_switch_dip = smoothstep(0.0, 0.20, _switch_elapsed)
@@ -2887,7 +2991,7 @@ func _update_reload_switch(delta: float) -> void:
 			_play_sfx("reload_mag", -3.0, 1.0)
 		if p >= 0.30 and (_reload_flags & 1) == 0:
 			_reload_flags |= 1
-			if _reload_kind != "shotgun":
+			if _reload_kind != "shotgun" and _reload_kind != "uzi":
 				_spawn_dropped_mag()
 		if p >= 0.40 and (_reload_flags & 4) == 0:
 			_reload_flags |= 4
@@ -2955,6 +3059,7 @@ func _apply_gun_stance(delta: float) -> void:
 	var w := _gun_w
 	var is_r := weapon_kind == "rifle"
 	var is_sg := weapon_kind == "shotgun"
+	var is_u := weapon_kind == "uzi"
 	var walk_k := clampf(run_ratio / 0.45, 0.0, 1.0)
 	var run_k := clampf((run_ratio - 0.45) / 0.55, 0.0, 1.0)
 	var a := _gun_aim
@@ -3006,6 +3111,15 @@ func _apply_gun_stance(delta: float) -> void:
 		gr = Vector3(0.14, 1.22, -0.19).lerp(Vector3(0.12, 1.31, -0.25), a)
 		mdir = Vector3(-0.22, -0.26, -0.94).normalized().lerp(Vector3(-0.02, -0.02, -1.0).normalized(), a).normalized()
 		cant = lerpf(0.10, 0.04, a)
+	if is_u:
+		# UZI 紧凑冲锋枪：收在胸前略左拧肩（前推左肩），保证左臂够到前握把不截断脱手
+		t_lean = lerpf(-0.12, -0.14, a)
+		t_twist = lerpf(-0.24, -0.34, a)
+		t_roll = 0.01
+		h_pitch = lerpf(-0.05, -0.08, a)
+		gr = Vector3(0.10, 1.21, -0.15).lerp(Vector3(0.10, 1.31, -0.20), a)
+		mdir = Vector3(-0.22, -0.36, -0.91).normalized().lerp(Vector3(-0.02, 0.0, -1.0).normalized(), a).normalized()
+		cant = lerpf(0.12, 0.05, a)
 
 	# 跑步持枪：枪收得更稳更低，不随手臂前后甩动；瞄准时跑步则回到低戒备携行
 	if run_k > 0.01:
@@ -3015,7 +3129,7 @@ func _apply_gun_stance(delta: float) -> void:
 		# 3) 枪口随每一步落地轻微滞后点动、前后小幅惯性涌动，走↔跑由 run_k 平滑混合。
 		var rk := run_k * (1.0 - a)
 		# 携行握位必须在左臂 IK 臂展内（左肩到护木左腕锚点约 0.45–0.48m，臂展上限约 0.53m），保证左手全程托住护木不脱手
-		var run_gr := Vector3(0.12, 1.25, -0.20) if is_sg else (Vector3(0.08, 1.24, -0.23) if is_r else Vector3(0.06, 1.17, -0.25))
+		var run_gr := Vector3(0.12, 1.25, -0.20) if is_sg else (Vector3(0.08, 1.24, -0.23) if is_r else (Vector3(0.09, 1.19, -0.14) if is_u else Vector3(0.06, 1.17, -0.25)))
 		var run_mdir := Vector3(-0.34, -0.32, -0.88).normalized() if (is_r or is_sg) else Vector3(-0.20, -0.44, -0.87).normalized()
 		gr = gr.lerp(run_gr, rk)
 		mdir = mdir.lerp(run_mdir, rk).normalized()
@@ -3112,9 +3226,9 @@ func _apply_gun_stance(delta: float) -> void:
 	weapon.basis = Basis(wb_full.get_rotation_quaternion())
 
 	# 左手腕锚点（枪局部空间）：对应 support_hand 模型的手腕位置，左臂 IK 把左前臂末端送到这里
-	var sup_local := SUP_WRIST_RIFLE if is_r else (SUP_WRIST_SG if is_sg else SUP_WRIST_PISTOL)
+	var sup_local := SUP_WRIST_RIFLE if is_r else (SUP_WRIST_SG if is_sg else (SUP_WRIST_UZI if is_u else SUP_WRIST_PISTOL))
 	var gl_t := gr_t + bg_t * sup_local
-	var hint_l := Vector3(-0.58, -1.0, 0.05) if (is_r or is_sg) else Vector3(-0.34, -1.0, -0.05)
+	var hint_l := Vector3(-0.58, -1.0, 0.05) if (is_r or is_sg or is_u) else Vector3(-0.34, -1.0, -0.05)
 
 	# —— 换弹手部关键帧 + 弹匣/枪机/套筒部件联动（全部先算模型空间坐标再转 torso 局部，交接零跳变）——
 	if _reload_t >= 0.0:
@@ -3133,6 +3247,53 @@ func _apply_gun_stance(delta: float) -> void:
 				lw_s = load_lw_s.lerp(normal_s, smoothstep(0.80, 1.0, p))
 			gl_t = m2t_b * (lw_s - t_in_model_p)
 			hint_l = Vector3(-0.58, -0.95, -0.12)
+		elif is_u:
+			# UZI 换弹（枪上原弹匣保持不动、不收旧匣掉落，避免几何残影）：左手到弹匣底托住下拔→腰间换新匣→推入弹匣井→拉机匣侧拉机柄→回前握把
+			var wrist_u := Vector3(-0.016, -0.046, 0.004)
+			var pull_u := bg0 * Vector3(0.0, -0.055, -0.015)
+			var mag_c_loc_u := Vector3(0.0, -0.095, -0.035)
+			var mag_base_u := gr + bg0 * mag_c_loc_u
+			var grab_u := mag_base_u + bg0 * wrist_u
+			var normal_u := gr + bg0 * sup_local
+			var lw_u := normal_u
+			var pull_k := 0.0
+			if p < 0.14:
+				lw_u = normal_u.lerp(grab_u, smoothstep(0.0, 0.14, p))
+			elif p < 0.28:
+				pull_k = smoothstep(0.14, 0.28, p)
+				lw_u = grab_u + pull_u * pull_k
+			elif p < 0.44:
+				var pouch_u := Vector3(-0.21, 1.05, -0.06)
+				var from_u := grab_u + pull_u
+				lw_u = from_u.lerp(pouch_u, smoothstep(0.28, 0.36, p)) if p < 0.36 else pouch_u.lerp(grab_u + pull_u, smoothstep(0.36, 0.44, p))
+			elif p < 0.72:
+				lw_u = (grab_u + pull_u).lerp(grab_u, smoothstep(0.44, 0.72, p))
+			else:
+				lw_u = grab_u.lerp(normal_u, smoothstep(0.88, 1.0, p))
+				# 0.72–0.88 左手去拉机匣左侧拉机柄并后拉释放
+				if p < 0.88:
+					var ch_w := gr + bg0 * Vector3(-0.036, 0.115, -0.075)
+					var back_u := bg0.z.normalized() * 0.048 * smoothstep(0.77, 0.82, p) * (1.0 - smoothstep(0.82, 0.86, p))
+					if p < 0.77:
+						lw_u = grab_u.lerp(ch_w, smoothstep(0.72, 0.77, p))
+					elif p < 0.86:
+						lw_u = ch_w + back_u
+					else:
+						lw_u = ch_w.lerp(normal_u, smoothstep(0.86, 0.88, p))
+					_held_pistol_mag.visible = false
+				else:
+					lw_u = grab_u.lerp(normal_u, smoothstep(0.88, 1.0, p))
+			gl_t = m2t_b * (lw_u - t_in_model_p)
+			hint_l = Vector3(-0.46, -0.85, -0.10)
+			var show_u_mag := (p >= 0.26 and p < 0.74)
+			if _held_pistol_mag != null:
+				_held_pistol_mag.visible = show_u_mag
+				if show_u_mag:
+					_held_pistol_mag.position = lw_u - bg0 * wrist_u + Vector3(0.0, -0.03, 0.0)
+					_held_pistol_mag.basis = bg0.orthonormalized()
+					_held_pistol_mag.scale = Vector3(1.28, 1.35, 1.22)
+			if _held_rifle_mag != null:
+				_held_rifle_mag.visible = false
 		else:
 			# 手腕偏移与拔匣方向都按枪局部坐标定义再乘 bg0 转到模型空间：枪倾斜时手与弹匣仍严格同轴 1:1 移动
 			var wrist_rel := bg0 * (Vector3(-0.032, -0.052, 0.012) if is_r else Vector3(-0.028, -0.042, 0.010))
@@ -4420,7 +4581,7 @@ func _process(delta: float) -> void:
 				shin_l.rotation.x = shin_l_x - 0.26 * env
 
 	_apply_gun_stance(delta)
-	if weapon_kind == "machete" and _switch_dip > 0.001:
+	if not is_gun_equipped() and _switch_dip > 0.001:
 		arm_r.rotation.x -= 0.32 * _switch_dip
 		fore_r.rotation.x -= 0.22 * _switch_dip
 	_apply_surv_action_anims(delta)
@@ -4556,7 +4717,7 @@ func _apply_surv_action_anims(delta: float) -> void:
 		return
 
 	# 做动作时把刀/枪网格收起来腾出双手（不藏 weapon 节点本身，否则挂在它上面的右手拳也会消失）
-	for wn in [machete_node, rifle_node, pistol_node, shotgun_node]:
+	for wn in _all_weapon_nodes():
 		if wn != null:
 			wn.visible = false
 	for pm in _left_palm_meshes:
