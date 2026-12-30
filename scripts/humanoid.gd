@@ -240,15 +240,27 @@ func _build_zombie(p: Dictionary) -> void:
 	else:
 		# 游荡丧尸：干瘪驼背，破旧长袖衬衫罩着骨架，左胸破开露出肋骨
 		_smooth(torso, ModelKit.loft([
-			Vector4(0.0, 0.0, -0.05, 0.0),
-			Vector4(0.150, 0.105, 0.0, 0.0),
-			Vector4(0.172, 0.118, 0.12, 0.0),
-			Vector4(0.212, 0.138, 0.30, -0.025),
-			Vector4(0.250, 0.135, 0.46, -0.055),
-			Vector4(0.215, 0.120, 0.56, -0.070),
-			Vector4(0.085, 0.080, 0.63, -0.075),
-			Vector4(0.0, 0.0, 0.66, -0.075),
+			Vector4(0.0, 0.0, -0.07, 0.0),
+			Vector4(0.146, 0.102, 0.00, 0.0),
+			Vector4(0.146, 0.102, 0.10, -0.006),   # 窄腰（干瘪）
+			Vector4(0.170, 0.114, 0.21, -0.024),
+			Vector4(0.210, 0.132, 0.32, -0.046),   # 肋廓
+			Vector4(0.248, 0.138, 0.43, -0.070),
+			Vector4(0.266, 0.138, 0.505, -0.086),  # 前探的宽肩
+			Vector4(0.205, 0.120, 0.565, -0.094),  # 塌斜方肌
+			Vector4(0.108, 0.086, 0.612, -0.094),
+			Vector4(0.0, 0.0, 0.640, -0.094),
 		], 16), shirt)
+		# 驼背鼓包（同一块布色，融进躯干）
+		_smooth(torso, ModelKit.ellipsoid(0.145, 0.100, 0.062, Vector3(0.0, 0.490, 0.070), 6, 12), shirt, Vector3.ZERO, 0.92, 0.0, Vector3(0.24, 0.0, 0.0))
+		# 脖子：细、前探（原来头直接插在躯干上，像个套头木偶）
+		_smooth(torso, ModelKit.bone(0.048, 0.060, 0.125, 10), skin_dk, Vector3(0.0, 0.700, -0.088), 0.9, 0.0, Vector3(-0.18, 0.0, 0.05))
+		# 脖子上青紫勒痕/尸斑
+		_smooth(torso, ModelKit.ellipsoid(0.052, 0.012, 0.056, Vector3(0.0, 0.618, -0.092), 4, 10), Color(0.20, 0.15, 0.20), Vector3.ZERO, 0.95, 0.0, Vector3(-0.18, 0.0, 0.10))
+		# 衬衫上的污渍：肩头灰泥印、背后血抹痕、下摆油渍（贴面很薄）
+		_smooth(torso, ModelKit.ellipsoid(0.048, 0.032, 0.012, Vector3(0.150, 0.480, -0.118), 4, 8), shirt_dk, Vector3.ZERO, 0.98, 0.0, Vector3(0.0, 0.0, -0.46))
+		_smooth(torso, ModelKit.ellipsoid(0.045, 0.060, 0.014, Vector3(-0.120, 0.120, 0.070), 4, 8), shirt_dk, Vector3.ZERO, 0.98, 0.0, Vector3(0.10, 0.3, 0.2))
+		_smooth(torso, ModelKit.ellipsoid(0.042, 0.030, 0.012, Vector3(0.040, 0.185, -0.112), 4, 8), shirt_dk, Vector3.ZERO, 0.98, 0.0, Vector3(0.0, 0.0, 0.35))
 		# 左胸破洞：露出的皮肉 + 三根肋骨
 		_smooth(torso, ModelKit.ellipsoid(0.100, 0.115, 0.045, Vector3(-0.075, 0.350, -0.125), 5, 10), skin_dk)
 		_fseg(torso, Vector3(-0.160, 0.395, -0.148), Vector3(-0.005, 0.365, -0.152), 0.013, 0.011, bone)
@@ -265,7 +277,7 @@ func _build_zombie(p: Dictionary) -> void:
 		_smooth(torso, ModelKit.ellipsoid(0.070, 0.060, 0.080, Vector3(0.225, 0.505, -0.055), 5, 10), skin_dk)
 
 	# —— 头 ——
-	head = _node(torso, Vector3(0.0, 0.585, -0.055 if not brute else 0.0))
+	head = _node(torso, Vector3(0.0, 0.610, -0.096) if not brute else Vector3(0.0, 0.585, 0.0))
 	_build_zombie_head(head, p, 0.94 if brute else 1.02, brute)
 	if brute:
 		head.position = Vector3(0.0, 0.67, -0.225)   # 冲撞者：头颅前探出胸口、压在双肩之间，俯视角能看清脸
@@ -273,7 +285,7 @@ func _build_zombie(p: Dictionary) -> void:
 	# —— 双臂：破袖 + 裸露前臂 + 爪手 ——
 	for side in [-1.0, 1.0]:
 		var is_l: bool = side < 0.0
-		var arm := _node(torso, Vector3(side * 0.30 * (1.14 if brute else 1.0), 0.46, -0.02 if brute else 0.0))
+		var arm := _node(torso, Vector3(side * 0.30 * 1.14, 0.46, -0.02) if brute else Vector3(side * 0.252, 0.495, -0.080))
 		if is_l:
 			arm_l = arm
 		else:
@@ -300,14 +312,23 @@ func _build_zombie(p: Dictionary) -> void:
 		else:
 			# 走尸：左臂袖子撕到肩头（露整条细胳膊），右臂袖子破到肘上（小臂裸皮）
 			if is_l:
-				_smooth(arm, ModelKit.bone(r_up, r_up * 0.86, 0.30, 12), skin_dk, Vector3.ZERO)
-				_smooth(arm, ModelKit.ellipsoid(r_up * 1.28, 0.060, r_up * 1.25, Vector3(0.0, -0.030, 0.0), 5, 12), shirt_dk, Vector3.ZERO, 0.95, 0.0, Vector3(0.0, 0.0, 0.10))
-				_smooth(fore, ModelKit.bone(r_fo, r_fo * 0.82, 0.26, 12), skin_dk, Vector3.ZERO)
+				# 裸肩：三角肌鼓一点 + 撕烂的袖根一圈
+				_smooth(arm, ModelKit.ellipsoid(0.074, 0.082, 0.076, Vector3(0.0, -0.018, 0.0), 5, 12), skin_dk)
+				_smooth(arm, ModelKit.bone(r_up, r_up * 0.86, 0.30, 12, true, false), skin_dk, Vector3.ZERO)
+				_smooth(arm, ModelKit.ellipsoid(r_up * 1.26, 0.050, r_up * 1.24, Vector3(0.0, -0.026, 0.0), 5, 12), shirt_dk, Vector3.ZERO, 0.95, 0.0, Vector3(0.0, 0.0, 0.16))
+				# 上臂瘀青/腐斑
+				_smooth(arm, ModelKit.ellipsoid(0.026, 0.044, 0.016, Vector3(0.018, -0.140, -0.050), 4, 8), Color(0.25, 0.23, 0.22), Vector3.ZERO, 0.95, 0.0, Vector3(0.0, 0.0, -0.14))
+				_smooth(arm, ModelKit.ellipsoid(0.020, 0.030, 0.014, Vector3(-0.028, -0.205, -0.040), 4, 8), Color(0.26, 0.28, 0.22), Vector3.ZERO, 0.95)
+				_smooth(fore, ModelKit.ellipsoid(0.014, 0.036, 0.014, Vector3(0.016, -0.140, -0.042), 4, 8), Color(0.28, 0.23, 0.24), Vector3.ZERO, 0.95)
+				_smooth(fore, ModelKit.bone(r_fo, r_fo * 0.82, 0.26, 12, true, false), skin_dk, Vector3.ZERO)
+				_smooth(fore, ModelKit.ellipsoid(0.036, 0.034, 0.034, Vector3(0.0, 0.012, 0.026), 5, 10), skin_dk)
 			else:
-				_smooth(arm, ModelKit.bone(r_up * 1.12, r_up * 1.02, 0.30, 12), shirt, Vector3.ZERO)
+				# 长袖：肩头布料包住肩关节（不再是光溜溜的球）+ 袖子
+				_smooth(arm, ModelKit.ellipsoid(0.086, 0.062, 0.092, Vector3(0.008, -0.006, 0.0), 5, 12), shirt, Vector3.ZERO, 0.92, 0.0, Vector3(0.0, 0.0, -0.16))
+				_smooth(arm, ModelKit.bone(r_up * 1.12, r_up * 1.02, 0.30, 12, true, false), shirt, Vector3.ZERO)
 				_smooth(arm, ModelKit.ellipsoid(r_up * 1.25, 0.036, r_up * 1.22, Vector3(0.0, -0.275, 0.0), 5, 12), shirt_dk)
-				_smooth(fore, ModelKit.bone(r_fo * 1.05, r_fo * 0.84, 0.15, 12), shirt_dk, Vector3.ZERO)
-				_smooth(fore, ModelKit.bone(r_fo, r_fo * 0.80, 0.13, 12), skin_dk, Vector3(0.0, -0.13, 0.0))
+				_smooth(fore, ModelKit.bone(r_fo * 1.05, r_fo * 0.84, 0.15, 12, true, false), shirt_dk, Vector3.ZERO)
+				_smooth(fore, ModelKit.bone(r_fo, r_fo * 0.80, 0.15, 12, true, false), skin_dk, Vector3(0.0, -0.13, 0.0))
 			# 爪手：枯瘦的掌 + 四根弯曲利指 + 拇指
 			_smooth(fore, ModelKit.ellipsoid(0.052, 0.058, 0.040, Vector3(0.0, -0.300, -0.005), 5, 10), skin_dk)
 			for fi in 4:
@@ -339,18 +360,26 @@ func _build_zombie(p: Dictionary) -> void:
 				_fseg(shin, Vector3(-0.052 + ti * 0.034, -0.425, -0.185), Vector3(-0.056 + ti * 0.036, -0.430, -0.235), 0.024, 0.018, skin)
 		else:
 			# 走尸：左腿裤管撕到膝下露小腿，右腿裤管完整；左脚烂靴、右脚赤脚
-			_smooth(leg, ModelKit.bone(0.098, 0.084, 0.42, 12), pants, Vector3.ZERO)
+			_smooth(leg, ModelKit.bone(0.098, 0.084, 0.42, 12, true, false), pants, Vector3.ZERO)
+			# 裤子上的泥渍
+			_smooth(leg, ModelKit.ellipsoid(0.070, 0.050, 0.030, Vector3(0.010, -0.260, -0.060), 4, 8), Color(0.15, 0.12, 0.09), Vector3.ZERO, 0.98)
 			if is_l:
-				_smooth(leg, ModelKit.ellipsoid(0.096, 0.048, 0.098, Vector3(0.0, -0.335, 0.0), 5, 12), pants_dk, Vector3.ZERO, 0.95, 0.0, Vector3(0.0, 0.0, -0.12))
-				_smooth(shin, ModelKit.bone(0.075, 0.060, 0.36, 12), skin_dk, Vector3.ZERO)
-				_smooth(shin, ModelKit.ellipsoid(0.088, 0.044, 0.090, Vector3(0.0, -0.035, 0.0), 5, 12), pants_dk)
+				# 撕烂的裤脚边：一圈外翻布边 + 贴着裤管垂下的一小条布丝
+				_smooth(leg, ModelKit.bone(0.098, 0.090, 0.050, 12, false, false), pants_dk, Vector3(0.0, -0.330, 0.0))
+				_smooth(leg, ModelKit.bone(0.026, 0.010, 0.065, 6), pants_dk, Vector3(0.060, -0.345, -0.038), 0.95, 0.0, Vector3(0.10, 0.0, -0.12))
+				_smooth(shin, ModelKit.bone(0.068, 0.056, 0.36, 12, true, false), skin_dk, Vector3.ZERO)
+				# 突出的膝盖骨（贴着小腿顶端）
+				_smooth(shin, ModelKit.ellipsoid(0.042, 0.046, 0.028, Vector3(0.0, 0.006, -0.046), 5, 10), skin_dk)
 				# 赤脚 + 脚趾
 				_smooth(shin, ModelKit.ellipsoid(0.060, 0.045, 0.135, Vector3(0.0, -0.388, -0.045), 5, 12), skin_dk)
 				for ti in 4:
 					_fseg(shin, Vector3(-0.036 + ti * 0.024, -0.405, -0.150), Vector3(-0.038 + ti * 0.025, -0.408, -0.185), 0.016, 0.012, skin_dk)
 			else:
-				_smooth(shin, ModelKit.bone(0.076, 0.062, 0.36, 12), pants, Vector3.ZERO)
+				_smooth(shin, ModelKit.bone(0.076, 0.062, 0.36, 12, true, false), pants, Vector3.ZERO)
 				_smooth(shin, ModelKit.ellipsoid(0.086, 0.042, 0.090, Vector3(0.0, -0.330, 0.0), 5, 12), pants_dk)
+				# 裤脚磨破露一截小腿皮 + 血痕
+				_smooth(shin, ModelKit.ellipsoid(0.036, 0.046, 0.022, Vector3(-0.022, -0.320, -0.046), 4, 8), skin_dk)
+				_smooth(shin, ModelKit.ellipsoid(0.018, 0.030, 0.012, Vector3(-0.022, -0.322, -0.062), 4, 8), p["blood"])
 				# 烂靴
 				_smooth(shin, ModelKit.ellipsoid(0.066, 0.072, 0.075, Vector3(0.0, -0.330, 0.0), 5, 12), boots)
 				_smooth(shin, ModelKit.ellipsoid(0.070, 0.052, 0.145, Vector3(0.0, -0.392, -0.048), 5, 12), boots)
@@ -367,7 +396,7 @@ func _build_zombie_head(parent: Node3D, p: Dictionary, s: float, brute: bool) ->
 	var blood: Color = p["blood"]
 	var bone := Color(0.76, 0.70, 0.56)
 	# 颅骨放样（下颌 → 嘴 → 颧骨 → 眉弓 → 额 → 颅顶；上端略后收，不再宽扁）
-	_smooth(parent, ModelKit.loft([
+	_smooth(parent, ModelKit.loft(([
 		Vector4(0.0, 0.0, 0.0, -0.016),
 		Vector4(0.060 * s, 0.072 * s, 0.024, -0.020),
 		Vector4(0.084 * s, 0.098 * s, 0.070, -0.022),
@@ -376,25 +405,77 @@ func _build_zombie_head(parent: Node3D, p: Dictionary, s: float, brute: bool) ->
 		Vector4(0.098 * s, 0.110 * s, 0.216, 0.006),
 		Vector4(0.068 * s, 0.080 * s, 0.256, 0.013),
 		Vector4(0.0, 0.0, 0.276, 0.017),
-	], 14), skin)
+	] if brute else [
+		# 走尸：窄下巴、颧骨外突、太阳穴收窄（干瘪骷髅脸）
+		Vector4(0.0, 0.0, -0.002, -0.020),
+		Vector4(0.050 * s, 0.070 * s, 0.022, -0.026),
+		Vector4(0.074 * s, 0.094 * s, 0.068, -0.024),
+		Vector4(0.104 * s, 0.106 * s, 0.114, -0.014),
+		Vector4(0.096 * s, 0.113 * s, 0.162, -0.004),
+		Vector4(0.096 * s, 0.109 * s, 0.214, 0.007),
+		Vector4(0.066 * s, 0.080 * s, 0.254, 0.013),
+		Vector4(0.0, 0.0, 0.274, 0.017),
+	]), 14), skin)
 	# 眉弓：左右两道独立的眉棱（贴着脸面，不再是一条横贯的“帽檐”）
 	for sx in [-1.0, 1.0]:
-		_smooth(parent, ModelKit.ellipsoid(0.040 * s, 0.016 * s, 0.026 * s, Vector3(sx * 0.046 * s, 0.172 * s, -0.096 * s), 5, 10), skin_dk, Vector3.ZERO, 0.9, 0.0, Vector3(0.0, 0.0, sx * -0.18))
+		if brute:
+			_smooth(parent, ModelKit.ellipsoid(0.040 * s, 0.016 * s, 0.026 * s, Vector3(sx * 0.046 * s, 0.172 * s, -0.096 * s), 5, 10), skin_dk, Vector3.ZERO, 0.9, 0.0, Vector3(0.0, 0.0, sx * -0.18))
+		else:
+			# 走尸：眉骨向鼻梁压成 V 字（皱着眉、凶），左低右高不对称
+			var by: float = (0.163 if sx < 0.0 else 0.171) * s
+			_smooth(parent, ModelKit.ellipsoid(0.042 * s, 0.013 * s, 0.020 * s, Vector3(sx * 0.045 * s, by, -0.094 * s), 5, 10), skin_dk, Vector3.ZERO, 0.9, 0.0, Vector3(0.0, 0.0, sx * 0.30))
 	# 眼窝（深色凹坑）+ 发光眼珠
-	for sx in [-1.0, 1.0]:
-		_smooth(parent, ModelKit.ellipsoid(0.036 * s, 0.026 * s, 0.020 * s, Vector3(sx * 0.046 * s, 0.142 * s, -0.098 * s), 5, 10), Color(0.025, 0.02, 0.02))
-		_sglow(parent, ModelKit.ellipsoid(0.016 * s, 0.011 * s, 0.010 * s, Vector3.ZERO, 5, 10), eye, Vector3(sx * 0.046 * s, 0.141 * s, -0.112 * s), eye_em)
+	if brute:
+		for sx in [-1.0, 1.0]:
+			_smooth(parent, ModelKit.ellipsoid(0.036 * s, 0.026 * s, 0.020 * s, Vector3(sx * 0.046 * s, 0.142 * s, -0.098 * s), 5, 10), Color(0.025, 0.02, 0.02))
+			_sglow(parent, ModelKit.ellipsoid(0.016 * s, 0.011 * s, 0.010 * s, Vector3.ZERO, 5, 10), eye, Vector3(sx * 0.046 * s, 0.141 * s, -0.112 * s), eye_em)
+	else:
+		# 走尸：深凹眼窝；左眼浑浊发白（死鱼眼，灰黄翳+偏斜暗瞳），右眼窝里只剩一点将熄的余烬
+		for sx in [-1.0, 1.0]:
+			# 顺着怒眉压出来的狭长眼裂（不是两个圆黑窟窿）
+			_smooth(parent, ModelKit.ellipsoid(0.034 * s, 0.015 * s, 0.016 * s, Vector3(sx * 0.046 * s, 0.139 * s, -0.099 * s), 5, 10), Color(0.035, 0.028, 0.026), Vector3.ZERO, 0.95, 0.0, Vector3(0.0, 0.0, sx * 0.26))
+			# 眼窝下缘的暗影（疲惫浮肿的青紫眼袋）
+			_smooth(parent, ModelKit.ellipsoid(0.028 * s, 0.009 * s, 0.014 * s, Vector3(sx * 0.046 * s, 0.121 * s, -0.094 * s), 4, 8), Color(0.20, 0.17, 0.22))
+		# 左眼：眼裂里一点浑浊灰白的死眼珠（暗淡无光，不发光）
+		_smooth(parent, ModelKit.ellipsoid(0.011 * s, 0.007 * s, 0.007 * s, Vector3(-0.046 * s, 0.138 * s, -0.111 * s), 5, 8), Color(0.48, 0.47, 0.38), Vector3.ZERO, 0.55)
+		# 右眼：眼裂深处一点暗红余烬（缩小、压低亮度，不是亮黄灯泡）
+		_sglow(parent, ModelKit.ellipsoid(0.009 * s, 0.006 * s, 0.007 * s, Vector3.ZERO, 5, 8), eye, Vector3(0.047 * s, 0.137 * s, -0.109 * s), eye_em)
+		var eg := parent.get_child(parent.get_child_count() - 1)
+		if eg is MeshInstance3D and eg.material_override is StandardMaterial3D:
+			(eg.material_override as StandardMaterial3D).emission_energy_multiplier = 0.55
 	# 鼻梁 + 塌鼻头 + 两个鼻孔
 	_smooth(parent, ModelKit.ellipsoid(0.017 * s, 0.038 * s, 0.020 * s, Vector3(0.0, 0.114 * s, -0.106 * s), 5, 10), skin_dk)
 	_smooth(parent, ModelKit.ellipsoid(0.020 * s, 0.016 * s, 0.018 * s, Vector3(0.0, 0.094 * s, -0.116 * s), 5, 10), skin_dk)
-	# 嘴：上唇 / 黑口 / 下唇 / 上排牙（嘴略张）
-	_smooth(parent, ModelKit.ellipsoid(0.050 * s, 0.011 * s, 0.020 * s, Vector3(0.0, 0.066 * s, -0.094 * s), 5, 10), skin_dk)
-	_smooth(parent, ModelKit.ellipsoid(0.046 * s, 0.026 * s, 0.018 * s, Vector3(0.0, 0.047 * s, -0.090 * s), 5, 10), mouth)
-	for i in 4:
-		_box(parent, Vector3(0.014 * s, 0.020 * s, 0.010 * s), Vector3((-0.027 + i * 0.018) * s, 0.054 * s, -0.104 * s), bone)
-	_smooth(parent, ModelKit.ellipsoid(0.048 * s, 0.014 * s, 0.020 * s, Vector3(0.0, 0.028 * s, -0.090 * s), 5, 10), skin_dk)
-	# 下巴 / 下颌
-	_smooth(parent, ModelKit.ellipsoid(0.050 * s, 0.028 * s, 0.044 * s, Vector3(0.0, 0.006 * s, -0.042 * s), 5, 10), skin_dk)
+	if brute:
+		# 嘴：上唇 / 黑口 / 下唇 / 上排牙（嘴略张）
+		_smooth(parent, ModelKit.ellipsoid(0.050 * s, 0.011 * s, 0.020 * s, Vector3(0.0, 0.066 * s, -0.094 * s), 5, 10), skin_dk)
+		_smooth(parent, ModelKit.ellipsoid(0.046 * s, 0.026 * s, 0.018 * s, Vector3(0.0, 0.047 * s, -0.090 * s), 5, 10), mouth)
+		for i in 4:
+			_box(parent, Vector3(0.014 * s, 0.020 * s, 0.010 * s), Vector3((-0.027 + i * 0.018) * s, 0.054 * s, -0.104 * s), bone)
+		_smooth(parent, ModelKit.ellipsoid(0.048 * s, 0.014 * s, 0.020 * s, Vector3(0.0, 0.028 * s, -0.090 * s), 5, 10), skin_dk)
+		# 下巴 / 下颌
+		_smooth(parent, ModelKit.ellipsoid(0.050 * s, 0.028 * s, 0.044 * s, Vector3(0.0, 0.006 * s, -0.042 * s), 5, 10), skin_dk)
+	else:
+		# 走尸嘴：下颌耷拉合不上，黑口腔大张；上唇干裂两瓣；上排牙缺门牙、下排牙露在歪下颌上；舌根残块
+		var tooth_y := Color(0.60, 0.54, 0.37)
+		var tooth_r := Color(0.42, 0.35, 0.22)
+		var gum := Color(0.30, 0.07, 0.07)
+		_smooth(parent, ModelKit.ellipsoid(0.040 * s, 0.030 * s, 0.016 * s, Vector3(-0.004 * s, 0.041 * s, -0.096 * s), 6, 12), Color(0.09, 0.02, 0.02), Vector3.ZERO, 0.95, 0.0, Vector3(0.0, 0.0, 0.14))
+		# 上唇干缩（贴着上牙床的一条窄唇）
+		_smooth(parent, ModelKit.ellipsoid(0.036 * s, 0.009 * s, 0.016 * s, Vector3(0.0, 0.079 * s, -0.104 * s), 4, 8), skin_dk, Vector3.ZERO, 0.9, 0.0, Vector3(0.0, 0.0, 0.06))
+		# 上排牙 5 颗：缺一颗门牙，大小歪斜不一
+		var ut_x := [-0.028, -0.006, 0.022]
+		for ui in 3:
+			var uw: float = (0.012 if ui == 1 else 0.009) * s
+			var uh: float = (0.017 if ui == 0 else 0.012) * s
+			_box(parent, Vector3(uw, uh, 0.008 * s), Vector3(ut_x[ui] * s, (0.060 - 0.004 * (ui % 2)) * s, -0.108 * s), tooth_y if ui < 2 else tooth_r)
+		# 耷拉的下颌骨（往下、略微歪斜）+ 下巴
+		_smooth(parent, ModelKit.ellipsoid(0.048 * s, 0.026 * s, 0.044 * s, Vector3(0.005 * s, -0.012 * s, -0.050 * s), 5, 12), skin_dk, Vector3.ZERO, 0.9, 0.0, Vector3(0.14, 0.0, -0.10))
+		_smooth(parent, ModelKit.ellipsoid(0.032 * s, 0.020 * s, 0.028 * s, Vector3(0.008 * s, -0.030 * s, -0.068 * s), 5, 10), skin_dk)
+		# 下排牙 4 颗（发黄、有的歪，长在耷拉下颌的上沿）
+		var lt_x := [-0.022, 0.006, 0.026]
+		for li in 3:
+			_box(parent, Vector3(0.010 * s, 0.011 * s, 0.008 * s), Vector3(lt_x[li] * s, (-0.006 + 0.004 * (li % 2)) * s, -0.088 * s), tooth_r if li == 1 else tooth_y)
 	# 面颊凹陷（颧骨下方暗块）
 	for sx in [-1.0, 1.0]:
 		_smooth(parent, ModelKit.ellipsoid(0.022 * s, 0.036 * s, 0.032 * s, Vector3(sx * 0.068 * s, 0.094 * s, -0.056 * s), 4, 8), skin_dk)
@@ -406,10 +487,26 @@ func _build_zombie_head(parent: Node3D, p: Dictionary, s: float, brute: bool) ->
 	_smooth(parent, ModelKit.ellipsoid(0.044 * s, 0.024 * s, 0.058 * s, Vector3(-0.062 * s, 0.208 * s, 0.022), 5, 10), hair, Vector3.ZERO, 0.95, 0.0, Vector3(0.05, 0.4, -0.28))
 	_smooth(parent, ModelKit.ellipsoid(0.042 * s, 0.022 * s, 0.052 * s, Vector3(0.064 * s, 0.202 * s, 0.036), 5, 10), hair, Vector3.ZERO, 0.95, 0.0, Vector3(-0.05, -0.35, 0.30))
 	_smooth(parent, ModelKit.ellipsoid(0.070 * s, 0.034 * s, 0.046 * s, Vector3(0.0, 0.178 * s, 0.086), 5, 10), hair, Vector3.ZERO, 0.95, 0.0, Vector3(0.24, 0.0, 0.0))
-	_smooth(parent, ModelKit.ellipsoid(0.036 * s, 0.014 * s, 0.024 * s, Vector3(0.030 * s, 0.242 * s, -0.064 * s), 4, 8), hair, Vector3.ZERO, 0.95, 0.0, Vector3(-0.30, 0.0, 0.18))
+	# 额前斜搭的刘海片（连成一片，不再是一粒一粒的黑点）
+	_smooth(parent, ModelKit.ellipsoid(0.058 * s, 0.018 * s, 0.030 * s, Vector3(0.018 * s, 0.226 * s, -0.070 * s), 5, 10), hair, Vector3.ZERO, 0.95, 0.0, Vector3(-0.34, 0.18, 0.20))
 	# 嘴角血渍（留在嘴边，不垂到脖子上）
-	_smooth(parent, ModelKit.ellipsoid(0.026 * s, 0.011 * s, 0.014 * s, Vector3(0.024 * s, 0.040 * s, -0.094 * s), 4, 8), blood)
-	_smooth(parent, ModelKit.ellipsoid(0.010 * s, 0.026 * s, 0.010 * s, Vector3(0.036 * s, 0.018 * s, -0.086 * s), 4, 8), blood)
+	_smooth(parent, ModelKit.ellipsoid(0.014 * s, 0.008 * s, 0.010 * s, Vector3(0.030 * s, 0.046 * s, -0.098 * s), 4, 8), Color(0.20, 0.035, 0.03))
+	_smooth(parent, ModelKit.ellipsoid(0.007 * s, 0.022 * s, 0.008 * s, Vector3(0.032 * s, 0.016 * s, -0.100 * s), 4, 8), Color(0.20, 0.035, 0.03))
+	if not brute:
+		# —— 走尸脸部追加：左脸颊撕开露牙的血口、下巴滴血、额角旧疤、右耳缺上半截、额前垂一缕乱发 ——
+		_smooth(parent, ModelKit.ellipsoid(0.028 * s, 0.036 * s, 0.018 * s, Vector3(-0.064 * s, 0.068 * s, -0.074 * s), 5, 10), Color(0.25, 0.06, 0.05), Vector3.ZERO, 0.9, 0.0, Vector3(0.0, -0.22, 0.10))
+		_box(parent, Vector3(0.014 * s, 0.017 * s, 0.010 * s), Vector3(-0.064 * s, 0.062 * s, -0.088 * s), Color(0.74, 0.67, 0.48))
+		_box(parent, Vector3(0.013 * s, 0.016 * s, 0.010 * s), Vector3(-0.066 * s, 0.046 * s, -0.086 * s), Color(0.52, 0.43, 0.28))
+		_smooth(parent, ModelKit.ellipsoid(0.034 * s, 0.010 * s, 0.014 * s, Vector3(-0.058 * s, 0.036 * s, -0.076 * s), 4, 8), blood)
+		_smooth(parent, ModelKit.ellipsoid(0.012 * s, 0.018 * s, 0.010 * s, Vector3(0.022 * s, -0.030 * s, -0.074 * s), 4, 8), blood)
+		_smooth(parent, ModelKit.ellipsoid(0.012 * s, 0.034 * s, 0.010 * s, Vector3(0.040 * s, 0.006 * s, -0.082 * s), 4, 8), blood, Vector3.ZERO, 0.8, 0.0, Vector3(0.0, 0.0, 0.12))
+		_smooth(parent, ModelKit.ellipsoid(0.026 * s, 0.008 * s, 0.010 * s, Vector3(-0.040 * s, 0.212 * s, -0.076 * s), 4, 8), Color(0.20, 0.11, 0.14), Vector3.ZERO, 0.9, 0.0, Vector3(0.0, 0.0, 0.42))
+		_smooth(parent, ModelKit.ellipsoid(0.012 * s, 0.010 * s, 0.016 * s, Vector3(0.100 * s, 0.152 * s, 0.010), 4, 8), Color(0.22, 0.08, 0.07))
+		# 脸部尸斑/瘀青：右额、左颧、鼻梁侧几块暗紫绿斑（打破一整片均匀绿皮）
+		_smooth(parent, ModelKit.ellipsoid(0.030 * s, 0.020 * s, 0.012 * s, Vector3(0.046 * s, 0.212 * s, -0.086 * s), 4, 8), Color(0.24, 0.24, 0.22), Vector3.ZERO, 0.95, 0.0, Vector3(0.0, 0.0, -0.25))
+		_smooth(parent, ModelKit.ellipsoid(0.022 * s, 0.024 * s, 0.010 * s, Vector3(0.062 * s, 0.088 * s, -0.074 * s), 4, 8), Color(0.28, 0.26, 0.25), Vector3.ZERO, 0.95, 0.0, Vector3(0.0, 0.0, 0.20))
+		_smooth(parent, ModelKit.ellipsoid(0.014 * s, 0.030 * s, 0.010 * s, Vector3(-0.030 * s, 0.176 * s, -0.100 * s), 4, 8), Color(0.20, 0.24, 0.20), Vector3.ZERO, 0.95, 0.0, Vector3(0.0, 0.0, 0.30))
+		_smooth(parent, ModelKit.bone(0.020 * s, 0.008 * s, 0.052 * s, 6), hair, Vector3(0.052 * s, 0.232 * s, -0.070 * s), 0.96, 0.0, Vector3(-0.36, 0.0, -0.26))
 	if brute:
 		# 冲撞者：眉骨更厚、下颌更宽突
 		_smooth(parent, ModelKit.ellipsoid(0.098 * s, 0.028 * s, 0.044 * s, Vector3(0.0, 0.176 * s, -0.090 * s), 5, 12), skin_dk)
@@ -901,13 +998,14 @@ func _palette(k: String) -> Dictionary:
 			"mouth": Color(0.22, 0.04, 0.04), "blood": Color(0.26, 0.05, 0.04),
 		}
 	return {
-		"skin": Color(0.42, 0.50, 0.34), "hair": Color(0.10, 0.09, 0.08),
-		"shirt": Color(0.29, 0.33, 0.39), "sleeve": Color(0.26, 0.30, 0.36),
-		"shirt_dark": Color(0.20, 0.23, 0.28),
-		"belt": Color(0.14, 0.12, 0.10), "pants": Color(0.28, 0.26, 0.24),
-		"pants_dark": Color(0.22, 0.20, 0.19), "boots": Color(0.16, 0.14, 0.12),
+		# v0.27：走尸配色压暗压脏（原来偏粉绿的干净塑料色，像玩具木偶）
+		"skin": Color(0.40, 0.46, 0.33), "hair": Color(0.09, 0.08, 0.075),
+		"shirt": Color(0.25, 0.28, 0.33), "sleeve": Color(0.23, 0.26, 0.31),
+		"shirt_dark": Color(0.17, 0.19, 0.23),
+		"belt": Color(0.12, 0.10, 0.085), "pants": Color(0.23, 0.21, 0.19),
+		"pants_dark": Color(0.17, 0.155, 0.14), "boots": Color(0.12, 0.10, 0.085),
 		"eye": Color(1.0, 0.32, 0.14), "eye_glow": Color(1.0, 0.28, 0.10),
-		"mouth": Color(0.20, 0.04, 0.04), "blood": Color(0.32, 0.05, 0.04),
+		"mouth": Color(0.18, 0.035, 0.035), "blood": Color(0.28, 0.045, 0.035),
 	}
 
 
