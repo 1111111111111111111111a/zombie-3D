@@ -30,6 +30,17 @@ var weapon: Node3D
 var weapon_kind := "machete"
 var machete_node: Node3D
 var rifle_node: Node3D
+var shotgun_node: Node3D
+var _sg_flash: Node3D
+var _sg_bolt_node: Node3D
+var _sg_bolt_base := Vector3.ZERO
+var _sg_sup_hand: Node3D
+var _sg_bolt_hand: Node3D
+var _bolt_t := -1.0
+var _bolt_wrist_gloc := Vector3.ZERO
+var _bolt_dur := 0.66
+var _bolt_flags := 0
+var _shells: Array = []
 var pistol_node: Node3D
 var _rifle_flash: Node3D
 var _pistol_flash: Node3D
@@ -45,8 +56,9 @@ var _gun_rng := RandomNumberGenerator.new()
 signal notice(text: String)
 const RIFLE_MAG_MAX := 30
 const PISTOL_MAG_MAX := 12
-var mag_ammo := {"rifle": 30, "pistol": 12}
-var reserve_ammo := {"rifle": 150, "pistol": 60}
+const SHOTGUN_MAG_MAX := 6
+var mag_ammo := {"rifle": 30, "pistol": 12, "shotgun": 6}
+var reserve_ammo := {"rifle": 150, "pistol": 60, "shotgun": 36}
 var _reload_t := -1.0
 var _reload_dur := 2.05
 var _reload_kind := ""
@@ -811,6 +823,9 @@ func _build_player(p: Dictionary) -> void:
 	_build_pistol(pistol_node)
 	_build_sup_hand_rifle(rifle_node)
 	_build_sup_hand_pistol(pistol_node)
+	shotgun_node = _node(weapon, Vector3.ZERO)
+	_build_shotgun(shotgun_node)
+	_sg_sup_hand = _build_sup_hand_shotgun(shotgun_node)
 	# 换弹时左手拿着的独立弹匣道具（放在角色模型空间，跟随左腕坐标，交接零跳变）
 	_held_rifle_mag = _node(self, Vector3.ZERO)
 	_cbox(_held_rifle_mag, Vector3(0.034, 0.155, 0.066), Vector3.ZERO, Color(0.22, 0.23, 0.16), 0.010, 0.2, 0.65, Vector3(-0.28, 0.0, 0.0))
@@ -2021,6 +2036,142 @@ func _build_sup_hand_pistol(parent: Node3D) -> void:
 	# 左拇指：沿套筒座左侧前伸
 	_fseg(sh, Vector3(-0.042, 0.008, 0.008), Vector3(-0.020, 0.014, -0.026), 0.0110, 0.0095, _skin_col)
 
+const SUP_WRIST_SG := Vector3(-0.010, 0.020, -0.156)
+const SG_BOLT_STROKE := 0.065
+const _SG_GLB_OFFSET := Vector3(0.0, 0.021, -0.002)
+
+# 土制猎枪：载入美术 GLB（并排双管），把机匣顶上的独立竖枪机柄从 surf 2 拆成可单独移动的节点
+func _build_shotgun(parent: Node3D) -> void:
+	var ps: PackedScene = load("res://assets/models/homemade_shotgun_v035.glb")
+	if ps == null:
+		push_error("shotgun GLB missing")
+		return
+	var glb: Node3D = ps.instantiate()
+	glb.position = _SG_GLB_OFFSET
+	parent.add_child(glb)
+	var mi: MeshInstance3D = null
+	for c in glb.get_children():
+		if c is MeshInstance3D:
+			mi = c
+			break
+	if mi == null:
+		push_error("shotgun mesh missing")
+		return
+	var mesh := mi.mesh
+	var new_mesh := ArrayMesh.new()
+	var bolt_arrays_by_mat: Array = []
+	var bolt_mat = null
+	for surf in range(mesh.get_surface_count()):
+		var arr: Array = mesh.surface_get_arrays(surf)
+		var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+		var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+		var tri_count := idx.size() / 3 if idx.size() > 0 else verts.size() / 3
+		var keep_idx := PackedInt32Array()
+		var bolt_idx := PackedInt32Array()
+		for t in range(tri_count):
+			var i0: int = idx[t * 3] if idx.size() > 0 else t * 3
+			var i1: int = idx[t * 3 + 1] if idx.size() > 0 else t * 3 + 1
+			var i2: int = idx[t * 3 + 2] if idx.size() > 0 else t * 3 + 2
+			var is_handle := false
+			if surf == 2:
+				var c0: Vector3 = (verts[i0] + verts[i1] + verts[i2]) / 3.0
+				if c0.y > 0.1175 and absf(c0.x - 0.016) < 0.012 and absf(c0.z - (-0.002)) < 0.015:
+					is_handle = true
+			if is_handle:
+				bolt_idx.append(i0)
+				bolt_idx.append(i1)
+				bolt_idx.append(i2)
+			else:
+				keep_idx.append(i0)
+				keep_idx.append(i1)
+				keep_idx.append(i2)
+		if keep_idx.size() > 0:
+			var arr2 := arr.duplicate()
+			arr2[Mesh.ARRAY_INDEX] = keep_idx
+			new_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr2)
+			var mat_keep: Material = mi.get_active_material(surf)
+			if mat_keep != null:
+				new_mesh.surface_set_material(new_mesh.get_surface_count() - 1, mat_keep)
+		if bolt_idx.size() > 0:
+			bolt_mat = mi.get_active_material(surf)
+			var arr_b := arr.duplicate()
+			arr_b[Mesh.ARRAY_INDEX] = bolt_idx
+			bolt_arrays_by_mat.append(arr_b)
+	mi.mesh = new_mesh
+
+	# 枪机柄独立节点：枢轴放在柄根部，局部 +Z 拉动即沿枪身后拉
+	var pivot_glb := Vector3(0.016, 0.118, -0.002)
+	_sg_bolt_base = _SG_GLB_OFFSET + pivot_glb
+	_sg_bolt_node = Node3D.new()
+	_sg_bolt_node.name = "SgBolt"
+	_sg_bolt_node.position = _sg_bolt_base
+	parent.add_child(_sg_bolt_node)
+	var bmi := MeshInstance3D.new()
+	bmi.position = -pivot_glb
+	bmi.mesh = _build_mesh_from_surfaces(bolt_arrays_by_mat, bolt_mat)
+	bmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_sg_bolt_node.add_child(bmi)
+	var stem_mi := MeshInstance3D.new()
+	var cm_s := CylinderMesh.new()
+	cm_s.top_radius = 0.0072
+	cm_s.bottom_radius = 0.0068
+	cm_s.height = 0.028
+	cm_s.radial_segments = 12
+	stem_mi.mesh = cm_s
+	stem_mi.material_override = _mat(Color(0.46, 0.46, 0.49), 0.35, 0.78)
+	stem_mi.position = Vector3(0.0, 0.017, 0.0)
+	_sg_bolt_node.add_child(stem_mi)
+	var knob_mi := MeshInstance3D.new()
+	var sm_k := SphereMesh.new()
+	sm_k.radius = 0.014
+	sm_k.height = 0.028
+	sm_k.radial_segments = 14
+	sm_k.rings = 8
+	knob_mi.mesh = sm_k
+	knob_mi.material_override = _mat(Color(0.58, 0.58, 0.62), 0.28, 0.85)
+	knob_mi.position = Vector3(0.0, 0.030, 0.0)
+	_sg_bolt_node.add_child(knob_mi)
+
+	_sg_flash = _make_flash(parent, Vector3(0.015, 0.109, -0.585))
+	_sg_flash.visible = false
+	_sg_bolt_hand = _build_bolt_hand_shotgun(parent)
+	_sg_bolt_hand.visible = false
+
+const SG_KNOB_IN_HAND := Vector3(0.036, 0.028, -0.016)
+# 过手抓柄球头：掌心贴球头左侧，四指扣过球头顶部弯到右侧，拇指扣前下方；手腕在原点
+func _build_bolt_hand_shotgun(parent: Node3D) -> Node3D:
+	var bh := _node(parent, Vector3.ZERO)
+	_fseg(bh, Vector3.ZERO, Vector3(0.010, 0.010, -0.004), 0.025, 0.027, _skin_col)
+	_cbox(bh, Vector3(0.026, 0.058, 0.062), Vector3(0.015, 0.024, -0.016), _skin_col, 0.010, 0.0, 0.85)
+	for i in 4:
+		var fz := -0.016 - 0.018 + float(i) * 0.0118
+		_fseg(bh, Vector3(0.026, 0.042, fz), Vector3(0.042, 0.046, fz), 0.0096, 0.0090, _skin_col)
+		_fseg(bh, Vector3(0.042, 0.046, fz), Vector3(0.048, 0.027, fz), 0.0090, 0.0082, _skin_col)
+	_fseg(bh, Vector3(0.012, 0.010, 0.008), Vector3(0.032, 0.008, 0.004), 0.0115, 0.0102, _skin_col)
+	_fseg(bh, Vector3(0.032, 0.008, 0.004), Vector3(0.046, 0.012, -0.004), 0.0102, 0.0090, _skin_col)
+	return bh
+
+func _build_mesh_from_surfaces(arr_list: Array, mat: Material) -> ArrayMesh:
+	var am := ArrayMesh.new()
+	for a in arr_list:
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+		if mat != null:
+			am.surface_set_material(am.get_surface_count() - 1, mat)
+	return am
+
+# 猎枪辅助左手（腕部锚点在原点，方便随手腕位置平移：托护木 ↔ 抓枪机柄 ↔ 按装填口都不脱腕）
+func _build_sup_hand_shotgun(parent: Node3D) -> Node3D:
+	var sh := _node(parent, SUP_WRIST_SG)
+	# 相对腕点：木护木底面在 y≈+0.032、左面 x≈-0.005、右面 x≈+0.055
+	_fseg(sh, Vector3.ZERO, Vector3(0.012, 0.024, 0.0), 0.024, 0.027, _skin_col)
+	_cbox(sh, Vector3(0.056, 0.028, 0.076), Vector3(0.012, 0.022, 0.0), _skin_col, 0.010, 0.0, 0.85)
+	for i in 4:
+		var fz := -0.026 + float(i) * 0.017
+		_fseg(sh, Vector3(-0.012, 0.022, fz), Vector3(-0.012, 0.066, fz), 0.0105, 0.0100, _skin_col)
+		_fseg(sh, Vector3(-0.012, 0.066, fz), Vector3(0.018, 0.072, fz), 0.0100, 0.0088, _skin_col)
+	_fseg(sh, Vector3(0.034, 0.016, 0.020), Vector3(0.052, 0.050, 0.010), 0.0115, 0.0100, _skin_col)
+	return sh
+
 func _gcyl(parent: Node3D, center: Vector3, length: float, radius: float, col: Color, metallic: float = 0.4, rough: float = 0.45) -> MeshInstance3D:
 	var cm := CylinderMesh.new()
 	cm.top_radius = radius
@@ -2118,15 +2269,18 @@ func _update_weapon_vis() -> void:
 		rifle_node.visible = weapon_kind == "rifle"
 	if pistol_node != null:
 		pistol_node.visible = weapon_kind == "pistol"
+	if shotgun_node != null:
+		shotgun_node.visible = weapon_kind == "shotgun"
 
 func equip_weapon(kind: String) -> void:
 	var k := kind
 	if k == "gun":
 		k = "rifle"
-	if k != "rifle" and k != "pistol":
+	if k != "rifle" and k != "pistol" and k != "shotgun":
 		k = "machete"
 	var prev_k := weapon_kind
 	cancel_reload()
+	cancel_bolt()
 	_switch_elapsed = -1.0
 	_switch_dip = 0.0
 	weapon_kind = k
@@ -2142,13 +2296,14 @@ func switch_weapon(kind: String) -> bool:
 	var k := kind
 	if k == "gun":
 		k = "rifle"
-	if k != "rifle" and k != "pistol":
+	if k != "rifle" and k != "pistol" and k != "shotgun":
 		k = "machete"
 	if k == weapon_kind and _switch_elapsed < 0.0:
 		return false
 	if _switch_elapsed >= 0.0 and k == _switch_to:
 		return false
 	cancel_reload()
+	cancel_bolt()
 	gun_aim_target = 0.0
 	_switch_to = k
 	_switch_elapsed = 0.0
@@ -2171,6 +2326,8 @@ func get_mag_capacity(kind: String = "") -> int:
 		return RIFLE_MAG_MAX
 	if k == "pistol":
 		return PISTOL_MAG_MAX
+	if k == "shotgun":
+		return SHOTGUN_MAG_MAX
 	return 0
 
 func get_mag_ammo(kind: String = "") -> int:
@@ -2198,11 +2355,15 @@ func get_gun_info() -> Dictionary:
 		"reload_p": reload_progress(),
 		"switching": is_switching(),
 		"aim": aim_now or gun_aim_target > 0.5,
+		"bolting": is_cycling_bolt(),
+		"bolt_p": bolt_progress(),
 	}
 
 func start_reload() -> bool:
 	if not is_gun_equipped() or _reload_t >= 0.0 or _switch_elapsed >= 0.0:
 		return false
+	if _bolt_t >= 0.0:
+		cancel_bolt()   # 装填可直接取消拉栓中段，继续往装填口补弹
 	var mx := get_mag_capacity()
 	var cur := get_mag_ammo()
 	var res := get_reserve_ammo()
@@ -2213,7 +2374,7 @@ func start_reload() -> bool:
 		_play_sfx("dry_fire", -5.0, 1.0)
 		return false
 	_reload_kind = weapon_kind
-	_reload_dur = 2.05 if weapon_kind == "rifle" else 1.45
+	_reload_dur = 2.05 if weapon_kind == "rifle" else (2.35 if weapon_kind == "shotgun" else 1.45)
 	_reload_t = 0.0
 	_reload_flags = 0
 	_play_sfx("dry_fire", -8.0, 1.2)
@@ -2241,6 +2402,8 @@ func _reset_weapon_mods() -> void:
 		_held_rifle_mag.visible = false
 	if _held_pistol_mag != null:
 		_held_pistol_mag.visible = false
+	if _sg_bolt_node != null and _bolt_t < 0.0:
+		_sg_bolt_node.position = _sg_bolt_base
 
 func _play_sfx(res_name: String, vol_db: float = -4.0, pitch: float = 1.0) -> void:
 	if _sfx_pool.is_empty():
@@ -2288,8 +2451,10 @@ func yaw_rot_safe() -> float:
 	return rotation.y if get_parent() == null else get_parent().global_rotation.y
 
 func fire_gun() -> bool:
-	if weapon_kind == "machete" or _gun_cd > 0.0 or _reload_t >= 0.0 or _switch_elapsed >= 0.0:
+	if weapon_kind == "machete" or _gun_cd > 0.0 or _reload_t >= 0.0 or _switch_elapsed >= 0.0 or _bolt_t >= 0.0:
 		return false
+	if weapon_kind == "shotgun":
+		return _fire_shotgun()
 	if get_mag_ammo() <= 0:
 		_gun_cd = 0.25
 		_play_sfx("dry_fire", -4.0, 1.0)
@@ -2343,6 +2508,177 @@ func fire_gun() -> bool:
 		FX3D.burst(scene as Node3D, mw, Color(0.38, 0.36, 0.33), 3, 0.9, 0.020, 0.28, 1.0, mdir, 18.0)
 	return true
 
+
+# —— 土制猎枪：单发射击 + 强制拉栓退壳上膛 ——
+func is_cycling_bolt() -> bool:
+	return _bolt_t >= 0.0
+
+func bolt_progress() -> float:
+	return clampf(_bolt_t / maxf(_bolt_dur, 0.01), 0.0, 1.0) if _bolt_t >= 0.0 else 0.0
+
+func cancel_bolt() -> void:
+	_bolt_t = -1.0
+	_bolt_flags = 0
+	if _sg_bolt_node != null:
+		_sg_bolt_node.position = _sg_bolt_base
+
+# 拉栓相位：0.16–0.40 后拉到底，0.40–0.47 停住退壳，0.47–0.62 前推复位，之后松手回护木
+func _bolt_pull_k(p: float) -> float:
+	if p < 0.16:
+		return 0.0
+	elif p < 0.40:
+		return smoothstep(0.16, 0.40, p)
+	elif p < 0.47:
+		return 1.0
+	elif p < 0.62:
+		return 1.0 - smoothstep(0.47, 0.62, p)
+	return 0.0
+
+func _fire_shotgun() -> bool:
+	if get_mag_ammo() <= 0:
+		_gun_cd = 0.25
+		_play_sfx("dry_fire", -4.0, 1.0)
+		return false
+	mag_ammo["shotgun"] = get_mag_ammo() - 1
+	_gun_cd = 0.22
+	_play_sfx("gunshot_shotgun", -2.0, _gun_rng.randf_range(0.96, 1.05))
+	_gun_recoil = minf(1.45, _gun_recoil + 1.25)
+	_gun_flash_t = 0.07
+	_gun_kick_roll = _gun_rng.randf_range(-1.0, 1.0)
+	if weapon == null or not is_inside_tree():
+		_sg_bolt_t_start()
+		return true
+	var wb := weapon.global_transform.basis.orthonormalized()
+	var mw := weapon.global_position + wb * Vector3(0.015, 0.109, -0.585)
+	var mdir := (-wb.z).normalized()
+	# 鹿弹散射：7 颗弹丸呈小扇面（约 ±4.5°），逐颗射线判定命中；近距离可一发带走游荡者
+	var offsets := [
+		Vector2(0.0, 0.0), Vector2(-0.042, 0.018), Vector2(0.042, 0.018),
+		Vector2(-0.022, -0.040), Vector2(0.022, -0.040), Vector2(-0.055, -0.022), Vector2(0.055, -0.022),
+	]
+	var dmg_by_id := {}
+	var node_by_id := {}
+	for off in offsets:
+		var pd := (mdir + wb.x * float(off.x) + wb.y * float(off.y)).normalized()
+		var best_d := 18.0
+		var best_z: Node3D = null
+		if kind == "player":
+			for z in get_tree().get_nodes_in_group("zombies"):
+				if z.get("dead") == true:
+					continue
+				var chest: Vector3 = z.global_position + Vector3(0.0, 1.05, 0.0)
+				var to := chest - mw
+				var dist := to.length()
+				if dist < 0.2 or dist > best_d:
+					continue
+				var proj := to.dot(pd)
+				if proj <= 0.0:
+					continue
+				var perp := (to - pd * proj).length()
+				if perp < 0.42:
+					best_d = proj
+					best_z = z
+		if best_z != null:
+			var zid := best_z.get_instance_id()
+			dmg_by_id[zid] = float(dmg_by_id.get(zid, 0.0)) + 15.0
+			node_by_id[zid] = best_z
+		_spawn_pellet_tracer(mw, pd, best_d)
+	for zid in dmg_by_id:
+		var z: Node3D = node_by_id[zid]
+		if is_instance_valid(z) and z.has_method("take_damage"):
+			var flat := Vector3(mdir.x, 0.0, mdir.z).normalized()
+			z.take_damage(float(dmg_by_id[zid]), flat, get_parent())
+			var scene_h := get_tree().current_scene
+			if scene_h is Node3D:
+				FX3D.burst(scene_h as Node3D, z.global_position + Vector3(0.0, 1.1, 0.0), Color(0.62, 0.14, 0.11), 16, 4.2, 0.06, 0.45, -10.0, flat, 55.0)
+	var scene := get_tree().current_scene
+	if scene is Node3D:
+		FX3D.burst(scene as Node3D, mw, Color(0.45, 0.42, 0.38), 6, 1.4, 0.028, 0.36, 1.0, mdir, 22.0)
+	# 打完一发立即进入手动拉栓（拉栓期间 _bolt_t >= 0 拒绝再开枪）
+	_sg_bolt_t_start()
+	return true
+
+func _sg_bolt_t_start() -> void:
+	_bolt_t = 0.0
+	_bolt_dur = 0.66
+	_bolt_flags = 0
+
+func _spawn_pellet_tracer(muzzle_world: Vector3, dir: Vector3, travel: float) -> void:
+	var scene := get_tree().current_scene
+	if scene == null:
+		return
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.013, 0.013, 0.72)
+	mi.mesh = bm
+	mi.material_override = _mat(Color(1.0, 0.84, 0.40), 0.4, 0.0, Color(1.0, 0.72, 0.26))
+	scene.add_child(mi)
+	mi.global_position = muzzle_world + dir * 0.42
+	mi.look_at(mi.global_position + dir, Vector3.UP)
+	_tracers.append({"node": mi, "vel": dir * 62.0, "life": minf(0.28, travel / 62.0)})
+
+func _spawn_ejected_shell() -> void:
+	if not is_inside_tree():
+		return
+	var scene := get_tree().current_scene
+	if scene == null:
+		return
+	while _shells.size() >= 16:
+		var old: Dictionary = _shells.pop_front()
+		if is_instance_valid(old["node"]):
+			(old["node"] as Node3D).queue_free()
+	var root_s := Node3D.new()
+	scene.add_child(root_s)
+	var hull := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = 0.0135
+	cm.bottom_radius = 0.0135
+	cm.height = 0.060
+	cm.radial_segments = 10
+	hull.mesh = cm
+	hull.material_override = _mat(Color(0.62, 0.14, 0.10), 0.45, 0.1)
+	root_s.add_child(hull)
+	var rim := MeshInstance3D.new()
+	var bm2 := CylinderMesh.new()
+	bm2.top_radius = 0.0148
+	bm2.bottom_radius = 0.0148
+	bm2.height = 0.015
+	bm2.radial_segments = 10
+	rim.mesh = bm2
+	rim.material_override = _mat(Color(0.82, 0.66, 0.30), 0.35, 0.75)
+	rim.position = Vector3(0.0, 0.034, 0.0)
+	root_s.add_child(rim)
+	# 抛壳点：机匣右上方，往右后上方飞出翻转
+	var wpos := weapon.global_position if weapon != null else global_position + Vector3(0, 1.3, 0)
+	var fdir := (global_transform.basis * Vector3(0, 0, -1)).normalized()
+	var right_v := (global_transform.basis * Vector3(1, 0, 0)).normalized()
+	root_s.global_position = wpos + right_v * 0.08 + Vector3(0.0, 0.18, 0.0)
+	root_s.rotation = Vector3(0.8, rotation.y, 0.5)
+	var vel := right_v * _gun_rng.randf_range(2.1, 2.9) - fdir * _gun_rng.randf_range(0.4, 0.9) + Vector3(0.0, _gun_rng.randf_range(2.6, 3.4), 0.0)
+	_shells.append({"node": root_s, "vel": vel, "life": 0.0, "grounded": false, "ang": _gun_rng.randf_range(12.0, 22.0)})
+
+func _update_bolt_cycle(delta: float) -> void:
+	if _bolt_t < 0.0:
+		return
+	_bolt_t += delta
+	var p := bolt_progress()
+	if _sg_bolt_node != null:
+		_sg_bolt_node.position = _sg_bolt_base + Vector3(0.0, 0.0, SG_BOLT_STROKE * _bolt_pull_k(p))
+	if p >= 0.26 and (_bolt_flags & 1) == 0:
+		_bolt_flags |= 1
+		_play_sfx("sg_bolt_pull", -2.0, _gun_rng.randf_range(0.96, 1.05))
+		_spawn_ejected_shell()
+		_gun_recoil = minf(1.4, _gun_recoil + 0.10)
+	if p >= 0.57 and (_bolt_flags & 2) == 0:
+		_bolt_flags |= 2
+		_play_sfx("sg_bolt_push", -3.0, _gun_rng.randf_range(0.96, 1.05))
+		_gun_recoil = minf(1.4, _gun_recoil + 0.08)
+	if _bolt_t >= _bolt_dur:
+		_bolt_t = -1.0
+		_bolt_flags = 0
+		if _sg_bolt_node != null:
+			_sg_bolt_node.position = _sg_bolt_base
+
 func _spawn_tracer(muzzle_world: Vector3, dir: Vector3, travel: float = 22.0) -> void:
 	var scene := get_tree().current_scene
 	if scene == null:
@@ -2370,6 +2706,10 @@ func _update_gun_fx(delta: float) -> void:
 		_pistol_flash.visible = _gun_flash_t > 0.0 and weapon_kind == "pistol"
 		if _pistol_flash.visible:
 			_pistol_flash.scale = Vector3.ONE * _gun_rng.randf_range(0.85, 1.2)
+	if _sg_flash != null:
+		_sg_flash.visible = _gun_flash_t > 0.0 and weapon_kind == "shotgun"
+		if _sg_flash.visible:
+			_sg_flash.scale = Vector3.ONE * _gun_rng.randf_range(1.35, 1.75)
 	for i in range(_tracers.size() - 1, -1, -1):
 		var tr: Dictionary = _tracers[i]
 		var nd: Node3D = tr["node"]
@@ -2383,6 +2723,7 @@ func _update_gun_fx(delta: float) -> void:
 		else:
 			nd.global_position += (tr["vel"] as Vector3) * delta
 	_update_reload_switch(delta)
+	_update_bolt_cycle(delta)
 	# 换弹/切枪之外的常态部件位置：弹匣复位、套筒随开枪后坐轻跳、柴刀收刀下沉
 	if _reload_t < 0.0:
 		_reset_weapon_mods()
@@ -2425,6 +2766,35 @@ func _update_gun_fx(delta: float) -> void:
 			dn.global_position.y = 0.018
 			dn.rotation = Vector3(PI * 0.5, dn.rotation.y, 0.0)
 
+	# 落地的霰弹壳：重力下落 + 轻弹 + 超时回收
+	for i in range(_shells.size() - 1, -1, -1):
+		var sh_d: Dictionary = _shells[i]
+		var sn: Node3D = sh_d["node"]
+		if not is_instance_valid(sn):
+			_shells.remove_at(i)
+			continue
+		sh_d["life"] = float(sh_d["life"]) + delta
+		if float(sh_d["life"]) > 7.0:
+			sn.queue_free()
+			_shells.remove_at(i)
+			continue
+		if not bool(sh_d["grounded"]):
+			var sv: Vector3 = sh_d["vel"]
+			sv.y -= 14.0 * delta
+			var sp := sn.global_position + sv * delta
+			if sp.y <= 0.014:
+				sp.y = 0.014
+				sv.y = absf(sv.y) * 0.26
+				sv.x *= 0.45
+				sv.z *= 0.45
+				sh_d["vel"] = sv
+				if sv.length() < 0.4:
+					sh_d["grounded"] = true
+			sn.global_position = sp
+			sh_d["vel"] = sv
+			sn.rotation.x += float(sh_d["ang"]) * delta * (0.35 if sh_d["grounded"] else 1.0)
+			sn.rotation.z += float(sh_d["ang"]) * 0.6 * delta
+
 func _update_reload_switch(delta: float) -> void:
 	# 切枪状态机：0.20s 收枪到位换模型，0.20–0.44s 端出新枪
 	if _switch_elapsed >= 0.0:
@@ -2441,6 +2811,9 @@ func _update_reload_switch(delta: float) -> void:
 			elif weapon_kind == "rifle":
 				_gun_w = maxf(_gun_w, 0.45)
 				notice.emit("切换为步枪")
+			elif weapon_kind == "shotgun":
+				_gun_w = maxf(_gun_w, 0.45)
+				notice.emit("切换为土制猎枪")
 			else:
 				_gun_w = maxf(_gun_w, 0.45)
 				notice.emit("切换为手枪")
@@ -2461,10 +2834,18 @@ func _update_reload_switch(delta: float) -> void:
 			_play_sfx("reload_mag", -3.0, 1.0)
 		if p >= 0.30 and (_reload_flags & 1) == 0:
 			_reload_flags |= 1
-			_spawn_dropped_mag()
+			if _reload_kind != "shotgun":
+				_spawn_dropped_mag()
 		if p >= 0.40 and (_reload_flags & 4) == 0:
 			_reload_flags |= 4
-			_play_sfx("reload_mag", -8.0, 1.25)
+			if _reload_kind != "shotgun":
+				_play_sfx("reload_mag", -8.0, 1.25)
+		if _reload_kind == "shotgun" and p >= 0.30 and (_reload_flags & 32) == 0:
+			_reload_flags |= 32
+			_play_sfx("reload_mag", -6.0, 1.32)
+		if _reload_kind == "shotgun" and p >= 0.58 and (_reload_flags & 64) == 0:
+			_reload_flags |= 64
+			_play_sfx("reload_mag", -6.0, 1.36)
 		if p >= 0.70 and (_reload_flags & 8) == 0:
 			_reload_flags |= 8
 			var mx := get_mag_capacity(_reload_kind)
@@ -2477,7 +2858,7 @@ func _update_reload_switch(delta: float) -> void:
 			_gun_recoil = minf(1.0, _gun_recoil + 0.12)
 			_play_sfx("reload_mag", -1.5, 1.05)
 		var bolt_p := 0.825 if _reload_kind == "rifle" else 0.815
-		if p >= bolt_p and (_reload_flags & 16) == 0:
+		if _reload_kind != "shotgun" and p >= bolt_p and (_reload_flags & 16) == 0:
 			_reload_flags |= 16
 			_play_sfx("reload_bolt", -1.5, 1.0 if _reload_kind == "rifle" else 1.12)
 			_gun_recoil = minf(1.0, _gun_recoil + 0.10)
@@ -2520,6 +2901,7 @@ func _apply_gun_stance(delta: float) -> void:
 		return
 	var w := _gun_w
 	var is_r := weapon_kind == "rifle"
+	var is_sg := weapon_kind == "shotgun"
 	var walk_k := clampf(run_ratio / 0.45, 0.0, 1.0)
 	var run_k := clampf((run_ratio - 0.45) / 0.55, 0.0, 1.0)
 	var a := _gun_aim
@@ -2527,9 +2909,14 @@ func _apply_gun_stance(delta: float) -> void:
 	var r_p := reload_progress() if _reload_t >= 0.0 else 0.0
 	var rl_w := 0.0
 	if _reload_t >= 0.0:
-		var end_s := 0.86 if is_r else 0.84
+		var end_s := 0.86 if (is_r or is_sg) else 0.84
 		rl_w = smoothstep(0.0, 0.10, r_p) * (1.0 - smoothstep(end_s, 1.0, r_p))
 		a *= (1.0 - rl_w)
+	var b_p := bolt_progress() if (_bolt_t >= 0.0 and is_sg) else 0.0
+	var sg_bw := 0.0
+	if _bolt_t >= 0.0 and is_sg:
+		sg_bw = smoothstep(0.0, 0.10, b_p) * (1.0 - smoothstep(0.84, 1.0, b_p))
+		a *= (1.0 - 0.75 * sg_bw)
 
 	# 1) 躯干/头部姿态：低戒备微前倾、瞄准抵肩拧身（步枪转肩让左手够护木、头回正盯瞄具）
 	var t_lean := 0.0
@@ -2543,7 +2930,7 @@ func _apply_gun_stance(delta: float) -> void:
 	# 按《僵尸毁灭工程》（Project Zomboid）口径：
 	# 瞄准=侧身刃形站姿（左肩前送、右肩后坐抵枪托）+ 双臂前伸、枪身接近水平直指向目标 + 头回正顺枪线看目标（不埋头）；
 	# 未瞄准低戒备=双手端在腰前、枪口斜向下前方约 30°。
-	if is_r:
+	if is_r or is_sg:
 		t_lean = lerpf(-0.10, -0.09, a)
 		t_twist = lerpf(-0.22, -0.62, a)
 		t_roll = lerpf(0.02, 0.02, a)
@@ -2561,6 +2948,11 @@ func _apply_gun_stance(delta: float) -> void:
 		gr = Vector3(0.10, 1.05, -0.34).lerp(Vector3(0.09, 1.38, -0.45), a)
 		mdir = Vector3(-0.10, -0.62, -0.78).normalized().lerp(Vector3(-0.02, 0.0, -1.0).normalized(), a).normalized()
 		cant = lerpf(0.04, 0.0, a)
+	if is_sg:
+		# 猎枪端持略抬高收近胸口，保证比例偏短的左臂不超伸也能稳托护木、够到机匣顶枪机柄
+		gr = Vector3(0.14, 1.22, -0.19).lerp(Vector3(0.12, 1.31, -0.25), a)
+		mdir = Vector3(-0.22, -0.26, -0.94).normalized().lerp(Vector3(-0.02, -0.02, -1.0).normalized(), a).normalized()
+		cant = lerpf(0.10, 0.04, a)
 
 	# 跑步持枪：枪收得更稳更低，不随手臂前后甩动；瞄准时跑步则回到低戒备携行
 	if run_k > 0.01:
@@ -2570,8 +2962,8 @@ func _apply_gun_stance(delta: float) -> void:
 		# 3) 枪口随每一步落地轻微滞后点动、前后小幅惯性涌动，走↔跑由 run_k 平滑混合。
 		var rk := run_k * (1.0 - a)
 		# 携行握位必须在左臂 IK 臂展内（左肩到护木左腕锚点约 0.45–0.48m，臂展上限约 0.53m），保证左手全程托住护木不脱手
-		var run_gr := Vector3(0.08, 1.24, -0.23) if is_r else Vector3(0.06, 1.17, -0.25)
-		var run_mdir := Vector3(-0.34, -0.32, -0.88).normalized() if is_r else Vector3(-0.20, -0.44, -0.87).normalized()
+		var run_gr := Vector3(0.12, 1.25, -0.20) if is_sg else (Vector3(0.08, 1.24, -0.23) if is_r else Vector3(0.06, 1.17, -0.25))
+		var run_mdir := Vector3(-0.34, -0.32, -0.88).normalized() if (is_r or is_sg) else Vector3(-0.20, -0.44, -0.87).normalized()
 		gr = gr.lerp(run_gr, rk)
 		mdir = mdir.lerp(run_mdir, rk).normalized()
 		# 步伐相位振荡（lag 为枪相对躯干的相位滞后，模拟手臂缓冲惯性）
@@ -2589,15 +2981,24 @@ func _apply_gun_stance(delta: float) -> void:
 		h_pitch = lerpf(h_pitch, -0.06 + sin(ph * 2.0 - 0.9) * 0.02, rk)
 	# 换弹姿态：枪抬到胸腹前并略向左倾（cant），让弹匣井朝向左手上手；枪口仍朝前下方保证安全
 	if rl_w > 0.0:
-		var r_gr := Vector3(0.02, 1.31, -0.17) if is_r else Vector3(0.02, 1.32, -0.19)
-		var r_mdir := (Vector3(-0.40, -0.22, -0.89).normalized() if is_r else Vector3(-0.24, -0.32, -0.91).normalized())
+		var r_gr := Vector3(0.02, 1.31, -0.17) if is_r else (Vector3(0.10, 1.25, -0.18) if is_sg else Vector3(0.02, 1.32, -0.19))
+		var r_mdir := (Vector3(-0.40, -0.22, -0.89).normalized() if is_r else (Vector3(-0.30, -0.24, -0.92).normalized() if is_sg else Vector3(-0.24, -0.32, -0.91).normalized()))
 		gr = gr.lerp(r_gr, rl_w)
 		mdir = mdir.lerp(r_mdir, rl_w).normalized()
-		cant = lerpf(cant, 0.42 if is_r else 0.28, rl_w)
+		cant = lerpf(cant, 0.42 if is_r else (0.24 if is_sg else 0.28), rl_w)
 		t_lean = lerpf(t_lean, -0.11, rl_w)
 		t_twist = lerpf(t_twist, -0.16, rl_w)
 		t_roll = lerpf(t_roll, 0.0, rl_w)
 		h_pitch = lerpf(h_pitch, -0.30, rl_w)
+
+	# 拉栓姿态：枪略收稳并向左倾让出机匣顶枪机柄，头低看拉栓手（拉完平滑回到瞄准/低戒备）
+	if sg_bw > 0.0:
+		gr = gr.lerp(Vector3(0.05, 1.23, -0.30), sg_bw)
+		mdir = mdir.lerp(Vector3(-0.20, -0.14, -0.97).normalized(), sg_bw).normalized()
+		cant = lerpf(cant, 0.36, sg_bw)
+		t_twist = lerpf(t_twist, -0.20, sg_bw)
+		t_lean = lerpf(t_lean, -0.12, sg_bw)
+		h_pitch = lerpf(h_pitch, -0.24, sg_bw)
 
 	# 待机呼吸与走路轻微起伏（不甩臂，只是整把枪很轻地浮动）
 	var br := sin(_t * TAU / BREATHE_T)
@@ -2645,7 +3046,7 @@ func _apply_gun_stance(delta: float) -> void:
 	var gr_t := m2t_b * (gr - t_in_model_p)
 
 	# 右臂 IK 到主握把位置
-	var hint_r := Vector3(0.55, -1.0, 0.25) if not is_r else Vector3(0.68, -0.82, 0.22)
+	var hint_r := Vector3(0.55, -1.0, 0.25) if not (is_r or is_sg) else Vector3(0.68, -0.82, 0.22)
 	var rr := _gun_arm_ik(arm_r.position, gr_t, 1.0, hint_r)
 	var br_full: Basis = rr[0]
 	var frr_full: float = rr[1]
@@ -2658,95 +3059,127 @@ func _apply_gun_stance(delta: float) -> void:
 	weapon.basis = Basis(wb_full.get_rotation_quaternion())
 
 	# 左手腕锚点（枪局部空间）：对应 support_hand 模型的手腕位置，左臂 IK 把左前臂末端送到这里
-	var sup_local := SUP_WRIST_RIFLE if is_r else SUP_WRIST_PISTOL
+	var sup_local := SUP_WRIST_RIFLE if is_r else (SUP_WRIST_SG if is_sg else SUP_WRIST_PISTOL)
 	var gl_t := gr_t + bg_t * sup_local
-	var hint_l := Vector3(-0.58, -1.0, 0.05) if is_r else Vector3(-0.34, -1.0, -0.05)
+	var hint_l := Vector3(-0.58, -1.0, 0.05) if (is_r or is_sg) else Vector3(-0.34, -1.0, -0.05)
 
 	# —— 换弹手部关键帧 + 弹匣/枪机/套筒部件联动（全部先算模型空间坐标再转 torso 局部，交接零跳变）——
 	if _reload_t >= 0.0:
 		var p := r_p
-		# 手腕偏移与拔匣方向都按枪局部坐标定义再乘 bg0 转到模型空间：枪倾斜时手与弹匣仍严格同轴 1:1 移动
-		var wrist_rel := bg0 * (Vector3(-0.032, -0.052, 0.012) if is_r else Vector3(-0.028, -0.042, 0.010))
-		var pull_vec := bg0 * (Vector3(0.0, -0.13, 0.0) if is_r else Vector3(0.0, -0.12, 0.0))
-		var mag_c_loc := Vector3(0.016, -0.018, -0.145) if is_r else Vector3(0.016, -0.024, -0.016)
-		var mag_c_base := gr + bg0 * mag_c_loc
-		var grab_lw := mag_c_base + wrist_rel
-		var normal_lw_m := gr + bg0 * sup_local
-		var seat_lw := grab_lw + Vector3(0.0, 0.01, 0.0)
-		var ins_start_lw := grab_lw + pull_vec
-		var lw_m := normal_lw_m
-		var mag_in_gun := true
-		var mag_model_off := Vector3.ZERO
-		if p < 0.14:
-			lw_m = normal_lw_m.lerp(grab_lw, smoothstep(0.0, 0.14, p))
-		elif p < 0.30:
-			mag_model_off = pull_vec * smoothstep(0.14, 0.30, p)
-			lw_m = (mag_c_base + mag_model_off) + wrist_rel
-		elif p < 0.50:
-			mag_in_gun = false
-			var pouch_lw := Vector3(-0.23, 1.06, -0.06)
-			if p < 0.40:
-				lw_m = (grab_lw + pull_vec).lerp(pouch_lw, smoothstep(0.30, 0.40, p))
+		if is_sg:
+			var normal_s := gr + bg0 * sup_local
+			var load_lw_s := gr + bg0 * Vector3(-0.026, -0.034, -0.008)
+			var lw_s := normal_s
+			if p < 0.14:
+				lw_s = normal_s.lerp(load_lw_s, smoothstep(0.0, 0.14, p))
+			elif p < 0.80:
+				var cyc_s := (p - 0.14) / 0.66 * 4.0
+				var push_s := 0.5 - 0.5 * cos(TAU * (cyc_s - floor(cyc_s)))
+				lw_s = load_lw_s + bg0 * Vector3(-0.010, -0.055 * (1.0 - push_s), 0.0)
 			else:
-				lw_m = pouch_lw.lerp(ins_start_lw, smoothstep(0.40, 0.50, p))
-		elif p < 0.70:
-			lw_m = ins_start_lw.lerp(seat_lw, smoothstep(0.50, 0.70, p))
-			mag_model_off = (lw_m - wrist_rel) - mag_c_base
+				lw_s = load_lw_s.lerp(normal_s, smoothstep(0.80, 1.0, p))
+			gl_t = m2t_b * (lw_s - t_in_model_p)
+			hint_l = Vector3(-0.58, -0.95, -0.12)
 		else:
-			mag_model_off = Vector3.ZERO
-			lw_m = seat_lw
-		gl_t = m2t_b * (lw_m - t_in_model_p)
-		hint_l = Vector3(-0.62, -0.85, -0.15) if is_r else Vector3(-0.45, -0.85, -0.10)
+			# 手腕偏移与拔匣方向都按枪局部坐标定义再乘 bg0 转到模型空间：枪倾斜时手与弹匣仍严格同轴 1:1 移动
+			var wrist_rel := bg0 * (Vector3(-0.032, -0.052, 0.012) if is_r else Vector3(-0.028, -0.042, 0.010))
+			var pull_vec := bg0 * (Vector3(0.0, -0.13, 0.0) if is_r else Vector3(0.0, -0.12, 0.0))
+			var mag_c_loc := Vector3(0.016, -0.018, -0.145) if is_r else Vector3(0.016, -0.024, -0.016)
+			var mag_c_base := gr + bg0 * mag_c_loc
+			var grab_lw := mag_c_base + wrist_rel
+			var normal_lw_m := gr + bg0 * sup_local
+			var seat_lw := grab_lw + Vector3(0.0, 0.01, 0.0)
+			var ins_start_lw := grab_lw + pull_vec
+			var lw_m := normal_lw_m
+			var mag_in_gun := true
+			var mag_model_off := Vector3.ZERO
+			if p < 0.14:
+				lw_m = normal_lw_m.lerp(grab_lw, smoothstep(0.0, 0.14, p))
+			elif p < 0.30:
+				mag_model_off = pull_vec * smoothstep(0.14, 0.30, p)
+				lw_m = (mag_c_base + mag_model_off) + wrist_rel
+			elif p < 0.50:
+				mag_in_gun = false
+				var pouch_lw := Vector3(-0.23, 1.06, -0.06)
+				if p < 0.40:
+					lw_m = (grab_lw + pull_vec).lerp(pouch_lw, smoothstep(0.30, 0.40, p))
+				else:
+					lw_m = pouch_lw.lerp(ins_start_lw, smoothstep(0.40, 0.50, p))
+			elif p < 0.70:
+				lw_m = ins_start_lw.lerp(seat_lw, smoothstep(0.50, 0.70, p))
+				mag_model_off = (lw_m - wrist_rel) - mag_c_base
+			else:
+				mag_model_off = Vector3.ZERO
+				lw_m = seat_lw
+			gl_t = m2t_b * (lw_m - t_in_model_p)
+			hint_l = Vector3(-0.62, -0.85, -0.15) if is_r else Vector3(-0.45, -0.85, -0.10)
 
-		# 弹匣本体：拔出时随手下坠 → 0.30–0.50 在腰间换手（枪上弹匣隐藏、左手持新弹匣）→ 0.50–0.70 随左腕推入弹匣井
-		var mnode := _rifle_mag_node if is_r else _pistol_mag_node
-		var mbase := _rifle_mag_base if is_r else _pistol_mag_base
-		if mnode != null:
-			mnode.visible = mag_in_gun
-			if mag_in_gun:
-				var dy_loc := mag_model_off.dot(bg0.y.normalized())
-				mnode.position = mbase + Vector3(0.0, dy_loc, 0.0)
-		var hnode := _held_rifle_mag if is_r else _held_pistol_mag
-		var other_h := _held_pistol_mag if is_r else _held_rifle_mag
-		if other_h != null:
-			other_h.visible = false
-		if hnode != null:
-			hnode.visible = not mag_in_gun
-			if not mag_in_gun:
-				hnode.position = lw_m - wrist_rel
-				hnode.basis = bg0.orthonormalized()
+			# 弹匣本体：拔出时随手下坠 → 0.30–0.50 在腰间换手（枪上弹匣隐藏、左手持新弹匣）→ 0.50–0.70 随左腕推入弹匣井
+			var mnode := _rifle_mag_node if is_r else _pistol_mag_node
+			var mbase := _rifle_mag_base if is_r else _pistol_mag_base
+			if mnode != null:
+				mnode.visible = mag_in_gun
+				if mag_in_gun:
+					var dy_loc := mag_model_off.dot(bg0.y.normalized())
+					mnode.position = mbase + Vector3(0.0, dy_loc, 0.0)
+			var hnode := _held_rifle_mag if is_r else _held_pistol_mag
+			var other_h := _held_pistol_mag if is_r else _held_rifle_mag
+			if other_h != null:
+				other_h.visible = false
+			if hnode != null:
+				hnode.visible = not mag_in_gun
+				if not mag_in_gun:
+					hnode.position = lw_m - wrist_rel
+					hnode.basis = bg0.orthonormalized()
 
-		# 枪机（步枪）/ 套筒（手枪）拉后→释放回弹，左手同步拉栓/拉套筒
-		var bnode := _rifle_bolt_node if is_r else _pistol_slide_node
-		var bbase := _rifle_bolt_base if is_r else _pistol_slide_base
-		var pull_amt := 0.0
-		if is_r:
-			pull_amt = 0.065 * smoothstep(0.76, 0.81, p) * (1.0 - smoothstep(0.81, 0.85, p))
-			var bolt_w := gr + bg0 * Vector3(0.052, 0.122, -0.045)
-			var back_v := bg0.z.normalized() * 0.065
-			if p >= 0.70 and p < 0.76:
-				lw_m = seat_lw.lerp(bolt_w, smoothstep(0.70, 0.76, p))
-			elif p >= 0.76 and p < 0.81:
-				lw_m = bolt_w.lerp(bolt_w + back_v, smoothstep(0.76, 0.81, p))
-			elif p >= 0.81 and p < 0.85:
-				lw_m = (bolt_w + back_v).lerp(bolt_w, smoothstep(0.81, 0.85, p))
-			elif p >= 0.85:
-				lw_m = bolt_w.lerp(normal_lw_m, smoothstep(0.85, 1.0, p))
+			# 枪机（步枪）/ 套筒（手枪）拉后→释放回弹，左手同步拉栓/拉套筒
+			var bnode := _rifle_bolt_node if is_r else _pistol_slide_node
+			var bbase := _rifle_bolt_base if is_r else _pistol_slide_base
+			var pull_amt := 0.0
+			if is_r:
+				pull_amt = 0.065 * smoothstep(0.76, 0.81, p) * (1.0 - smoothstep(0.81, 0.85, p))
+				var bolt_w := gr + bg0 * Vector3(0.052, 0.122, -0.045)
+				var back_v := bg0.z.normalized() * 0.065
+				if p >= 0.70 and p < 0.76:
+					lw_m = seat_lw.lerp(bolt_w, smoothstep(0.70, 0.76, p))
+				elif p >= 0.76 and p < 0.81:
+					lw_m = bolt_w.lerp(bolt_w + back_v, smoothstep(0.76, 0.81, p))
+				elif p >= 0.81 and p < 0.85:
+					lw_m = (bolt_w + back_v).lerp(bolt_w, smoothstep(0.81, 0.85, p))
+				elif p >= 0.85:
+					lw_m = bolt_w.lerp(normal_lw_m, smoothstep(0.85, 1.0, p))
+			else:
+				pull_amt = 0.055 * smoothstep(0.75, 0.80, p) * (1.0 - smoothstep(0.80, 0.84, p))
+				var slide_w := gr + bg0 * Vector3(-0.028, 0.095, 0.012)
+				var back_s := bg0.z.normalized() * 0.055
+				if p >= 0.70 and p < 0.75:
+					lw_m = seat_lw.lerp(slide_w, smoothstep(0.70, 0.75, p))
+				elif p >= 0.75 and p < 0.80:
+					lw_m = slide_w.lerp(slide_w + back_s, smoothstep(0.75, 0.80, p))
+				elif p >= 0.80 and p < 0.84:
+					lw_m = (slide_w + back_s).lerp(slide_w, smoothstep(0.80, 0.84, p))
+				elif p >= 0.84:
+					lw_m = slide_w.lerp(normal_lw_m, smoothstep(0.84, 1.0, p))
+			gl_t = m2t_b * (lw_m - t_in_model_p)
+			if bnode != null:
+				bnode.position = bbase + Vector3(0.0, 0.0, pull_amt)
+
+	# 拉栓手部动作（猎枪单发拉栓：左手离护木→抓顶部枪机柄→同步后拉退壳→前推上膛→回护木）
+	if _bolt_t >= 0.0 and is_sg:
+		var normal_b := gr + bg0 * sup_local
+		var knob_gloc := Vector3(0.016, 0.139, -0.004) + Vector3(0.0, 0.030, 0.0) + Vector3(0.0, 0.0, SG_BOLT_STROKE * _bolt_pull_k(b_p))
+		var bh_wloc := knob_gloc - SG_KNOB_IN_HAND
+		_bolt_wrist_gloc = bh_wloc
+		var grab_bolt_lw := gr + bg0 * bh_wloc
+		var lw_b := normal_b
+		if b_p < 0.17:
+			lw_b = normal_b.lerp(grab_bolt_lw, smoothstep(0.0, 0.17, b_p))
+		elif b_p < 0.65:
+			lw_b = grab_bolt_lw
 		else:
-			pull_amt = 0.055 * smoothstep(0.75, 0.80, p) * (1.0 - smoothstep(0.80, 0.84, p))
-			var slide_w := gr + bg0 * Vector3(-0.028, 0.095, 0.012)
-			var back_s := bg0.z.normalized() * 0.055
-			if p >= 0.70 and p < 0.75:
-				lw_m = seat_lw.lerp(slide_w, smoothstep(0.70, 0.75, p))
-			elif p >= 0.75 and p < 0.80:
-				lw_m = slide_w.lerp(slide_w + back_s, smoothstep(0.75, 0.80, p))
-			elif p >= 0.80 and p < 0.84:
-				lw_m = (slide_w + back_s).lerp(slide_w, smoothstep(0.80, 0.84, p))
-			elif p >= 0.84:
-				lw_m = slide_w.lerp(normal_lw_m, smoothstep(0.84, 1.0, p))
-		gl_t = m2t_b * (lw_m - t_in_model_p)
-		if bnode != null:
-			bnode.position = bbase + Vector3(0.0, 0.0, pull_amt)
+			lw_b = grab_bolt_lw.lerp(normal_b, smoothstep(0.65, 1.0, b_p))
+		gl_t = m2t_b * (lw_b - t_in_model_p)
+		hint_l = Vector3(-0.55, -0.70, -0.20)
 	# 左腕目标不超过左臂可达臂展（连续截断，避免任何低戒备/过渡端点超伸跳变）
 	var lvec := gl_t - arm_l.position
 	if lvec.length() > 0.515:
@@ -2757,6 +3190,21 @@ func _apply_gun_stance(delta: float) -> void:
 	var ql := arm_l.basis.get_rotation_quaternion().slerp(bl_full.get_rotation_quaternion(), w)
 	arm_l.basis = Basis(ql)
 	fore_l.rotation = Vector3(lerpf(fore_l.rotation.x, frl_full, w), 0.0, 0.0)
+	# 猎枪左手模型：护木/装填时用平托辅助手（钉在左腕），抓枪机柄窗口换成环绕竖柄的握柄手并与柄 1:1 锁定
+	if is_sg and _sg_sup_hand != null and _sg_bolt_hand != null:
+		var on_h := _bolt_t >= 0.0 and b_p >= 0.17 and b_p < 0.65
+		_sg_sup_hand.visible = not on_h
+		_sg_bolt_hand.visible = on_h
+		var fb_l := arm_l.basis * Basis(Vector3(1, 0, 0), fore_l.rotation.x)
+		var wpos_t := arm_l.position + arm_l.basis * Vector3(0.0, -0.27, 0.0) + fb_l * Vector3(0.0, -0.262, 0.0)
+		var wpos_gun := bg_t.transposed() * (wpos_t - gr_t)
+		_sg_sup_hand.position = wpos_gun
+		# 伸向柄途中略微前倾手腕，平托护木时恢复 0
+		var reach_t := (smoothstep(0.06, 0.16, b_p) if b_p < 0.17 else (1.0 - smoothstep(0.65, 0.80, b_p))) if _bolt_t >= 0.0 else 0.0
+		_sg_sup_hand.rotation = Vector3(-0.45 * reach_t, 0.0, 0.0)
+		if on_h:
+			_sg_bolt_hand.position = wpos_gun
+
 	# 双腿前后错开微屈膝的瞄准站姿（左前右后，脚不抬离地面：屈膝略沉髋）
 	if kind == "player":
 		var aw := a * w

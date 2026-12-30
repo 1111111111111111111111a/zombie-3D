@@ -53,6 +53,9 @@ var gunpose_mode := false
 var topgun_mode := false
 var mobgun_mode := false   # v0.37 手机触屏 UI：换弹 + 切换武器正式俯视角演示（--mobgun）
 var mobgun_close := false  # 近景看弹匣/拉栓细节（--mobgunclose）
+var sgdemo_mode := false    # 土制猎枪单发拉栓演示（--sgdemo 正式俯视角 + 手机 HUD）
+var sgdemo_close := false   # 左前上方近景看左手拉栓/抛壳细节（--sgclose）
+var _sg_t := 0.0
 var slashrange_mode := false  # 柴刀去刀光与命中扇形范围验收（--slashrange）
 var _sr_t := 0.0
 var _sr_stage := 0
@@ -128,11 +131,13 @@ func _ready() -> void:
 	mobgun_mode = "--mobgun" in OS.get_cmdline_user_args() or "--mobgunclose" in OS.get_cmdline_user_args()
 	slashrange_mode = "--slashrange" in OS.get_cmdline_user_args()
 	mobgun_close = "--mobgunclose" in OS.get_cmdline_user_args()
+	sgdemo_mode = "--sgdemo" in OS.get_cmdline_user_args() or "--sgclose" in OS.get_cmdline_user_args()
+	sgdemo_close = "--sgclose" in OS.get_cmdline_user_args()
 	topwalk_mode = "--topwalk" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
 	_build_grass()
-	if mobgun_close:
+	if mobgun_close or sgdemo_close:
 		var gm := get_node_or_null("Grass")
 		if gm != null:
 			gm.visible = false
@@ -212,6 +217,17 @@ func _ready() -> void:
 			Vector3(1.9, 0.0, -6.8), Vector3(-2.3, 0.0, -6.4), Vector3(0.2, 0.0, -9.4),
 		])
 		# 收尾近战段用的近处丧尸（稍后才刷）
+	if sgdemo_mode:
+		_gun_step = 0
+		player.demo_control = false
+		player.yaw = 0.0
+		player.rotation.y = 0.0
+		player.model.equip_weapon("machete")
+		player.model.set_gun_aim(false)
+		_sg_spawn_pack([
+			Vector3(-1.6, 0.0, -5.2), Vector3(0.3, 0.0, -6.0), Vector3(1.7, 0.0, -5.5),
+			Vector3(-0.7, 0.0, -7.6), Vector3(2.6, 0.0, -7.8), Vector3(-2.6, 0.0, -7.2),
+		])
 	if zomdown_mode:
 		player.demo_control = true
 		player.demo_move = Vector3.ZERO
@@ -241,7 +257,7 @@ func _ready() -> void:
 	_build_hud()
 	if slashrange_mode:
 		_setup_slashrange()
-	if mobgun_close:
+	if mobgun_close or sgdemo_close:
 		hud.visible = false
 	if zomdemo_mode or mapdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode or gunpose_mode:
 		hud.visible = false
@@ -1687,6 +1703,8 @@ func _on_hud_action(action: String) -> void:
 			player.switch_weapon("rifle")
 		"slot_pistol":
 			player.switch_weapon("pistol")
+		"slot_shotgun":
+			player.switch_weapon("shotgun")
 		"reload":
 			player.request_reload()
 		"aim":
@@ -1759,12 +1777,73 @@ func _run_mobgun(delta: float) -> void:
 		cam.global_position = cam.global_position.lerp(want, clampf(delta * 6.5, 0.0, 1.0))
 		cam.look_at(target, Vector3.UP)
 
+func _sg_spawn_pack(offsets: Array) -> void:
+	for off_v in offsets:
+		var off: Vector3 = off_v
+		var tz := spawn_zombie("walker", player.global_position + off, false)
+		if tz != null:
+			tz.player = null
+			tz.aggro_range = 0.0
+			_gun_targets.append(tz)
+
+# 土制猎枪「单发拉栓」演示：
+# 第 1 段（点按开火）：切猎枪 → 3 次独立点射（每次打完左手自动离护木抓枪机柄、后拉退壳抛弹壳、前推上膛再回护木）
+# 第 2 段（按住开火不放）：证明按住也不会连发扫射，而是严格「打一枪 → 拉栓 0.66s → 打下一枪」，6 发打空后自动装填
+# 第 3 段：满/半弹仓手动点换弹（无弹匣、往装填口按弹）→ 举枪瞄准单发拉栓
+# 第 4 段：切步枪再切回猎枪验证四格切枪栏 → 再来两轮点射收尾
+func _run_sgdemo(delta: float) -> void:
+	_sg_t += delta
+	var t := _sg_t
+	var fire := false
+	var mv := Vector2.ZERO
+	_mob_once(0, t >= 0.45, "slot_shotgun")
+
+	# 独立点按：短促触发 0.10s（只在非拉栓窗口按下）
+	for tap_t in [1.40, 2.65, 3.90, 9.40, 13.90, 17.80, 19.05]:
+		if t >= float(tap_t) and t < float(tap_t) + 0.10:
+			fire = true
+
+	# 按住开火不放（检验单发拉栓门控 + 空仓自动装填）
+	if t >= 4.85 and t < 8.70:
+		fire = true
+
+	# 手动换弹（HUD 换弹键）
+	_mob_once(1, t >= 10.75, "reload")
+	# 瞄准开一发再收枪
+	_mob_once(2, t >= 13.25, "aim")
+	_mob_once(3, t >= 14.95, "aim")
+	# 四格切枪栏切走再切回 + 补一波靶子
+	_mob_once(4, t >= 15.40, "slot_rifle")
+	_mob_once(5, t >= 15.55, "spawn_sg_pack")
+	_mob_once(6, t >= 16.75, "slot_shotgun")
+
+	hud.set_virtual_input(mv, fire)
+	if sgdemo_close:
+		var basis_p := Basis(Vector3.UP, player.yaw)
+		var target: Vector3 = player.global_position + basis_p * Vector3(0.02, 1.25, -0.16)
+		# 相对枪身目标的前左上方机位（约 31°–37° 俯角直接看机匣顶与左手抓柄）
+		var rel_off := Vector3(-0.80, 0.74, -0.90)
+		if m_bolting_now():
+			target = player.global_position + basis_p * Vector3(0.04, 1.25, -0.21)
+			rel_off = Vector3(-0.78, 0.80, -0.90)
+		var want := target + basis_p * rel_off
+		cam.global_position = cam.global_position.lerp(want, clampf(delta * 7.5, 0.0, 1.0))
+		cam.look_at(target, Vector3.UP)
+
+func m_bolting_now() -> bool:
+	return player != null and player.model != null and player.model.is_cycling_bolt()
+
 func _mob_once(id: int, cond: bool, action: String) -> void:
 	if not cond or _gun_step >= 0 and (_gun_step & (1 << id)) != 0:
 		return
 	_gun_step |= (1 << id)
 	if action == "hud_toast_cancel":
 		hud.show_toast("换弹中途切枪：取消换弹，未装弹药保留")
+	elif action == "spawn_sg_pack":
+		_sg_spawn_pack([
+			Vector3(-1.8, 0.0, -5.6), Vector3(0.2, 0.0, -6.4), Vector3(1.9, 0.0, -5.8),
+			Vector3(-0.9, 0.0, -8.0), Vector3(2.7, 0.0, -7.6), Vector3(-2.8, 0.0, -7.4),
+		])
 	elif action == "spawn_melee":
 		# 在近处刷两只可劈砍丧尸（放在角色前方 2.2m，别贴太近）
 		var fwd := Vector3(-sin(player.yaw), 0.0, -cos(player.yaw))
@@ -1830,6 +1909,13 @@ func _process(delta: float) -> void:
 	if mobgun_mode and cam != null and player != null:
 		_run_mobgun(delta)
 		if mobgun_close:
+			return
+	if sgdemo_mode and cam != null and player != null:
+		_run_sgdemo(delta)
+		if sgdemo_close:
+			if not player.demo_control:
+				player.touch_move = hud.move_vec
+				player.touch_fire = hud.fire_held
 			return
 	if slashrange_mode and cam != null and player != null:
 		_run_slashrange(delta)

@@ -122,21 +122,21 @@ func _crouch_c() -> Vector2:
 	return Vector2(262.0, _h - 138.0)
 
 func _slot_rect(i: int) -> Rect2:
-	var sw := 128.0
-	var sh := 78.0
-	var gap := 16.0
-	var x0 := _w * 0.5 - (3.0 * sw + 2.0 * gap) * 0.5
-	return Rect2(x0 + float(i) * (sw + gap), _h - 20.0 - sh, sw, sh)
+	var sw := 112.0
+	var sh := 76.0
+	var gap := 12.0
+	var x0 := _w * 0.5 - (4.0 * sw + 3.0 * gap) * 0.5
+	return Rect2(x0 + float(i) * (sw + gap), _h - 22.0 - sh, sw, sh)
 
 func _to_canvas_pos(screen_pos: Vector2) -> Vector2:
 	return canvas.get_global_transform_with_canvas().affine_inverse() * screen_pos
 
 func _touch_down(idx: int, pos: Vector2) -> bool:
-	# 底部三格切枪栏
-	for i in 3:
+	# 底部四格切枪栏
+	for i in 4:
 		var r := _slot_rect(i).grow(4.0)
 		if r.has_point(pos):
-			var act: String = ["slot_machete", "slot_rifle", "slot_pistol"][i]
+			var act: String = ["slot_machete", "slot_rifle", "slot_pistol", "slot_shotgun"][i]
 			trigger_ui(act)
 			return true
 	if pos.distance_to(_reload_c()) <= 48.0:
@@ -299,8 +299,7 @@ func _on_draw() -> void:
 	# —— 手机触屏操作 UI + 小字键盘快捷键提示 ——
 	if touch_ui:
 		_draw_touch_ui(c)
-	c.draw_string(font, Vector2(866.0, _h - 34.0), "键盘：WASD 移动  1/2/3 切枪  R 换弹", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.94, 0.93, 0.88, 0.48))
-	c.draw_string(font, Vector2(866.0, _h - 16.0), "右键瞄准  空格开火  C 蹲  Shift 奔跑", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.94, 0.93, 0.88, 0.48))
+	c.draw_string(font, Vector2(406.0, _h - 5.0), "键盘：WASD 移动  1–4 切枪  R 换弹  右键瞄准  空格开火  C 蹲  Shift 奔跑", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.94, 0.93, 0.88, 0.46))
 
 	# —— 开场标题 ——
 	if title_alpha > 0.002:
@@ -365,32 +364,34 @@ func _draw_touch_ui(c: Control) -> void:
 	# 蹲伏小圆键（摇杆右侧）
 	_draw_round_btn(c, _crouch_c(), 30.0, "蹲", "", _crouch_c(), crouched_now, false, false)
 
-	# 2) 底部三格切枪栏：柴刀 / 步枪 / 手枪
-	var kinds := ["machete", "rifle", "pistol"]
-	var labels := ["柴刀", "步枪", "手枪"]
-	for i in 3:
+	# 2) 底部四格切枪栏：柴刀 / 步枪 / 手枪 / 猎枪
+	var kinds := ["machete", "rifle", "pistol", "shotgun"]
+	var labels := ["柴刀", "步枪", "手枪", "猎枪"]
+	for i in 4:
 		var r := _slot_rect(i)
 		var act: bool = kind == kinds[i]
 		if act:
 			r.position.y -= 6.0
 		c.draw_style_box(_sb_slot_act if act else _sb_slot_idle, r)
 		# 左图标右文字
-		var ic := Vector2(r.position.x + 34.0, r.position.y + 36.0)
+		var ic := Vector2(r.position.x + 29.0, r.position.y + 36.0)
 		if kinds[i] == "machete":
 			_draw_machete_icon(c, ic, 1.0, Color(0.86, 0.85, 0.78))
 		elif kinds[i] == "rifle":
-			_draw_rifle_icon(c, ic, 1.0, Color(0.82, 0.82, 0.72))
-		else:
+			_draw_rifle_icon(c, ic, 0.92, Color(0.82, 0.82, 0.72))
+		elif kinds[i] == "pistol":
 			_draw_pistol_icon(c, ic, 1.0, Color(0.82, 0.82, 0.78))
+		else:
+			_draw_shotgun_icon(c, ic, 0.92)
 		var lcol := Color(0.99, 0.90, 0.64) if act else Color(0.92, 0.89, 0.82)
-		_draw_outlined(c, Vector2(r.position.x + 68.0, r.position.y + 35.0), labels[i], 20, lcol, HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+		_draw_outlined(c, Vector2(r.position.x + 58.0, r.position.y + 35.0), labels[i], 19, lcol, HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
 		var sub := "近战"
 		var sub_col := Color(0.78, 0.82, 0.74)
 		if kinds[i] != "machete" and player != null and player.model != null:
 			sub = "%d/%d" % [player.model.get_mag_ammo(kinds[i]), player.model.get_reserve_ammo(kinds[i])]
 			if player.model.get_mag_ammo(kinds[i]) == 0:
 				sub_col = Color(1.0, 0.55, 0.38)
-		_draw_outlined(c, Vector2(r.position.x + 68.0, r.position.y + 59.0), sub, 15, sub_col, HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+		_draw_outlined(c, Vector2(r.position.x + 58.0, r.position.y + 59.0), sub, 15, sub_col, HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
 		c.draw_string(font, Vector2(r.position.x + 8.0, r.position.y + 19.0), str(i + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0, 1.0, 1.0, 0.42))
 
 	# 3) 右下主开火/挥砍大圆键（带弹药条 / 换弹进度）
@@ -408,7 +409,13 @@ func _draw_touch_ui(c: Control) -> void:
 		var res := int(info.get("reserve", 0))
 		var reloading := bool(info.get("reloading", false))
 		var rp := float(info.get("reload_p", 0.0))
-		if reloading:
+		var bolting := bool(info.get("bolting", false))
+		var bp := float(info.get("bolt_p", 0.0))
+		if bolting:
+			_draw_outlined(c, Vector2(fc.x - 50.0, fc.y - 12.0), "拉栓", 24, Color(1.0, 0.84, 0.40), HORIZONTAL_ALIGNMENT_CENTER, 100.0, 5)
+			_draw_outlined(c, Vector2(fc.x - 50.0, fc.y + 22.0), "%d%%" % int(bp * 100.0), 24, Color(0.99, 0.95, 0.85), HORIZONTAL_ALIGNMENT_CENTER, 100.0, 5)
+			c.draw_arc(fc, 70.5, -PI * 0.5, -PI * 0.5 + TAU * bp, 40, Color(1.0, 0.82, 0.34, 0.95), 4.0, true)
+		elif reloading:
 			_draw_outlined(c, Vector2(fc.x - 50.0, fc.y - 12.0), "换弹中", 21, Color(1.0, 0.84, 0.40), HORIZONTAL_ALIGNMENT_CENTER, 100.0, 5)
 			_draw_outlined(c, Vector2(fc.x - 50.0, fc.y + 22.0), "%d%%" % int(rp * 100.0), 25, Color(0.99, 0.95, 0.85), HORIZONTAL_ALIGNMENT_CENTER, 100.0, 5)
 		else:
@@ -419,9 +426,9 @@ func _draw_touch_ui(c: Control) -> void:
 		# 键下弹药/换弹进度条（弹匣比例或换弹进度）
 		var bw := 88.0
 		c.draw_style_box(_bar_bg, Rect2(fc.x - bw * 0.5, fc.y + 48.0, bw, 6.0))
-		var ratio := (float(mag) / maxf(float(info.get("mag_max", 30)), 1.0)) if not reloading else rp
+		var ratio := (float(mag) / maxf(float(info.get("mag_max", 30)), 1.0)) if not (reloading or bolting) else (rp if reloading else bp)
 		if ratio > 0.01:
-			c.draw_rect(Rect2(fc.x - bw * 0.5, fc.y + 48.0, bw * clampf(ratio, 0.0, 1.0), 6.0), Color(1.0, 0.78, 0.32) if reloading else Color(0.92, 0.70, 0.30))
+			c.draw_rect(Rect2(fc.x - bw * 0.5, fc.y + 48.0, bw * clampf(ratio, 0.0, 1.0), 6.0), Color(1.0, 0.78, 0.32) if (reloading or bolting) else Color(0.92, 0.70, 0.30))
 
 	# 4) 换弹圆键（外圈换弹进度弧）
 	var rc := _reload_c()
@@ -485,6 +492,17 @@ func _draw_rifle_icon(c: Control, p: Vector2, sc: float, col: Color) -> void:
 	c.draw_colored_polygon(PackedVector2Array([p + Vector2(-2, 3) * sc, p + Vector2(6, 3) * sc, p + Vector2(8, 15) * sc, p + Vector2(1, 16) * sc]), col.darkened(0.15))
 	c.draw_rect(Rect2(p + Vector2(-10.0, 2.0) * sc, Vector2(5.0, 9.0) * sc), col.darkened(0.2))            # 握把
 	c.draw_rect(Rect2(p + Vector2(-4.0, -10.0) * sc, Vector2(11.0, 5.0) * sc), col.darkened(0.1))          # 瞄具
+
+func _draw_shotgun_icon(c: Control, p: Vector2, sc: float) -> void:
+	# 并排双管木托猎枪剪影（横放，枪口朝右，双管双线 + 木托 + 木握把）
+	var wood := Color(0.56, 0.38, 0.22)
+	c.draw_colored_polygon(PackedVector2Array([p + Vector2(-25, -4) * sc, p + Vector2(-12, -6) * sc, p + Vector2(-12, 5) * sc, p + Vector2(-25, 10) * sc]), wood)
+	c.draw_rect(Rect2(p + Vector2(-13.0, -5.0) * sc, Vector2(13.0, 10.0) * sc), Color(0.36, 0.36, 0.34))
+	c.draw_colored_polygon(PackedVector2Array([p + Vector2(-7, 3) * sc, p + Vector2(0, 3) * sc, p + Vector2(2, 15) * sc, p + Vector2(-4, 16) * sc]), wood.darkened(0.12))
+	c.draw_rect(Rect2(p + Vector2(0.0, -5.0) * sc, Vector2(14.0, 8.0) * sc), wood.lightened(0.08))
+	c.draw_rect(Rect2(p + Vector2(12.0, -5.5) * sc, Vector2(22.0, 3.6) * sc), Color(0.52, 0.52, 0.49))
+	c.draw_rect(Rect2(p + Vector2(12.0, -1.0) * sc, Vector2(22.0, 3.6) * sc), Color(0.42, 0.42, 0.40))
+	c.draw_rect(Rect2(p + Vector2(-2.0, -8.5) * sc, Vector2(3.0, 3.5) * sc), Color(0.78, 0.78, 0.74))
 
 func _draw_pistol_icon(c: Control, p: Vector2, sc: float, col: Color) -> void:
 	c.draw_rect(Rect2(p + Vector2(-15.0, -10.0) * sc, Vector2(30.0, 8.0) * sc), col)                       # 套筒

@@ -148,13 +148,15 @@ func _physics_process(delta: float) -> void:
 		want_crouch = crouched
 		running = (Input.is_key_pressed(KEY_SHIFT) or touch_move.length() > 0.86) and not want_crouch
 
-		# 切枪快捷键（1 柴刀 / 2 步枪 / 3 手枪）、R 换弹
+		# 切枪快捷键（1 柴刀 / 2 步枪 / 3 手枪 / 4 土制猎枪）、R 换弹
 		if _key_just(KEY_1):
 			switch_weapon("machete")
 		if _key_just(KEY_2):
 			switch_weapon("rifle")
 		if _key_just(KEY_3):
 			switch_weapon("pistol")
+		if _key_just(KEY_4):
+			switch_weapon("shotgun")
 		if _key_just(KEY_R):
 			request_reload()
 
