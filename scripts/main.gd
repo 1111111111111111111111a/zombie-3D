@@ -61,6 +61,8 @@ var _sg_t := 0.0
 var slashrange_mode := false  # 柴刀去刀光与命中扇形范围验收（--slashrange）
 var mlock_mode := false       # 近战锁定最近的怪验收（--mlock，真实玩法按住开火路径）
 var survival_mode := false   # 搜刮+回血+背包制作闭环验收（--survival）
+var lootclose_mode := false  # 蹲下翻箱/缠绕绷带动画近景验收（--lootclose）
+var _lc_t := 0.0
 var _survival_core_on := false
 var _survival_loot_on := false
 var _crates: Array = []
@@ -159,6 +161,7 @@ func _ready() -> void:
 	sgdemo_mode = "--sgdemo" in OS.get_cmdline_user_args() or "--sgclose" in OS.get_cmdline_user_args()
 	sgdemo_close = "--sgclose" in OS.get_cmdline_user_args()
 	survival_mode = "--survival" in OS.get_cmdline_user_args()
+	lootclose_mode = "--lootclose" in OS.get_cmdline_user_args()
 	topwalk_mode = "--topwalk" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
@@ -295,6 +298,8 @@ func _ready() -> void:
 		_sfx_pick.volume_db = -6.0
 		add_child(_sfx_pick)
 		_setup_survival()
+	if lootclose_mode:
+		_setup_lootclose()
 	if showcase_mode:
 		hud.visible = false
 		if "--gait" in OS.get_cmdline_user_args():
@@ -1972,6 +1977,8 @@ func _process(delta: float) -> void:
 		_run_mlock(delta)
 	if survival_mode and cam != null and player != null:
 		_run_survival(delta)
+	if lootclose_mode and cam != null and player != null:
+		_run_lootclose_step(delta)
 	if hud != null and player != null and not showcase_mode:
 		hud.prompt = player.gather_prompt
 	if hud != null and player != null and not player.demo_control:
@@ -1990,6 +1997,8 @@ func _process(delta: float) -> void:
 		if _shake > 0.0:
 			_shake = maxf(0.0, _shake - delta * 4.0)
 			cam.h_offset = sin(_time * 61.0) * 0.18 * _shake
+		if lootclose_mode:
+			_run_lootclose_cam(delta)
 			cam.v_offset = sin(_time * 53.0 + 1.3) * 0.16 * _shake
 		else:
 			cam.h_offset = 0.0
@@ -2357,7 +2366,7 @@ func _setup_survival() -> void:
 		hud.cam = cam
 
 	_survival_core_on = survival_mode or not (
-		demo_mode or slashrange_mode or mlock_mode or mobgun_mode or sgdemo_mode
+		demo_mode or lootclose_mode or slashrange_mode or mlock_mode or mobgun_mode or sgdemo_mode
 		or mapdemo_mode or zomdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode
 		or gunpose_mode or topgun_mode or topwalk_mode or topdown_mode
 	)
@@ -2493,7 +2502,7 @@ func _update_survival(delta: float) -> void:
 			hud.flash_button("bandage", 0.3)
 	_g_key_was = g_now
 
-	# 补给箱自动搜刮：距箱 2.15m 内且未在背包/治疗中，持续 1.3s 完成；离开范围进度缓慢回退
+	# 补给箱自动搜刮：距箱 2.15m 内停稳 → 蹲下翻找 1.3s 开盖；走动/离开/背包/治疗时停翻并回退进度
 	var near_c: Node3D = null
 	var best_d := 2.15
 	var can_search := player.hp > 0.0 and not hud.bag_open and not player.is_healing()
@@ -2505,18 +2514,33 @@ func _update_survival(delta: float) -> void:
 			if d < best_d:
 				best_d = d
 				near_c = cr
+	var rummaging := near_c != null and player.speed < 0.65 and not player.gathering and player._swing_t <= 0.0
 	for cr in _crates:
 		if cr == null or not is_instance_valid(cr) or cr.looted:
 			continue
-		if cr == near_c:
+		if cr == near_c and rummaging:
+			if not cr.lid_open:
+				cr.open_lid()
+				_play_surv_sfx("crate", -7.0)
 			cr.set_search_progress(float(cr.search_p) + delta / 1.3)
 		else:
-			cr.set_search_progress(maxf(0.0, float(cr.search_p) - delta * 1.2))
+			cr.set_search_progress(maxf(0.0, float(cr.search_p) - delta * (1.2 if not rummaging else 0.4)))
+	if player.model != null:
+		player.model.loot_active = rummaging and near_c != null and not near_c.looted
+		player.model.loot_target = near_c if rummaging else null
+	if rummaging and near_c != null and not near_c.lid_open:
+		# 开箱前把锁扣正面（-Z 侧）转向玩家，盖子铰链在背侧、往远离玩家方向掀开，不挡手
+		var to_p: Vector3 = player.global_position - near_c.global_position
+		if Vector2(to_p.x, to_p.z).length() > 0.1:
+			near_c.rotation.y = atan2(-to_p.x, -to_p.z)
 	if near_c != null and not near_c.looted:
-		if float(near_c.search_p) >= 1.0:
-			_open_loot_crate(near_c)
+		player.look_at_pos(near_c.global_position)
+		if rummaging:
+			hud.prompt = "正在搜刮补给箱… %d%%（搜刮中）" % int(float(near_c.search_p) * 100.0)
+			if float(near_c.search_p) >= 1.0:
+				_open_loot_crate(near_c)
 		else:
-			hud.prompt = "正在搜刮补给箱… %d%%（留在附近）" % int(float(near_c.search_p) * 100.0)
+			hud.prompt = "停下站稳即可搜刮补给箱"
 
 
 # —— --survival 验收演示驱动：全部走真实 HUD 触控与动作回调路径 ——
@@ -2580,9 +2604,9 @@ func _run_survival(delta: float) -> void:
 		var cp: Vector3 = _crates[0].global_position
 		var to_c: Vector3 = cp - player.global_position
 		to_c.y = 0.0
-		if to_c.length() > 1.45 and not _crates[0].looted:
+		if to_c.length() > 0.94 and not _crates[0].looted:
 			var dir2 := Vector2(to_c.x, to_c.z).normalized()
-			hud._update_joy_vec(hud._joy_c() + dir2 * 44.0)
+			hud._update_joy_vec(hud._joy_c() + dir2 * 50.0)
 		else:
 			hud._update_joy_vec(hud._joy_c())
 	if _sv_once("joy_up", t >= 13.2):
@@ -2624,3 +2648,74 @@ func _spawn_mob_ring(angles: Array, radius: float, chase: bool) -> void:
 		var r := deg_to_rad(float(a_deg))
 		var p: Vector3 = player.global_position + Vector3(sin(r), 0.0, -cos(r)) * radius
 		spawn_zombie("walker", p, chase)
+
+
+func _setup_lootclose() -> void:
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+	player.demo_crouch = false
+	player.global_position = Vector3(0.0, 0.0, 0.0)
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.model.equip_weapon("machete")
+	player.model.set_gun_aim(false)
+	hud.visible = false
+	hud.title_alpha = 0.0
+	for cr in _crates:
+		cr.queue_free()
+	_crates.clear()
+	for z in get_tree().get_nodes_in_group("zombies"):
+		z.queue_free()
+	for r in get_tree().get_nodes_in_group("resources"):
+		if (r as Node3D).global_position.distance_to(player.global_position) < 8.0:
+			r.queue_free()
+	var c: Node3D = _spawn_crate_at(Vector3(0.0, 0.0, -0.88), 4)
+	c.rotation.y = PI   # 锁扣正面朝向玩家（-Z 为箱正面，玩家站在 +Z 侧，转 PI 使正面朝 +Z）
+	_lc_crate = c
+	_lc_t = 0.0
+
+
+var _lc_crate: Node3D = null
+var _lc_mask := {}
+
+
+func _lc_once(k: String, cond: bool) -> bool:
+	if cond and not _lc_mask.has(k):
+		_lc_mask[k] = true
+		return true
+	return false
+
+
+
+func _run_lootclose_step(delta: float) -> void:
+	_lc_t += delta
+	var t := _lc_t
+	if player.model != null:
+		player.model.loot_target = _lc_crate if t < 3.45 else null
+		player.model.loot_active = t >= 0.25 and t < 3.45
+	if _lc_once("open_lid", t >= 0.45):
+		_lc_crate.open_lid()   # 蹲下开盖后双手伸进敞开的箱子里翻找
+	if _lc_once("prep_bandage", t >= 3.9):
+		player.hp = 58.0
+		player.hp_changed.emit(player.hp, Player3D.MAX_HP)
+		player.inv["bandage"] = 3
+	if _lc_once("bandage_start", t >= 4.25):
+		player.start_heal("bandage")
+	if _lc_once("prep_food", t >= 7.5):
+		player.hp = 60.0
+		player.hp_changed.emit(player.hp, Player3D.MAX_HP)
+		player.inv["food"] = 2
+	if _lc_once("food_start", t >= 7.85):
+		player.start_heal("food")
+
+
+func _run_lootclose_cam(_delta: float) -> void:
+	# 前段侧前 3/4 看蹲姿与双手入箱；后段前左 3/4 近看左前臂缠绕与绷带卷
+	if _lc_t < 3.55:
+		cam.global_position = Vector3(1.92, 1.28, -0.42)
+		cam.look_at(Vector3(0.0, 0.50, -0.60), Vector3.UP)
+	else:
+		cam.global_position = Vector3(-1.56, 1.56, -1.26)
+		cam.look_at(Vector3(-0.03, 1.12, -0.22), Vector3.UP)
+	cam.h_offset = 0.0
+	cam.v_offset = 0.0

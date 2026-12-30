@@ -123,6 +123,19 @@ var attack_t := -1.0
 var attack_dur := 0.42
 var attack_mode := "slash"   # slash 战斗挥砍 / chop 横砍树 / mine 竖挖矿
 var chop_loop := false       # 砍树采集循环进行中（由 player3d 每帧设置）：循环间隙保持准备站姿、不回到笔直待机
+var loot_active := false         # 蹲下翻找补给箱（由 main 搜刮状态每帧驱动）
+var loot_target: Node3D = null   # 翻找目标木箱（世界坐标换算手部伸入方向）
+var heal_anim_kind := ""         # 治疗动作："" / "bandage"（低头缠绕左前臂） / "food"（举罐头进食）
+var heal_anim_progress := 0.0    # 治疗读条进度 0..1（缠绕圈数与绷带圈增长跟读条精确同步）
+var _loot_w := 0.0
+var _heal_w := 0.0
+var _loot_t := 0.0
+var _heal_time := 0.0
+var _bandage_roll: Node3D = null
+var _bandage_sleeve: MeshInstance3D = null
+var _food_can: Node3D = null
+var _bandage_strip: MeshInstance3D = null
+var _bandage_anchor: Node3D = null
 var _act_w := 0.0            # 采集动作姿势权重（平滑过渡：待机 0 ↔ 动作 1）
 var hit_t := -1.0
 var stagger_t := -1.0     # v0.18 敌人被踢中后的趔趄后仰计时（秒，>0 时覆盖上肢/腿做踉跄）
@@ -4410,6 +4423,7 @@ func _process(delta: float) -> void:
 	if weapon_kind == "machete" and _switch_dip > 0.001:
 		arm_r.rotation.x -= 0.32 * _switch_dip
 		fore_r.rotation.x -= 0.22 * _switch_dip
+	_apply_surv_action_anims(delta)
 
 	# 接触阴影每帧更新
 	if _shadow != null:
@@ -4421,3 +4435,303 @@ func _process(delta: float) -> void:
 	if kind == "player":
 		_om_hist[1] = _om_hist[0]
 		_om_hist[0] = turn_omega
+
+
+# ———————— 生存动作补充：蹲下翻找补给箱 + 低头缠绕绷带 + 吃罐头（整身快照插值，进出无跳变） ————————
+func _snap_pose() -> Array:
+	var nodes := [root_visual, pelvis, torso, head, arm_l, fore_l, arm_r, fore_r, leg_l, shin_l, foot_l, leg_r, shin_r, foot_r, weapon]
+	var out: Array = []
+	for n in nodes:
+		if n != null:
+			out.append([n, (n as Node3D).position, (n as Node3D).quaternion])
+		else:
+			out.append(null)
+	return out
+
+
+func _blend_snap(a: Array, b: Array, w: float) -> void:
+	var bw := clampf(w, 0.0, 1.0)
+	for i in a.size():
+		if a[i] != null and b[i] != null:
+			var n: Node3D = a[i][0]
+			n.position = (a[i][1] as Vector3).lerp(b[i][1], bw)
+			n.quaternion = (a[i][2] as Quaternion).slerp(b[i][2], bw).normalized()
+
+
+func _ensure_surv_props() -> void:
+	if _bandage_roll == null and weapon != null:
+		# 绷带卷：横握在右手四指与掌心之间（weapon 原点即拳心，Y 轴为握柄轴）
+		_bandage_roll = _node(weapon, Vector3(0.005, 0.042, -0.028))
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.036
+		cyl.bottom_radius = 0.036
+		cyl.height = 0.078
+		cyl.radial_segments = 14
+		var mi := MeshInstance3D.new()
+		mi.mesh = cyl
+		var wm := StandardMaterial3D.new()
+		wm.albedo_color = Color(0.99, 0.96, 0.88)
+		wm.roughness = 0.88
+		mi.material_override = wm
+		_bandage_roll.add_child(mi)
+		# 纸芯孔（略深灰芯，近看像卷起来的绷带卷）
+		var core := CylinderMesh.new()
+		core.top_radius = 0.012
+		core.bottom_radius = 0.012
+		core.height = 0.066
+		core.radial_segments = 10
+		var cmi := MeshInstance3D.new()
+		cmi.mesh = core
+		var cm := StandardMaterial3D.new()
+		cm.albedo_color = Color(0.55, 0.50, 0.42)
+		cm.roughness = 0.9
+		cmi.material_override = cm
+		_bandage_roll.add_child(cmi)
+		_bandage_roll.visible = false
+	if _bandage_sleeve == null and fore_l != null:
+		# 左前臂上逐渐缠满的白色绷带层（半径 0.061 盖过袖口布料，不穿插）
+		_bandage_sleeve = MeshInstance3D.new()
+		var sc := CylinderMesh.new()
+		sc.top_radius = 0.060
+		sc.bottom_radius = 0.063
+		sc.height = 0.15
+		sc.radial_segments = 16
+		_bandage_sleeve.mesh = sc
+		var sm := StandardMaterial3D.new()
+		sm.albedo_color = Color(0.95, 0.96, 0.93)
+		sm.roughness = 0.85
+		_bandage_sleeve.material_override = sm
+		_bandage_sleeve.position = Vector3(0.0, -0.14, 0.0)
+		fore_l.add_child(_bandage_sleeve)
+		_bandage_sleeve.visible = false
+		_bandage_anchor = _node(fore_l, Vector3(0.0, -0.14, 0.0))
+		_bandage_strip = MeshInstance3D.new()
+		var bs_mesh := BoxMesh.new()
+		bs_mesh.size = Vector3(0.030, 1.0, 0.008)
+		_bandage_strip.mesh = bs_mesh
+		_bandage_strip.material_override = sm
+		_bandage_strip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(_bandage_strip)
+		_bandage_strip.visible = false
+	if _food_can == null and fore_l != null:
+		_food_can = _node(fore_l, Vector3(0.0, -0.278, -0.028))
+		var cc := CylinderMesh.new()
+		cc.top_radius = 0.035
+		cc.bottom_radius = 0.035
+		cc.height = 0.074
+		cc.radial_segments = 14
+		var cim := MeshInstance3D.new()
+		cim.mesh = cc
+		var gm := StandardMaterial3D.new()
+		gm.albedo_color = Color(0.86, 0.63, 0.25)
+		gm.metallic = 0.35
+		gm.roughness = 0.5
+		cim.material_override = gm
+		_food_can.add_child(cim)
+		_food_can.visible = false
+
+
+func _apply_surv_action_anims(delta: float) -> void:
+	_ensure_surv_props()
+	if loot_active:
+		_loot_t += delta
+	if heal_anim_kind != "":
+		_heal_time += delta
+	_heal_w = move_toward(_heal_w, 1.0 if (heal_anim_kind != "" and kind == "player") else 0.0, delta / 0.15)
+	_loot_w = move_toward(_loot_w, 1.0 if (loot_active and kind == "player") else 0.0, delta / 0.22)
+	# 先把武器网格恢复到当前武器正常显隐（含左手模型显隐），随后按动作权重收起手里武器
+	_update_weapon_vis()
+	if _bandage_roll != null:
+		_bandage_roll.visible = heal_anim_kind == "bandage" and _heal_w > 0.25
+	if _bandage_sleeve != null:
+		_bandage_sleeve.visible = heal_anim_kind == "bandage" and _heal_w > 0.25
+		var grow := 0.25 + 0.75 * clampf(heal_anim_progress, 0.0, 1.0)
+		_bandage_sleeve.scale = Vector3(1.0, grow, 1.0)
+	if _bandage_strip != null:
+		_bandage_strip.visible = _bandage_sleeve.visible and _bandage_roll.visible and _bandage_roll.global_position.distance_to(_bandage_anchor.global_position) < 0.42
+	if _food_can != null:
+		_food_can.visible = heal_anim_kind == "food" and _heal_w > 0.25
+
+	if _loot_w <= 0.0005 and _heal_w <= 0.0005:
+		return
+
+	# 做动作时把刀/枪网格收起来腾出双手（不藏 weapon 节点本身，否则挂在它上面的右手拳也会消失）
+	for wn in [machete_node, rifle_node, pistol_node, shotgun_node]:
+		if wn != null:
+			wn.visible = false
+	for pm in _left_palm_meshes:
+		if is_instance_valid(pm):
+			(pm as Node3D).visible = true
+
+	var before := _snap_pose()
+	if _loot_w >= _heal_w and _loot_w > 0.0005:
+		_pose_loot_rummage()
+		_blend_snap(before, _snap_pose(), _loot_w)
+	elif _heal_w > 0.0005:
+		if heal_anim_kind == "bandage":
+			_pose_bandage_wrap()
+		else:
+			_pose_eat_food()
+		_blend_snap(before, _snap_pose(), _heal_w)
+	if _bandage_strip != null and _bandage_strip.visible and _bandage_anchor != null and _bandage_roll != null:
+		var a_p := to_local(_bandage_anchor.global_position)
+		var b_p := to_local(_bandage_roll.global_position)
+		var seg := b_p - a_p
+		if seg.length() > 0.02:
+			_bandage_strip.position = (a_p + b_p) * 0.5
+			_bandage_strip.scale = Vector3(1.0, seg.length(), 1.0)
+			_bandage_strip.quaternion = Quaternion(Vector3.UP, seg.normalized())
+
+func _pose_loot_rummage() -> void:
+	# 深蹲俯身扑在箱口上（臀部不前坐太后，方便双手探进箱内），双脚踩实，低头盯着箱内
+	var q_id := Quaternion.IDENTITY
+	root_visual.rotation = Vector3.ZERO
+	var ph := fposmod(_loot_t / 0.68, 1.0)
+
+	# 先在模型空间计算箱子内部位置（无目标时取正前方默认点），按距离决定躯干前倾深度
+	var c_m := Vector3(0.0, 0.46, -0.86)
+	var have_c := loot_target != null and is_instance_valid(loot_target)
+	if have_c:
+		c_m = to_local(loot_target.global_position + Vector3(0.0, 0.46, 0.0))
+	var flat_d := Vector2(c_m.x, c_m.z).length()
+	var lean_amt := lerpf(1.04, 1.22, clampf((flat_d - 0.70) / 0.85, 0.0, 1.0))
+
+	_place_hips(q_id, 0.40, -0.10)
+	_ik_leg_pair(Vector3(-0.19, 0.048, -0.14), Vector3(0.19, 0.048, 0.00), q_id)
+	pelvis.rotation = Vector3(0.0, 0.0, 0.0)
+	if foot_l != null:
+		foot_l.rotation = Vector3.ZERO
+	if foot_r != null:
+		foot_r.rotation = Vector3.ZERO
+
+	var twist := sin(ph * TAU + 0.9) * 0.10
+	torso.rotation = Vector3(-lean_amt + sin(ph * TAU) * 0.04, twist, sin(ph * TAU * 2.0) * 0.02)
+	head.rotation = Vector3(-0.22 + sin(ph * TAU * 2.0) * 0.04, sin(_loot_t * 3.2) * 0.16, sin(_loot_t * 2.1) * 0.04)
+
+	# 手部目标直接在模型空间（箱子内部）计算，再转到 torso 局部给两骨 IK
+	var torso_org := root_visual.position + Vector3(0.0, 1.0, 0.0)
+	var tb := Basis.from_euler(torso.rotation)
+	var dir_xz := Vector3(c_m.x, 0.0, c_m.z)
+	if dir_xz.length() < 0.01:
+		dir_xz = Vector3(0, 0, -1)
+	else:
+		dir_xz = dir_xz.normalized()
+	var perp := Vector3(-dir_xz.z, 0.0, dir_xz.x)
+
+	var base_l := c_m + perp * 0.12 - dir_xz * 0.03
+	var base_r := c_m - perp * 0.12 - dir_xz * 0.03
+	var off_l := _loot_dig_off_m(ph)
+	var off_r := _loot_dig_off_m(fposmod(ph + 0.5, 1.0))
+	# 若箱距偏远，整体手点略收向身前可达范围，再由臂展截断保护
+	var l_model := _reach_clamp(base_l + off_l, _shoulder_model_pos(true, tb, torso_org), 0.54)
+	var r_model := _reach_clamp(base_r + off_r, _shoulder_model_pos(false, tb, torso_org), 0.54)
+	if have_c and absf(dir_xz.x) < 0.35:
+		l_model.x = minf(l_model.x, -0.05)
+		r_model.x = maxf(r_model.x, 0.05)
+
+	var lt := tb.inverse() * (l_model - torso_org)
+	var rt := tb.inverse() * (r_model - torso_org)
+	# _reach_clamp 的阈值按模型空间距离对肩，转成 torso 局部后距离不变（刚体变换），直接解 IK
+	var rl := _twohand_ik(arm_l.position, lt, -1.0)
+	arm_l.basis = rl[0] as Basis
+	fore_l.rotation = Vector3(float(rl[1]), 0.0, 0.0)
+	var rr := _twohand_ik(arm_r.position, rt, 1.0)
+	arm_r.basis = rr[0] as Basis
+	fore_r.rotation = Vector3(float(rr[1]), 0.0, 0.0)
+	weapon.rotation = Vector3.ZERO
+
+
+func _shoulder_model_pos(is_left: bool, tb: Basis, torso_org: Vector3) -> Vector3:
+	var p := arm_l.position if is_left else arm_r.position
+	return torso_org + tb * p
+
+
+func _loot_dig_off_m(u: float) -> Vector3:
+	var dip := maxf(0.0, sin(u * TAU))          # 往箱底插深
+	var lift := maxf(0.0, -sin(u * TAU))        # 提出一点翻看再放下
+	return Vector3(sin(u * TAU * 2.0) * 0.045, -0.17 * dip + 0.11 * lift, 0.0)
+
+
+func _loot_dig_off(u: float, side: float) -> Vector3:
+	var dip := maxf(0.0, sin(u * TAU))          # 0→1→0 往箱底伸
+	var lift := maxf(0.0, -sin(u * TAU))        # 往怀里提一把再松手翻找
+	return Vector3(sin(u * TAU * 2.0) * 0.055 * side, -0.11 * dip + 0.08 * lift, -0.05 * dip + 0.07 * lift)
+
+
+func _reach_clamp(t: Vector3, sh: Vector3, max_len: float) -> Vector3:
+	var v := t - sh
+	if v.length() > max_len:
+		return sh + v.normalized() * max_len
+	if v.length() < 0.18:
+		return sh + v.normalized() * 0.18
+	return t
+
+
+func _pose_bandage_wrap() -> void:
+	# 站立略屈膝沉重心，左前臂端在身前当伤臂，低头盯着伤口，右手持绷带卷绕左前臂一圈圈缠
+	var q_id := Quaternion.IDENTITY
+	root_visual.rotation = Vector3.ZERO
+	_place_hips(q_id, 0.86, 0.03)
+	_ik_leg_pair(Vector3(-0.15, 0.048, -0.06), Vector3(0.16, 0.048, 0.06), q_id)
+	pelvis.rotation = Vector3.ZERO
+	if foot_l != null:
+		foot_l.rotation = Vector3.ZERO
+	if foot_r != null:
+		foot_r.rotation = Vector3.ZERO
+
+	var prog := clampf(heal_anim_progress, 0.0, 1.0)
+	var a := prog * TAU * 3.4    # 读条全程正好缠约 3.4 圈，进度快圈数也快
+
+	# 左臂前臂伸在身前略偏中线（掌心略朝上）
+	var l_target := Vector3(-0.06, 0.14, -0.38)
+	var rl := _twohand_ik(arm_l.position, l_target, -1.0)
+	arm_l.basis = rl[0] as Basis
+	fore_l.rotation = Vector3(float(rl[1]), 0.0, 0.0)
+
+	# 用实际解出的左肘→左腕骨骼轴定位缠绕中心，保证手与绷带卷精确绕着前臂转
+	var el_l: Vector3 = arm_l.position + (arm_l.basis * Vector3(0.0, -1.0, 0.0)) * 0.27
+	var lt_basis: Basis = arm_l.basis * Basis(Vector3(1.0, 0.0, 0.0), fore_l.rotation.x)
+	var wr_l: Vector3 = el_l + (lt_basis * Vector3(0.0, -1.0, 0.0)) * 0.262
+	var wc := el_l.lerp(wr_l, 0.68)
+	var ax := (wr_l - el_l).normalized()
+	var e1 := ax.cross(Vector3(0.0, 0.0, 1.0))
+	if e1.length() < 0.01:
+		e1 = ax.cross(Vector3(1.0, 0.0, 0.0))
+	e1 = e1.normalized()
+	var e2 := ax.cross(e1).normalized()
+	# 前 82% 绕臂打圈缠绷带，最后 18% 收拢打结压紧
+	var knot := smoothstep(0.80, 0.96, prog)
+	var r_orb := lerpf(0.122, 0.066, knot)
+	var r_target := wc + (e1 * cos(a) + e2 * sin(a)) * r_orb + ax * (sin(a * 0.5) * 0.012)
+	var rr := _twohand_ik(arm_r.position, r_target, 1.0)
+	arm_r.basis = rr[0] as Basis
+	fore_r.rotation = Vector3(float(rr[1]), 0.0, 0.0)
+	weapon.rotation = Vector3.ZERO
+
+	torso.rotation = Vector3(-0.20, 0.05 + sin(a) * 0.045, 0.03)
+	head.rotation = Vector3(-0.66, -0.06, 0.04)
+
+
+func _pose_eat_food() -> void:
+	var q_id := Quaternion.IDENTITY
+	root_visual.rotation = Vector3.ZERO
+	_place_hips(q_id, 0.88, 0.02)
+	_ik_leg_pair(Vector3(-0.15, 0.048, -0.05), Vector3(0.16, 0.048, 0.06), q_id)
+	pelvis.rotation = Vector3.ZERO
+	if foot_l != null:
+		foot_l.rotation = Vector3.ZERO
+	if foot_r != null:
+		foot_r.rotation = Vector3.ZERO
+	# 左手举罐头往嘴边送，右手托罐头侧面辅助，头微低就口咬
+	var bite := pow(0.5 + 0.5 * sin(_heal_time * TAU * 2.8), 1.6)
+	var l_t := Vector3(-0.07, lerpf(0.27, 0.52, bite), lerpf(-0.33, -0.25, bite))
+	var r_t := l_t + Vector3(0.10, -0.03, 0.02)
+	var rl := _twohand_ik(arm_l.position, l_t, -1.0)
+	arm_l.basis = rl[0] as Basis
+	fore_l.rotation = Vector3(float(rl[1]), 0.0, 0.0)
+	var rr := _twohand_ik(arm_r.position, r_t, 1.0)
+	arm_r.basis = rr[0] as Basis
+	fore_r.rotation = Vector3(float(rr[1]), 0.0, 0.0)
+	weapon.rotation = Vector3.ZERO
+	torso.rotation = Vector3(-0.10 - 0.03 * bite, 0.0, 0.0)
+	head.rotation = Vector3(-0.12 + 0.10 * bite, 0.04, 0.0)

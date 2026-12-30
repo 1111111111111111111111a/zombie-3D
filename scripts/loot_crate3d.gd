@@ -2,6 +2,7 @@ extends Node3D
 ## 补给木箱：未搜刮时有琥珀地面脉冲圈 + 顶部浮动菱形信标；走近持续搜刮 1.3s 后开盖、信标与光圈消失。
 
 var looted := false
+var lid_open := false
 var search_p := 0.0
 var lid: Node3D
 var _beacon: MeshInstance3D
@@ -102,13 +103,27 @@ func _process(delta: float) -> void:
 		_ring_mat.albedo_color.a = 0.40 + 0.38 * pulse + 0.22 * search_p
 		var sc := 1.0 + 0.06 * pulse
 		_ring.scale = Vector3(sc, 0.06, sc)
-	# 搜刮进行中盖子轻微颤动
-	if lid != null:
-		lid.rotation.x = 0.0 if search_p <= 0.01 else (0.04 + 0.025 * sin(_t * 34.0)) * search_p
+	# 开盖后保持敞开；未开盖前只有极轻微松扣晃动
+	if lid != null and not lid_open:
+		lid.rotation.x = 0.0 if search_p <= 0.01 else (0.025 + 0.015 * sin(_t * 28.0)) * minf(search_p * 3.0, 1.0)
+	if _ring_mat != null and search_p > 0.01:
+		_ring_mat.albedo_color = _ring_mat.albedo_color.lerp(Color(0.45, 1.0, 0.52, 0.85), clampf(search_p, 0.0, 1.0))
 
 
 func set_search_progress(p: float) -> void:
 	search_p = clampf(p, 0.0, 1.0)
+
+
+func open_lid() -> void:
+	if lid_open:
+		return
+	lid_open = true
+	if _beacon != null:
+		_beacon.visible = false
+	if lid != null:
+		var tw := create_tween()
+		tw.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		tw.tween_property(lid, "rotation:x", 1.85, 0.32)
 
 
 func open_up() -> void:
@@ -116,11 +131,12 @@ func open_up() -> void:
 		return
 	looted = true
 	search_p = 1.0
+	lid_open = true
 	if _beacon != null:
 		_beacon.visible = false
 	if _ring != null:
 		_ring.visible = false
-	if lid != null:
+	if lid != null and lid.rotation.x < 1.5:
 		var tw := create_tween()
 		tw.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 		tw.tween_property(lid, "rotation:x", 1.85, 0.46)
