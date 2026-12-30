@@ -801,7 +801,21 @@ func _build_player(p: Dictionary) -> void:
 	# ———————— 头（v0.16 重做：FaceMesh 四边面网格 —— 先颅骨块面，再眼眶 3 圈 / 嘴 4 圈环线，一级 CC 细分）————————
 	head = _node(torso, Vector3(0.0, 0.605, 0.0))
 	var fh: Dictionary = FaceMesh.build_head()
-	_smooth(head, fh["skin"], p["skin"], Vector3.ZERO, 0.85)
+	# v0.42 头骨皮肤：改用带「肤色分层」的空间着色器（眼窝压暗 / 脸颊血色 / 唇红 / 胡茬青灰 / 肤色噪声）
+	# 只在玩家（主角）上用；丧尸仍有自己的腐烂斑驳着色器路径。
+	if kind == "player":
+		_face_skin_shader = _face_skin_shader if _face_skin_shader != null else load(FACE_SKIN_SHADER_PATH)
+		var head_mi := MeshInstance3D.new()
+		head_mi.mesh = fh["skin"]
+		var hsm := ShaderMaterial.new()
+		hsm.shader = _face_skin_shader
+		hsm.set_shader_parameter("base_color", p["skin"])
+		hsm.set_shader_parameter("roughness_v", 0.84)
+		hsm.set_shader_parameter("mottle", 1.0)
+		head_mi.material_override = hsm
+		head.add_child(head_mi)
+	else:
+		_smooth(head, fh["skin"], p["skin"], Vector3.ZERO, 0.85)
 	_smooth(head, fh["mouth"], p["mouth"], Vector3.ZERO, 0.9)
 	if not OS.get_cmdline_user_args().has("--bald"):
 		_build_hair(head, p)
@@ -810,9 +824,10 @@ func _build_player(p: Dictionary) -> void:
 	_smooth(head, ModelKit.ellipsoid(0.017, 0.042, 0.026, Vector3.ZERO, 6, 12), p["skin"], Vector3(0.122, 0.184, 0.006))
 	_smooth(head, ModelKit.ellipsoid(0.008, 0.024, 0.013, Vector3.ZERO, 4, 8), p["skin_shade"], Vector3(-0.133, 0.184, 0.002))
 	_smooth(head, ModelKit.ellipsoid(0.008, 0.024, 0.013, Vector3.ZERO, 4, 8), p["skin_shade"], Vector3(0.133, 0.184, 0.002))
-	# 眉毛（棕色细眉，贴在眉弓上）
-	_cbox(head, Vector3(0.050, 0.0082, 0.011), Vector3(-0.043, 0.2185, -0.1075), p["brow"], 0.004, 0.0, 0.9, Vector3(0.0, 0.0, 0.09))
-	_cbox(head, Vector3(0.050, 0.0082, 0.011), Vector3(0.043, 0.2185, -0.1075), p["brow"], 0.004, 0.0, 0.9, Vector3(0.0, 0.0, -0.09))
+	# 眉毛（v0.42 重做：沿眉弓的弧形渐细眉，不再是两块斜方盒）+ 上眼睑睫毛线
+	_build_brows(head, p)
+	if kind == "player":
+		_build_lash_lines(head, p)
 	# 眼球坐在眼窝里（眼睑环线盖住眼圈）：哑光眼白 + 大棕虹膜 + 瞳孔 + 一点高光
 	for sx in [-1.0, 1.0]:
 		_smooth(head, ModelKit.ellipsoid(0.0160, 0.0115, 0.0110, Vector3.ZERO, 8, 14), p["eye_white"], Vector3(0.0512 * sx, 0.1935, -0.0875), 0.95)
@@ -1029,6 +1044,138 @@ func _build_player(p: Dictionary) -> void:
 	# 默认穿上「内衬短袖 + 多袋工装背心」蒙皮套装（穿背心即脱掉原夹克，内衬盖住夹克躯干/袖子/领口）。
 	# 资源缺失或非蒙皮件时 attach_garment 只 push_warning 并返回 null，不影响角色本体。
 	skin_rig.attach_garment("res://assets/models/utility_vest_v035.glb")
+	# v0.42 主角精细化细节件（左手四指 / 鞋带鞋底齿踝带 / 裤膝补丁与工装袋 / 背包织带扣）
+	_build_player_details(p)
+
+
+## v0.42 主角细节件：只加不改——不动任何关节节点、不碰动作系统，全部是挂在既有节点下的静态装饰网格。
+func _build_player_details(p: Dictionary) -> void:
+	# ① 左手四指（原来只有手掌 + 拇指两个椭球）：自然微屈，指尖略向掌心侧（+X）收拢
+	var fz := [-0.040, -0.016, 0.008, 0.030]
+	var fr := [0.0104, 0.0112, 0.0106, 0.0094]
+	for fi in 4:
+		var bz: float = fz[fi]
+		var rad: float = fr[fi]
+		var ln_k: float = 1.0 - 0.10 * absf(float(fi) - 1.4)   # 中指最长、小指最短
+		var p0 := Vector3(0.002, -0.306, bz)
+		var p1 := Vector3(0.012, -0.306 - 0.042 * ln_k, bz - 0.004)
+		var p2 := Vector3(0.026, -0.306 - 0.070 * ln_k, bz - 0.002)
+		_lp_finger(p0, p1, rad, rad * 0.93, p["skin"])
+		_lp_finger(p1, p2, rad * 0.93, rad * 0.80, p["skin"])
+	# ② 靴子：鞋带交叉条 + 鞋底齿 + 踝部皮带扣 + 后跟提环（左右各一套）
+	for side in [-1, 1]:
+		var shin: Node3D = shin_l if side < 0 else shin_r
+		var foot: Node3D = foot_l if side < 0 else foot_r
+		var leg: Node3D = leg_l if side < 0 else leg_r
+		if shin == null or foot == null or leg == null:
+			continue
+		# 鞋带（靴筒前脸三道交叉）
+		for li in 3:
+			var ly: float = -0.196 - 0.019 * li
+			_cbox(shin, Vector3(0.058, 0.0075, 0.0085), Vector3(-0.012, ly, -0.0905), p["wrap"], 0.003, 0.0, 0.9, Vector3(0.0, 0.0, 0.42))
+			_cbox(shin, Vector3(0.058, 0.0075, 0.0085), Vector3(0.012, ly, -0.0905), p["wrap"], 0.003, 0.0, 0.9, Vector3(0.0, 0.0, -0.42))
+		# 靴筒踝带 + 外侧小扣
+		_smooth(shin, ModelKit.loft([
+			Vector4(0.0, 0.0, -0.238, -0.006),
+			Vector4(0.085, 0.093, -0.246, -0.006),
+			Vector4(0.089, 0.097, -0.256, -0.006),
+			Vector4(0.089, 0.097, -0.270, -0.006),
+			Vector4(0.084, 0.092, -0.278, -0.006),
+			Vector4(0.0, 0.0, -0.288, -0.006),
+		], 14), p["belt"])
+		_cbox(shin, Vector3(0.014, 0.036, 0.030), Vector3(0.090 * side, -0.263, -0.006), p["metal"], 0.004, 0.5, 0.45)
+		# 后跟提环
+		_cbox(shin, Vector3(0.030, 0.038, 0.012), Vector3(0.0, -0.203, 0.090), p["boots_light"], 0.004)
+		# 鞋底齿（前掌 3 条 + 中掌 1 条 + 后跟 1 条）
+		var lugs := [[-0.170, 0.100], [-0.128, 0.126], [-0.080, 0.132], [-0.024, 0.128], [0.036, 0.104]]
+		for lg in lugs:
+			_cbox(foot, Vector3(float(lg[1]), 0.011, 0.030), Vector3(0.0, -0.100, float(lg[0])), p["sole"], 0.003)
+		# ③ 裤子：膝盖耐磨补丁 + 大腿外侧工装袋（带袋盖）
+		_smooth(leg, ModelKit.ellipsoid(0.078, 0.066, 0.0130, Vector3.ZERO, 6, 12), p["pants_dark"], Vector3(0.0, -0.398, -0.104))
+		_cbox(leg, Vector3(0.024, 0.112, 0.086), Vector3(0.112 * side, -0.215, -0.012), p["pants_dark"], 0.010)
+		_cbox(leg, Vector3(0.028, 0.030, 0.094), Vector3(0.113 * side, -0.166, -0.012), p["pants"], 0.008)
+	# ④ 腰带绊（一圈四个方向）
+	for lx in [-0.090, 0.090]:
+		var lz: float = -0.168 if lx != 0.0 else 0.0
+		_cbox(torso, Vector3(0.022, 0.064, 0.014), Vector3(lx, 0.042, -0.170), p["pants_dark"], 0.004)
+		_cbox(torso, Vector3(0.022, 0.064, 0.014), Vector3(lx, 0.042, 0.172), p["pants_dark"], 0.004)
+	_cbox(torso, Vector3(0.014, 0.064, 0.022), Vector3(-0.212, 0.042, 0.0), p["pants_dark"], 0.004)
+	_cbox(torso, Vector3(0.014, 0.064, 0.022), Vector3(0.212, 0.042, 0.0), p["pants_dark"], 0.004)
+	# ⑤ 背包：侧面袋盖、后背横向皮带 + 金属扣、顶盖扣带、水壶盖环
+	for side in [-1, 1]:
+		_cbox(torso, Vector3(0.060, 0.034, 0.128), Vector3(0.186 * side, 0.292, 0.19), p["pack"], 0.014)
+		_cbox(torso, Vector3(0.030, 0.030, 0.040), Vector3(0.186 * side, 0.262, 0.112), p["metal"], 0.006, 0.5, 0.5)
+	_cbox(torso, Vector3(0.300, 0.038, 0.012), Vector3(0.0, 0.332, 0.284), p["pack_dark"], 0.004)
+	_cbox(torso, Vector3(0.044, 0.050, 0.016), Vector3(0.0, 0.332, 0.290), p["metal"], 0.006, 0.5, 0.45)
+	_cbox(torso, Vector3(0.030, 0.070, 0.016), Vector3(-0.090, 0.512, 0.290), p["pack_dark"], 0.006)
+	_cbox(torso, Vector3(0.030, 0.070, 0.016), Vector3(0.090, 0.512, 0.290), p["pack_dark"], 0.006)
+	_cbox(torso, Vector3(0.046, 0.022, 0.020), Vector3(-0.090, 0.482, 0.296), p["metal"], 0.005, 0.5, 0.45)
+	_cbox(torso, Vector3(0.046, 0.022, 0.020), Vector3(0.090, 0.482, 0.296), p["metal"], 0.005, 0.5, 0.45)
+	# 水壶盖 + 绑扎带
+	_cbox(torso, Vector3(0.040, 0.086, 0.040), Vector3(0.240, 0.130, 0.205), p["pack_dark"], 0.012)
+	_cbox(torso, Vector3(0.050, 0.014, 0.050), Vector3(0.240, 0.210, 0.205), p["wrap"], 0.005)
+	# ⑥ 下颚/颏下：锁骨两条（衣领上方露出一点胸锁乳突肌筋线）
+	for side in [-1, 1]:
+		_smooth(torso, ModelKit.bone(0.012, 0.009, 0.105, 8), p["skin_shade"], Vector3(0.052 * side, 0.582, -0.030), 0.86, 0.0, Vector3(0.42, 0.0, 0.30 * side))
+
+
+## 左手手指骨段（挂到 fore_l，并登记进 _left_palm_meshes 以便拿双持枪时自动隐藏）
+func _lp_finger(p0: Vector3, p1: Vector3, r0: float, r1: float, col: Color) -> void:
+	var d := p1 - p0
+	var ln := d.length()
+	if ln < 0.001:
+		return
+	var mi := _smooth(fore_l, ModelKit.bone(r0, r1, ln, 7), col, (p0 + p1) * 0.5, 0.88)
+	mi.basis = Basis(Quaternion(Vector3(0, 1, 0), d / ln))
+	_left_palm_meshes.append(mi)
+
+
+## v0.42 眉毛：沿解析眉弓曲线的 13 段渐细椭球弧（内粗外细、带眉峰弧度、贴着雕刻后的眉骨表面），替掉原来的两块斜方盒
+func _build_brows(head: Node3D, p: Dictionary) -> void:
+	var n := 19
+	var x0 := 0.0180
+	var x1 := 0.0890
+	for sx in [-1.0, 1.0]:
+		for i in n:
+			var t: float = float(i) / float(n - 1)
+			var x: float = lerpf(x0, x1, t)
+			var y: float = _brow_y(t)
+			var dt: float = 0.01
+			var y_a: float = _brow_y(maxf(t - dt, 0.0))
+			var y_b: float = _brow_y(minf(t + dt, 1.0))
+			var slope: float = (y_b - y_a) / ((minf(t + dt, 1.0) - maxf(t - dt, 0.0)) * (x1 - x0))
+			var ang: float = atan2(slope, 1.0) * sx
+			# 贴脸面：椭圆截面 + 眉骨雕刻凸起（与 FaceMesh._sculpt 的眉弓项同一口径）
+			var q: float = clampf(x / 0.126, -0.999, 0.999)
+			var zf: float = -0.012 - 0.098 * sqrt(1.0 - q * q)
+			var wy: float = exp(-pow((y - 0.2215) / 0.0085, 2.0))
+			var wx: float = smoothstep(0.002, 0.020, x) * (1.0 - smoothstep(0.070, 0.100, x))
+			var z: float = zf - 0.0050 * wy * wx - 0.0016
+			# 半高：内端 4.2mm → 眉峰前 5.2mm → 眉尾收成 1.3mm
+			var hh: float = lerpf(0.0041, 0.0053, smoothstep(0.0, 0.32, t)) * (1.0 - 0.76 * smoothstep(0.45, 1.0, t))
+			_smooth(head, ModelKit.ellipsoid(0.0058, hh, 0.0054, Vector3.ZERO, 5, 10), p["brow"],
+				Vector3(x * sx, y, z), 0.94, 0.0, Vector3(0.0, 0.0, ang))
+
+
+static func _brow_y(t: float) -> float:
+	return 0.2150 + 0.0073 * sin(PI * pow(t, 0.78)) - 0.0024 * t * t
+
+
+## v0.42 上眼睑睫毛线：沿上睑缘的 5 段细黑弧（比眼白靠前一点，勾出眼裂上沿），只给主角用
+func _build_lash_lines(head: Node3D, p: Dictionary) -> void:
+	var col := Color(0.115, 0.078, 0.058)
+	for sx in [-1.0, 1.0]:
+		var cx: float = 0.0512 * sx
+		for k in 5:
+			var u: float = -0.0162 + 0.0081 * k
+			var t: float = clampf(u / 0.0192, -0.999, 0.999)
+			var c: float = sqrt(1.0 - t * t)
+			var yy: float = 0.1935 + 0.0114 * c - 0.0008
+			var slope: float = -0.0114 * (u / (0.0192 * 0.0192)) / maxf(c, 0.25)
+			var ang: float = atan(slope)
+			var zz: float = -0.0972 - 0.0014 * c
+			_smooth(head, ModelKit.ellipsoid(0.0044, 0.0019, 0.0030, Vector3.ZERO, 4, 8), col,
+				Vector3(cx + u, yy, zz), 0.95, 0.0, Vector3(0.0, 0.0, ang))
 
 
 # —————————————————— v0.17 头发（发旋 → 大块体积 → 发束/发片交错 → 小发梢参差）——————————————————
@@ -1242,7 +1389,7 @@ func _palette(k: String) -> Dictionary:
 			"grip": Color(0.24, 0.16, 0.10), "blade": Color(0.80, 0.82, 0.86),
 			"eye": Color(0.07, 0.06, 0.05), "eye_white": Color(0.79, 0.74, 0.66), "iris": Color(0.33, 0.22, 0.13),
 			"brow": Color(0.24, 0.17, 0.12), "lip": Color(0.80, 0.60, 0.49), "lip_light": Color(0.83, 0.64, 0.52),
-			"mouth": Color(0.52, 0.34, 0.28), "blood": Color(0.30, 0.06, 0.05),
+			"mouth": Color(0.25, 0.135, 0.115), "blood": Color(0.30, 0.06, 0.05),
 		}
 	if k == "brute":
 		return {
@@ -3563,6 +3710,8 @@ func _fseg(parent: Node3D, p0: Vector3, p1: Vector3, r0: float, r1: float, col: 
 
 
 const DECAY_SHADER_PATH := "res://shaders/decay_mottle.gdshader"
+const FACE_SKIN_SHADER_PATH := "res://shaders/skin_face.gdshader"
+var _face_skin_shader: Shader
 var _decay_shader: Shader
 var _decay_idx := 0
 var _fine_mottle := false   # v0.41：头部/手部等小件把腐斑调细调淡，避免脸上一块块大黑斑
