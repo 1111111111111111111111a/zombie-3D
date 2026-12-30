@@ -39,6 +39,10 @@ var _topcrouch_t := 0.0
 var topslash_mode := false    # v0.17 俯视角挥砍演示（--topslash）：正式镜头 + HUD，原地朝左前下方连挥 3 刀，看战斗挥砍的动作与刀光
 var _topslash_t := 0.0
 var _topslash_swung := 0
+var topwalk_mode := false   # 俯视角丧尸行走/追人演示（--topwalk，正式镜头+HUD）
+var _topwalk_t := 0.0
+var _topwalk_stage := 0
+var _tw_z: Zombie3D = null
 var zomwalk_mode := false   # 丧尸行走展示（--zomwalk）
 var _zwalk_t := 0.0
 var zomidle_mode := false   # 怪物待机姿态近景（--zomidle）
@@ -94,6 +98,7 @@ func _ready() -> void:
 	mapdemo_mode = "--mapdemo" in OS.get_cmdline_user_args()
 	zomidle_mode = "--zomidle" in OS.get_cmdline_user_args()
 	zomwalk_mode = "--zomwalk" in OS.get_cmdline_user_args()
+	topwalk_mode = "--topwalk" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
 	_build_grass()
@@ -103,6 +108,13 @@ func _ready() -> void:
 	if topkick_mode:
 		# 沿土路往西 4.6m 处放一只普通游荡丧尸（不强制追击，玩家跑过去它才察觉）
 		_topkick_z = spawn_zombie("walker", Vector3(-4.49, 0.0, -1.01), false)
+	if topwalk_mode:
+		player.demo_control = true
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+		_tw_z = spawn_zombie("walker", Vector3(0.6, 0.0, -4.4), false)
+		_tw_z.aggro_range = 0.0     # 先当没发现玩家：原地闲逛（拖步走）；4.5s 后再“发现”开始追人
+		_tw_z.home = Vector3(0.6, 0.0, -4.4)
 	if mapdemo_mode:
 		player.demo_control = true
 		player.demo_move = Vector3.ZERO
@@ -959,7 +971,7 @@ func _run_zomwalk(delta: float) -> void:
 	# 走位放在空地中央（x 2.4~7.6, z -2.0~3.2），镜头绕行半径内没有树/石挡镜
 	var center := Vector3(5.0, 0.0, 0.6)
 	var radius := 2.6
-	var spd := (0.34 if not chase else 0.52) if brute_on else (0.38 if not chase else 0.58)
+	var spd := (0.218 if not chase else 0.519) if brute_on else (0.308 if not chase else 0.731)   # 线速度与游戏内一致（0.57/1.35、0.80/1.9 m/s ÷ 半径）
 	var ang := -0.9 + lt * spd
 	z.global_position = center + Vector3(sin(ang) * radius, 0.0, cos(ang) * radius)
 	z.rotation.y = PI * 0.5 - ang
@@ -1130,6 +1142,34 @@ func _run_topslash(delta: float) -> void:
 
 # 俯视角踢击演示（v0.18，--topkick）：正式镜头 + HUD
 # 站 0.5s → 朝丧尸起跑 → 贴近到 1.85m 按 K 踢击（跑上去蹬在它身上）→ 后空翻往后退两步 → 站定看丧尸趔趄退两步
+# 俯视角丧尸行走/追人演示（v0.23，--topwalk）：正式游戏镜头 + HUD，玩家站着不动
+# 0–4.5s 走尸闲逛（拖步）→ 4.5–11s 发现玩家开始追（冲向镜头）→ 11s 换冲撞者：11–15.5s 闲逛 → 15.5–23s 追人
+func _run_topwalk(delta: float) -> void:
+	_topwalk_t += delta
+	var t := _topwalk_t
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	if _topwalk_stage == 0 and t >= 4.5:
+		_topwalk_stage = 1
+		if _tw_z != null:
+			_tw_z.aggro_range = 12.0
+			_tw_z.state = "chase"
+	elif _topwalk_stage == 1 and t >= 11.0:
+		_topwalk_stage = 2
+		if _tw_z != null:
+			_tw_z.queue_free()
+			_tw_z = null
+		_tw_z = spawn_zombie("brute", Vector3(0.6, 0.0, -4.6), false)
+		_tw_z.aggro_range = 0.0
+		_tw_z.home = Vector3(0.6, 0.0, -4.6)
+	elif _topwalk_stage == 2 and t >= 15.5:
+		_topwalk_stage = 3
+		if _tw_z != null:
+			_tw_z.aggro_range = 14.0
+			_tw_z.state = "chase"
+
+
 func _run_topkick(delta: float) -> void:
 	_topkick_t += delta
 	player.demo_control = true
@@ -1358,6 +1398,8 @@ func _process(delta: float) -> void:
 		_run_topslash(delta)
 	if topkick_mode and cam != null and player != null:
 		_run_topkick(delta)
+	if topwalk_mode and cam != null and player != null:
+		_run_topwalk(delta)
 	if hud != null and player != null and not showcase_mode:
 		hud.prompt = player.gather_prompt
 	if cam != null and player != null:

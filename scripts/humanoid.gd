@@ -79,6 +79,7 @@ var _z_move := 0.0
 var _z_stutter_t := 0.0
 var _z_stutter_cd := 3.0
 var chase_target := 0.0    # 追人权重（Zombie3D 每帧写：闲逛 0 / 追击 1）
+var ground_speed := 0.0    # 当前实际水平移速（Zombie3D 每帧写）：用来把步频对到移速上，脚不打滑
 var _z_chase := 0.0
 var _rng := RandomNumberGenerator.new()
 
@@ -2198,14 +2199,23 @@ func _process(delta: float) -> void:
 		if _z_stutter_t > 0.0:
 			_z_stutter_t -= delta
 			adv = 0.0
-		var cad := (3.1 + 0.55 * sin(_t * 0.63 + _z_seed) + 0.35 * sin(_t * 1.71 + _z_seed * 2.3)) * (0.78 if is_brute else 1.0)
-		cad *= 1.0 + 0.38 * maxf(0.0, sin(_t * 0.83 + _z_seed * 4.7)) + 0.50 * _z_chase
+		# 速度匹配（v0.23）：相位速率 = 2π × 真实移速 / 一个步态周期脚走过的距离 —— 脚不会在地上“划着走”
+		_z_chase = move_toward(_z_chase, chase_target, delta / 0.35)
+		var spd_ref := 1.35 if is_brute else 1.9
+		var gs := ground_speed
+		if gs < 0.05:
+			gs = spd_ref * lerpf(0.42, 1.0, _z_chase)
+		var hip_amp := lerpf(0.40, 0.52, _z_chase)
+		var drag_amp := lerpf(0.17, 0.30, _z_chase)
+		var stride := 2.0 * 0.86 * (sin(hip_amp) + 0.85 * sin(drag_amp))
+		var cad_base := TAU * gs / maxf(stride, 0.35)
+		var cad := cad_base * (1.0 + 0.09 * sin(_t * 0.63 + _z_seed) + 0.06 * sin(_t * 1.71 + _z_seed * 2.3))
+		cad *= 1.0 + 0.20 * maxf(0.0, sin(_t * 0.83 + _z_seed * 4.7))
 		_z_phase += delta * cad * adv * g
 		var zp := _z_phase
 		var wob := sin(_t * TAU / 3.4 + _z_seed)        # 2–4s 缓慢摇晃
 		var wob2 := sin(_t * TAU / 2.7 + _z_seed * 1.7)
 		# 追人权重（0 闲逛 → 1 追击）：追击时步频加快、步幅拉大、前倾更深、双臂往前够、摆幅更大，不再停顿
-		_z_chase = move_toward(_z_chase, chase_target, delta / 0.35)
 		var c := _z_chase * g
 		var front_l := _z_asym > 0.0                   # 站姿：前腿；走姿：迈步腿
 		# —— 腿：一腿迈（前摆 0.40~0.52 / 后摆、摆动时屈膝），另一腿拖地擦行（小摆幅、几乎不屈膝；追击时被带着抬一点）——
