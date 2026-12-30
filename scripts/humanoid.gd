@@ -310,32 +310,109 @@ func _build_zombie(p: Dictionary) -> void:
 				_fseg(fore, Vector3(fx, -0.355, -0.085), Vector3(fx, -0.375, -0.130), 0.030, 0.024, skin)
 			_fseg(fore, Vector3(-side * 0.105, -0.285, -0.055), Vector3(-side * 0.125, -0.345, -0.095), 0.034, 0.026, skin)
 		else:
-			# 走尸：左臂袖子撕到肩头（露整条细胳膊），右臂袖子破到肘上（小臂裸皮）
+			# 走尸（v0.28.1 手臂）：纯放样塑形（不用贴片椭球/外露筋线），左臂裸臂干瘦带肌肉起伏与弯度，右臂松垮烂长袖
 			if is_l:
-				# 裸肩：三角肌鼓一点 + 撕烂的袖根一圈
-				_smooth(arm, ModelKit.ellipsoid(0.074, 0.082, 0.076, Vector3(0.0, -0.018, 0.0), 5, 12), skin_dk)
-				_smooth(arm, ModelKit.bone(r_up, r_up * 0.86, 0.30, 12, true, false), skin_dk, Vector3.ZERO)
-				_smooth(arm, ModelKit.ellipsoid(r_up * 1.26, 0.050, r_up * 1.24, Vector3(0.0, -0.026, 0.0), 5, 12), shirt_dk, Vector3.ZERO, 0.95, 0.0, Vector3(0.0, 0.0, 0.16))
-				# 上臂瘀青/腐斑
-				_smooth(arm, ModelKit.ellipsoid(0.026, 0.044, 0.016, Vector3(0.018, -0.140, -0.050), 4, 8), Color(0.25, 0.23, 0.22), Vector3.ZERO, 0.95, 0.0, Vector3(0.0, 0.0, -0.14))
-				_smooth(arm, ModelKit.ellipsoid(0.020, 0.030, 0.014, Vector3(-0.028, -0.205, -0.040), 4, 8), Color(0.26, 0.28, 0.22), Vector3.ZERO, 0.95)
-				_smooth(fore, ModelKit.ellipsoid(0.014, 0.036, 0.014, Vector3(0.016, -0.140, -0.042), 4, 8), Color(0.28, 0.23, 0.24), Vector3.ZERO, 0.95)
-				_smooth(fore, ModelKit.bone(r_fo, r_fo * 0.82, 0.26, 12, true, false), skin_dk, Vector3.ZERO)
-				_smooth(fore, ModelKit.ellipsoid(0.036, 0.034, 0.034, Vector3(0.0, 0.012, 0.026), 5, 10), skin_dk)
+				# 肩头撕开的残袖边（包住肩峰的一小圈布，斜搭）
+				_smooth(arm, ModelKit.loft([
+					Vector4(0.0, 0.0, 0.030, 0.0),
+					Vector4(0.076, 0.080, 0.006, 0.0),
+					Vector4(0.086, 0.088, -0.024, 0.004),
+					Vector4(0.076, 0.078, -0.058, 0.008),
+					Vector4(0.062, 0.064, -0.070, 0.010),
+					Vector4(0.0, 0.0, -0.074, 0.010),
+				], 12), shirt_dk)
+				# 上臂：三角肌峰→肱二头前鼓→肘上细→肘尖后凸（cz 偏移做弯）
+				_smooth(arm, ModelKit.loft([
+					Vector4(0.0, 0.0, 0.052, 0.0),
+					Vector4(0.056, 0.060, 0.026, 0.0),
+					Vector4(0.072, 0.076, -0.016, -0.002),
+					Vector4(0.076, 0.078, -0.048, -0.006),
+					Vector4(0.068, 0.070, -0.098, -0.010),
+					Vector4(0.056, 0.058, -0.162, -0.006),
+					Vector4(0.045, 0.046, -0.226, 0.002),
+					Vector4(0.047, 0.046, -0.278, 0.011),
+					Vector4(0.036, 0.036, -0.312, 0.008),
+					Vector4(0.0, 0.0, -0.326, 0.008),
+				], 12), skin_dk)
+				# 肘尖小骨包（同色、大半埋进上臂里）
+				_smooth(arm, ModelKit.ellipsoid(0.024, 0.028, 0.022, Vector3(0.0, -0.289, 0.032), 5, 8), skin_dk)
+				# 前臂：肘下肌腹最粗→腕部收细成骨腕，整体向前弯
+				_smooth(fore, ModelKit.loft([
+					Vector4(0.0, 0.0, 0.026, 0.0),
+					Vector4(0.040, 0.040, 0.008, 0.0),
+					Vector4(0.047, 0.048, -0.012, -0.004),
+					Vector4(0.052, 0.052, -0.052, -0.008),
+					Vector4(0.046, 0.046, -0.104, -0.013),
+					Vector4(0.036, 0.036, -0.162, -0.016),
+					Vector4(0.030, 0.031, -0.214, -0.016),
+					Vector4(0.028, 0.028, -0.244, -0.014),
+					Vector4(0.033, 0.031, -0.266, -0.011),
+					Vector4(0.024, 0.023, -0.284, -0.008),
+					Vector4(0.0, 0.0, -0.290, -0.008),
+				], 12), skin_dk)
 			else:
-				# 长袖：肩头布料包住肩关节（不再是光溜溜的球）+ 袖子
-				_smooth(arm, ModelKit.ellipsoid(0.086, 0.062, 0.092, Vector3(0.008, -0.006, 0.0), 5, 12), shirt, Vector3.ZERO, 0.92, 0.0, Vector3(0.0, 0.0, -0.16))
-				_smooth(arm, ModelKit.bone(r_up * 1.12, r_up * 1.02, 0.30, 12, true, false), shirt, Vector3.ZERO)
-				_smooth(arm, ModelKit.ellipsoid(r_up * 1.25, 0.036, r_up * 1.22, Vector3(0.0, -0.275, 0.0), 5, 12), shirt_dk)
-				_smooth(fore, ModelKit.bone(r_fo * 1.05, r_fo * 0.84, 0.15, 12, true, false), shirt_dk, Vector3.ZERO)
-				_smooth(fore, ModelKit.bone(r_fo, r_fo * 0.80, 0.15, 12, true, false), skin_dk, Vector3(0.0, -0.13, 0.0))
-			# 爪手：枯瘦的掌 + 四根弯曲利指 + 拇指
-			_smooth(fore, ModelKit.ellipsoid(0.052, 0.058, 0.040, Vector3(0.0, -0.300, -0.005), 5, 10), skin_dk)
+				# 长袖：肩峰鼓包→松垮布褶鼓缩交替→下摆外翻毛边，整体略向后垂
+				_smooth(arm, ModelKit.loft([
+					Vector4(0.0, 0.0, 0.062, 0.0),
+					Vector4(0.064, 0.066, 0.032, 0.0),
+					Vector4(0.084, 0.086, 0.004, 0.002),
+					Vector4(0.095, 0.093, -0.026, 0.006),
+					Vector4(0.087, 0.087, -0.074, 0.008),
+					Vector4(0.092, 0.089, -0.116, 0.004),
+					Vector4(0.081, 0.081, -0.158, 0.000),
+					Vector4(0.090, 0.087, -0.200, 0.002),
+					Vector4(0.079, 0.078, -0.244, 0.006),
+					Vector4(0.088, 0.084, -0.278, 0.010),
+					Vector4(0.076, 0.072, -0.296, 0.012),
+					Vector4(0.0, 0.0, -0.300, 0.012),
+				], 12), shirt)
+				# 袖口下露出的肘部皮肉
+				_smooth(arm, ModelKit.ellipsoid(0.045, 0.048, 0.044, Vector3(0.0, -0.288, 0.006), 5, 10), skin_dk)
+				# 前臂：挂着半截烂袖筒（前端松口），袖筒以下裸皮直至腕骨
+				_smooth(fore, ModelKit.loft([
+					Vector4(0.0, 0.0, 0.018, 0.0),
+					Vector4(0.054, 0.052, 0.004, 0.0),
+					Vector4(0.058, 0.056, -0.044, -0.004),
+					Vector4(0.050, 0.050, -0.080, -0.006),
+					Vector4(0.042, 0.042, -0.090, -0.006),
+					Vector4(0.0, 0.0, -0.094, -0.006),
+				], 12), shirt_dk)
+				_smooth(fore, ModelKit.loft([
+					Vector4(0.0, 0.0, -0.066, -0.004),
+					Vector4(0.042, 0.043, -0.082, -0.006),
+					Vector4(0.048, 0.049, -0.108, -0.009),
+					Vector4(0.042, 0.043, -0.146, -0.012),
+					Vector4(0.034, 0.035, -0.190, -0.014),
+					Vector4(0.029, 0.030, -0.228, -0.014),
+					Vector4(0.032, 0.030, -0.258, -0.012),
+					Vector4(0.024, 0.023, -0.282, -0.008),
+					Vector4(0.0, 0.0, -0.290, -0.008),
+				], 12), skin_dk)
+			# 爪手：枯瘦薄掌（略内扣），四指两节、并拢些、明显弯向掌心，指尖细+暗甲
+			_smooth(fore, ModelKit.loft([
+				Vector4(0.0, 0.0, -0.274, -0.008),
+				Vector4(0.030, 0.022, -0.286, -0.012),
+				Vector4(0.038, 0.027, -0.312, -0.014),
+				Vector4(0.040, 0.026, -0.338, -0.020),
+				Vector4(0.033, 0.021, -0.354, -0.026),
+				Vector4(0.0, 0.0, -0.360, -0.028),
+			], 10), skin_dk)
 			for fi in 4:
-				var fx2 := -0.039 + fi * 0.026
-				var flen := 0.095 if fi == 1 or fi == 2 else 0.080
-				_fseg(fore, Vector3(fx2, -0.325, -0.025), Vector3(fx2 * 1.05, -0.325 - flen, -0.082), 0.0125, 0.005, skin_dk)
-			_fseg(fore, Vector3(-side * 0.040, -0.295, -0.020), Vector3(-side * 0.070, -0.345, -0.065), 0.013, 0.006, skin_dk)
+				var fx2 := -0.027 + fi * 0.018
+				var l1 := 0.046 if fi == 1 or fi == 2 else 0.038
+				var l2 := 0.044 if fi == 1 or fi == 2 else 0.034
+				var b0 := Vector3(fx2, -0.350, -0.024)
+				var b1 := b0 + Vector3((fi - 1.5) * 0.006, -l1, -0.026)
+				var b2 := b1 + Vector3((fi - 1.5) * 0.002, -l2 * 0.52, -l2 * 0.86)
+				_fseg(fore, b0, b1, 0.0115, 0.0095, skin_dk)
+				_fseg(fore, b1, b2, 0.0095, 0.0055, skin_dk)
+				_smooth(fore, ModelKit.ellipsoid(0.0050, 0.009, 0.004, b2 + Vector3(0.0, -0.003, -0.003), 3, 6), Color(0.15, 0.13, 0.10), Vector3.ZERO, 0.75, 0.0, Vector3(0.7, 0.0, 0.0))
+			# 拇指：两节，从掌根侧面向内下扣
+			var tb := Vector3(-side * 0.032, -0.298, -0.016)
+			var tm := tb + Vector3(-side * 0.032, -0.030, -0.024)
+			var tt := tm + Vector3(-side * 0.010, -0.028, -0.030)
+			_fseg(fore, tb, tm, 0.0130, 0.0105, skin_dk)
+			_fseg(fore, tm, tt, 0.0105, 0.0065, skin_dk)
 
 	# —— 双腿：破裤 + 膝/小腿裸露 + 脚 ——
 	for side in [-1.0, 1.0]:
