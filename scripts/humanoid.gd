@@ -70,6 +70,14 @@ var dead := false
 var _dead_t := 0.0
 var _t := 0.0
 var hunch := 0.0
+# 丧尸站立/行走（v0.21）：不对称拖步、卡顿节奏、站↔走缓冲
+var _z_init := false
+var _z_asym := 1.0
+var _z_seed := 0.0
+var _z_phase := 0.0
+var _z_move := 0.0
+var _z_stutter_t := 0.0
+var _z_stutter_cd := 3.0
 var _rng := RandomNumberGenerator.new()
 
 
@@ -197,7 +205,7 @@ func _build_zombie(p: Dictionary) -> void:
 
 	# —— 头 ——
 	head = _node(torso, Vector3(0.0, 0.585, -0.055 if not brute else 0.0))
-	_build_zombie_head(head, p, 0.94 if brute else 1.10, brute)
+	_build_zombie_head(head, p, 0.94 if brute else 1.02, brute)
 	if brute:
 		head.position = Vector3(0.0, 0.67, -0.225)   # 冲撞者：头颅前探出胸口、压在双肩之间，俯视角能看清脸
 
@@ -286,9 +294,6 @@ func _build_zombie(p: Dictionary) -> void:
 				_smooth(shin, ModelKit.ellipsoid(0.066, 0.072, 0.075, Vector3(0.0, -0.330, 0.0), 5, 12), boots)
 				_smooth(shin, ModelKit.ellipsoid(0.070, 0.052, 0.145, Vector3(0.0, -0.392, -0.048), 5, 12), boots)
 
-	# 走尸：身上的几处血（脖子/手爪已含暗色；补胸口滴血）
-	if not brute:
-		_smooth(head, ModelKit.ellipsoid(0.035, 0.085, 0.030, Vector3(0.020, 0.005, -0.092), 4, 8), blood)
 
 
 func _build_zombie_head(parent: Node3D, p: Dictionary, s: float, brute: bool) -> void:
@@ -300,46 +305,54 @@ func _build_zombie_head(parent: Node3D, p: Dictionary, s: float, brute: bool) ->
 	var mouth: Color = p["mouth"]
 	var blood: Color = p["blood"]
 	var bone := Color(0.76, 0.70, 0.56)
-	# 颅骨放样（下颌 → 颧骨 → 眉弓 → 颅顶；上端后收）
+	# 颅骨放样（下颌 → 嘴 → 颧骨 → 眉弓 → 额 → 颅顶；上端略后收，不再宽扁）
 	_smooth(parent, ModelKit.loft([
-		Vector4(0.0, 0.0, -0.02, -0.02),
-		Vector4(0.070 * s, 0.082 * s, 0.0, -0.02),
-		Vector4(0.094 * s, 0.108 * s, 0.06, -0.025),
-		Vector4(0.104 * s, 0.118 * s, 0.125, -0.010),
-		Vector4(0.112 * s, 0.122 * s, 0.190, 0.005),
-		Vector4(0.096 * s, 0.108 * s, 0.245, 0.015),
-		Vector4(0.0, 0.0, 0.278, 0.020),
+		Vector4(0.0, 0.0, 0.0, -0.016),
+		Vector4(0.060 * s, 0.072 * s, 0.024, -0.020),
+		Vector4(0.084 * s, 0.098 * s, 0.070, -0.022),
+		Vector4(0.098 * s, 0.110 * s, 0.120, -0.015),
+		Vector4(0.102 * s, 0.114 * s, 0.166, -0.005),
+		Vector4(0.098 * s, 0.110 * s, 0.216, 0.006),
+		Vector4(0.068 * s, 0.080 * s, 0.256, 0.013),
+		Vector4(0.0, 0.0, 0.276, 0.017),
 	], 14), skin)
-	# 眉弓横棱
-	_smooth(parent, ModelKit.ellipsoid(0.098 * s, 0.026 * s, 0.046 * s, Vector3(0.0, 0.178 * s, -0.094 * s), 5, 12), skin_dk)
+	# 眉弓：左右两道独立的眉棱（贴着脸面，不再是一条横贯的“帽檐”）
+	for sx in [-1.0, 1.0]:
+		_smooth(parent, ModelKit.ellipsoid(0.040 * s, 0.016 * s, 0.026 * s, Vector3(sx * 0.046 * s, 0.172 * s, -0.096 * s), 5, 10), skin_dk, Vector3.ZERO, 0.9, 0.0, Vector3(0.0, 0.0, sx * -0.18))
 	# 眼窝（深色凹坑）+ 发光眼珠
 	for sx in [-1.0, 1.0]:
-		_smooth(parent, ModelKit.ellipsoid(0.040 * s, 0.032 * s, 0.024 * s, Vector3(sx * 0.050 * s, 0.146 * s, -0.106 * s), 5, 10), Color(0.025, 0.02, 0.02))
-		_sglow(parent, ModelKit.ellipsoid(0.018 * s, 0.013 * s, 0.012 * s, Vector3.ZERO, 5, 10), eye, Vector3(sx * 0.050 * s, 0.148 * s, -0.120 * s), eye_em)
-	# 塌陷的鼻腔
-	_smooth(parent, ModelKit.ellipsoid(0.020 * s, 0.032 * s, 0.022 * s, Vector3(0.0, 0.115 * s, -0.120 * s), 4, 8), skin_dk)
-	# 微张的黑口 + 上排牙 + 下颚
-	_smooth(parent, ModelKit.ellipsoid(0.050 * s, 0.034 * s, 0.022 * s, Vector3(0.0, 0.052 * s, -0.098 * s), 5, 10), mouth)
+		_smooth(parent, ModelKit.ellipsoid(0.036 * s, 0.026 * s, 0.020 * s, Vector3(sx * 0.046 * s, 0.142 * s, -0.098 * s), 5, 10), Color(0.025, 0.02, 0.02))
+		_sglow(parent, ModelKit.ellipsoid(0.016 * s, 0.011 * s, 0.010 * s, Vector3.ZERO, 5, 10), eye, Vector3(sx * 0.046 * s, 0.141 * s, -0.112 * s), eye_em)
+	# 鼻梁 + 塌鼻头 + 两个鼻孔
+	_smooth(parent, ModelKit.ellipsoid(0.017 * s, 0.038 * s, 0.020 * s, Vector3(0.0, 0.114 * s, -0.106 * s), 5, 10), skin_dk)
+	_smooth(parent, ModelKit.ellipsoid(0.020 * s, 0.016 * s, 0.018 * s, Vector3(0.0, 0.094 * s, -0.116 * s), 5, 10), skin_dk)
+	# 嘴：上唇 / 黑口 / 下唇 / 上排牙（嘴略张）
+	_smooth(parent, ModelKit.ellipsoid(0.050 * s, 0.011 * s, 0.020 * s, Vector3(0.0, 0.066 * s, -0.094 * s), 5, 10), skin_dk)
+	_smooth(parent, ModelKit.ellipsoid(0.046 * s, 0.026 * s, 0.018 * s, Vector3(0.0, 0.047 * s, -0.090 * s), 5, 10), mouth)
 	for i in 4:
-		_box(parent, Vector3(0.015 * s, 0.022 * s, 0.010 * s), Vector3((-0.030 + i * 0.020) * s, 0.070 * s, -0.113 * s), bone)
-	_smooth(parent, ModelKit.ellipsoid(0.054 * s, 0.028 * s, 0.050 * s, Vector3(0.0, 0.016 * s, -0.058 * s), 5, 10), skin_dk)
+		_box(parent, Vector3(0.014 * s, 0.020 * s, 0.010 * s), Vector3((-0.027 + i * 0.018) * s, 0.054 * s, -0.104 * s), bone)
+	_smooth(parent, ModelKit.ellipsoid(0.048 * s, 0.014 * s, 0.020 * s, Vector3(0.0, 0.028 * s, -0.090 * s), 5, 10), skin_dk)
+	# 下巴 / 下颌
+	_smooth(parent, ModelKit.ellipsoid(0.050 * s, 0.028 * s, 0.044 * s, Vector3(0.0, 0.006 * s, -0.042 * s), 5, 10), skin_dk)
 	# 面颊凹陷（颧骨下方暗块）
 	for sx in [-1.0, 1.0]:
-		_smooth(parent, ModelKit.ellipsoid(0.022 * s, 0.040 * s, 0.034 * s, Vector3(sx * 0.072 * s, 0.105 * s, -0.068 * s), 4, 8), skin_dk)
+		_smooth(parent, ModelKit.ellipsoid(0.022 * s, 0.036 * s, 0.032 * s, Vector3(sx * 0.068 * s, 0.094 * s, -0.056 * s), 4, 8), skin_dk)
 	# 耳朵
 	for sx in [-1.0, 1.0]:
-		_smooth(parent, ModelKit.ellipsoid(0.014 * s, 0.035 * s, 0.024 * s, Vector3(sx * 0.112 * s, 0.135 * s, 0.005), 4, 8), skin_dk)
-	# 稀疏乱发（几片薄发片，方向/位置不对称）
-	_smooth(parent, ModelKit.ellipsoid(0.092 * s, 0.030 * s, 0.085 * s, Vector3(0.0, 0.255 * s, 0.035), 5, 10), hair, Vector3.ZERO, 0.95, 0.0, Vector3(0.16, 0.0, 0.05))
-	_smooth(parent, ModelKit.ellipsoid(0.052 * s, 0.024 * s, 0.060 * s, Vector3(-0.055 * s, 0.238 * s, 0.025), 5, 10), hair, Vector3.ZERO, 0.95, 0.0, Vector3(0.0, 0.4, -0.25))
-	_smooth(parent, ModelKit.ellipsoid(0.046 * s, 0.022 * s, 0.055 * s, Vector3(0.062 * s, 0.232 * s, 0.040), 5, 10), hair, Vector3.ZERO, 0.95, 0.0, Vector3(-0.1, -0.35, 0.30))
-	_smooth(parent, ModelKit.ellipsoid(0.070 * s, 0.022 * s, 0.034 * s, Vector3(0.010 * s, 0.205 * s, 0.108 * s), 5, 10), hair, Vector3.ZERO, 0.95, 0.0, Vector3(0.28, 0.0, 0.0))
-	# 嘴角血渍
-	_smooth(parent, ModelKit.ellipsoid(0.030 * s, 0.012 * s, 0.018 * s, Vector3(0.020 * s, 0.022 * s, -0.100 * s), 4, 8), blood)
+		_smooth(parent, ModelKit.ellipsoid(0.012 * s, 0.032 * s, 0.022 * s, Vector3(sx * 0.100 * s, 0.130 * s, 0.008), 4, 8), skin_dk)
+	# 稀疏乱发（贴着头皮长，不再像顶着一顶帽子）：顶盖 + 左右侧发 + 后脑发 + 额前一撮
+	_smooth(parent, ModelKit.ellipsoid(0.096 * s, 0.042 * s, 0.098 * s, Vector3(0.0, 0.232 * s, 0.022), 6, 12), hair, Vector3.ZERO, 0.95, 0.0, Vector3(0.12, 0.0, 0.04))
+	_smooth(parent, ModelKit.ellipsoid(0.044 * s, 0.024 * s, 0.058 * s, Vector3(-0.062 * s, 0.208 * s, 0.022), 5, 10), hair, Vector3.ZERO, 0.95, 0.0, Vector3(0.05, 0.4, -0.28))
+	_smooth(parent, ModelKit.ellipsoid(0.042 * s, 0.022 * s, 0.052 * s, Vector3(0.064 * s, 0.202 * s, 0.036), 5, 10), hair, Vector3.ZERO, 0.95, 0.0, Vector3(-0.05, -0.35, 0.30))
+	_smooth(parent, ModelKit.ellipsoid(0.070 * s, 0.034 * s, 0.046 * s, Vector3(0.0, 0.178 * s, 0.086), 5, 10), hair, Vector3.ZERO, 0.95, 0.0, Vector3(0.24, 0.0, 0.0))
+	_smooth(parent, ModelKit.ellipsoid(0.036 * s, 0.014 * s, 0.024 * s, Vector3(0.030 * s, 0.242 * s, -0.064 * s), 4, 8), hair, Vector3.ZERO, 0.95, 0.0, Vector3(-0.30, 0.0, 0.18))
+	# 嘴角血渍（留在嘴边，不垂到脖子上）
+	_smooth(parent, ModelKit.ellipsoid(0.026 * s, 0.011 * s, 0.014 * s, Vector3(0.024 * s, 0.040 * s, -0.094 * s), 4, 8), blood)
+	_smooth(parent, ModelKit.ellipsoid(0.010 * s, 0.026 * s, 0.010 * s, Vector3(0.036 * s, 0.018 * s, -0.086 * s), 4, 8), blood)
 	if brute:
 		# 冲撞者：眉骨更厚、下颌更宽突
-		_smooth(parent, ModelKit.ellipsoid(0.105 * s, 0.032 * s, 0.052 * s, Vector3(0.0, 0.170 * s, -0.088 * s), 5, 12), skin_dk)
-		_smooth(parent, ModelKit.ellipsoid(0.072 * s, 0.036 * s, 0.058 * s, Vector3(0.0, 0.028 * s, -0.075 * s), 5, 10), skin_dk)
+		_smooth(parent, ModelKit.ellipsoid(0.098 * s, 0.028 * s, 0.044 * s, Vector3(0.0, 0.176 * s, -0.090 * s), 5, 12), skin_dk)
+		_smooth(parent, ModelKit.ellipsoid(0.070 * s, 0.034 * s, 0.056 * s, Vector3(0.0, 0.022 * s, -0.070 * s), 5, 10), skin_dk)
 
 
 func _build_player(p: Dictionary) -> void:
@@ -1954,6 +1967,10 @@ func _process(delta: float) -> void:
 	var run_head := 0.0     # 跑时埋头权重（v0.17：跑起来头略低、别平着头跑）
 	var pelvis_yaw := 0.0
 	var pelvis_roll := 0.0
+	var z_head_roll := 0.0
+	var z_head_yaw := 0.0
+	var z_head_pitch := 0.0
+	var z_twist := 0.0
 
 	if kind == "player":
 		# walk_k：0 站 → 1 走；run_k：0 走 → 1 跑；ck：0 站 → 1 蹲伏
@@ -2157,23 +2174,94 @@ func _process(delta: float) -> void:
 		_sh_scale = (1.0 + 0.08 * pulse * move_k) * (1.0 - 0.05 * run_k * move_k) * (1.0 + 0.03 * ck)
 		_sh_strength = 0.52 + 0.08 * pulse * move_k + 0.008 * breathe * (1.0 - move_k)
 	else:
-		# 丧尸：保持原来的僵硬摆臂 + 踮脚小碎步
-		a_l = 1.15
-		a_r = 1.15
-		f_l = -0.22
-		f_r = -0.30
-		z_l = 0.06
-		z_r = -0.06
-		a_l -= sw * 0.72
-		a_r += sw * 0.72
-		f_l += maxf(0.0, sw) * 0.35
-		f_r += maxf(0.0, -sw) * 0.35
-		leg_l_x = sw
-		leg_r_x = -sw
-		shin_l_x = -maxf(0.0, -sin(ph)) * 0.85 * r
-		shin_r_x = -maxf(0.0, sin(ph)) * 0.85 * r
-		root_y = absf(sin(ph)) * 0.05 * r + breathe * 0.008
-		run_lean = -0.12 * r
+		# —— 丧尸站立/行走（v0.21）：前倾驼背、左右不对称、一腿拖一腿迈、骨盆大幅甩摆、卡顿不均、站↔走 0.3s 缓冲 ——
+		if not _z_init:
+			_z_init = true
+			_z_asym = 1.0 if (get_instance_id() % 2 == 0) else -1.0
+			_z_seed = float(get_instance_id() % 997) * 0.1371
+			_z_stutter_cd = 2.4 + fmod(_z_seed, 1.0) * 2.4
+		var is_brute := kind == "brute"
+		var rnd1: float = fposmod(sin(_t * 12.9898 + _z_seed * 3.1) * 43758.5453, 1.0)
+		# 站↔走缓冲：先重心前移/前倾加深，再拖出第一步；停步同样缓回
+		var z_tgt := clampf(r * 1.5, 0.0, 1.0)
+		_z_move = move_toward(_z_move, z_tgt, delta / (0.38 if is_brute else 0.30))
+		var g := smoothstep(0.20, 0.92, _z_move)
+		# 停顿/卡顿（3–6s 一次，卡 0.28–0.44s）+ 偶尔突然快一步
+		_z_stutter_cd -= delta
+		if _z_stutter_cd <= 0.0:
+			_z_stutter_cd = 3.0 + rnd1 * 3.0
+			if _z_move > 0.4:
+				_z_stutter_t = 0.28 + rnd1 * 0.16
+		var adv := 1.0
+		if _z_stutter_t > 0.0:
+			_z_stutter_t -= delta
+			adv = 0.0
+		var cad := (3.1 + 0.55 * sin(_t * 0.63 + _z_seed) + 0.35 * sin(_t * 1.71 + _z_seed * 2.3)) * (0.78 if is_brute else 1.0)
+		cad *= 1.0 + 0.38 * maxf(0.0, sin(_t * 0.83 + _z_seed * 4.7))
+		_z_phase += delta * cad * adv * g
+		var zp := _z_phase
+		var wob := sin(_t * TAU / 3.4 + _z_seed)        # 2–4s 缓慢摇晃
+		var wob2 := sin(_t * TAU / 2.7 + _z_seed * 1.7)
+		var front_l := _z_asym > 0.0                   # 站姿：前腿；走姿：迈步腿
+		# —— 腿：一腿迈（前摆 0.40 / 后摆 -0.43、摆动时屈膝），另一腿拖地擦行（小摆幅、几乎不屈膝） ——
+		var c_step := maxf(0.0, cos(zp))
+		var hip_step := 0.40 * sin(zp) - 0.03
+		var knee_step := -(0.10 + 0.55 * c_step * c_step)
+		var hip_drag := 0.17 * sin(zp + 2.6) - 0.07
+		var knee_drag := -(0.06 + 0.10 * maxf(0.0, sin(zp + 2.2)))
+		var hl := 0.0
+		var hr := 0.0
+		var kl := 0.0
+		var kr := 0.0
+		if front_l:
+			hl = lerpf(0.14, hip_step, g)
+			kl = lerpf(-0.22, knee_step, g)
+			hr = lerpf(-0.11, hip_drag, g)
+			kr = lerpf(-0.06, knee_drag, g)
+		else:
+			hr = lerpf(0.14, hip_step, g)
+			kr = lerpf(-0.22, knee_step, g)
+			hl = lerpf(-0.11, hip_drag, g)
+			kl = lerpf(-0.06, knee_drag, g)
+		leg_l_x = hl
+		leg_r_x = hr
+		shin_l_x = kl
+		shin_r_x = kr
+		leg_l_z = -0.035 - (0.055 if is_brute else 0.0)
+		leg_r_z = 0.035 + (0.055 if is_brute else 0.0)
+		# —— 骨盆/躯干：靠惯性甩着走，大幅左右摇摆；站姿重心偏一边、双肩不等高 ——
+		var sw_amp := 1.28 if is_brute else 1.0
+		pelvis_yaw = 0.05 * _z_asym * (1.0 - g) + 0.170 * sin(zp) * g
+		pelvis_roll = (0.062 * _z_asym + wob * 0.022) * (1.0 - g) + 0.120 * sin(zp + 0.55) * sw_amp * g
+		torso_roll = (wob2 * 0.030 + 0.032 * _z_asym) * (1.0 - g) + (-0.080 * sin(zp + 0.55) * sw_amp) * g
+		z_twist = -0.10 * sin(zp) * g
+		root_x = (0.030 * _z_asym + wob * 0.016) * (1.0 - g) + 0.055 * sin(zp + 0.55) * sw_amp * g
+		root_y = -0.030 - 0.028 * g + absf(sin(zp)) * 0.030 * g + wob * 0.004 - 0.022 * clampf(_z_stutter_t / 0.3, 0.0, 1.0)
+		run_lean = -(0.015 + 0.075 * _z_move)        # 合 hunch 0.30 → 上身前塌约 18°~22°
+		# —— 手臂：一侧略抬起前伸，另一侧下垂；随步伐被动晃动（相位滞后），肘微屈 ——
+		var lift_l := not front_l
+		var pa := zp - 0.9
+		var swing_drop := 0.11 * sin(pa)
+		var swing_lift := 0.16 * sin(pa - 0.5)
+		var z_w := 0.14 if is_brute else 0.0
+		if lift_l:
+			a_l = lerpf(0.07 + wob * 0.02, 0.42 + swing_lift, g)
+			f_l = lerpf(0.30, 0.58, g)
+			z_l = lerpf(-0.11 - z_w, -0.18 - z_w, g)
+			a_r = lerpf(0.05 - wob2 * 0.018, 0.05 + swing_drop, g)
+			f_r = lerpf(0.18, 0.26, g)
+			z_r = lerpf(0.06 + z_w, 0.08 + z_w, g)
+		else:
+			a_r = lerpf(0.07 + wob * 0.02, 0.42 + swing_lift, g)
+			f_r = lerpf(0.30, 0.58, g)
+			z_r = lerpf(0.11 + z_w, 0.18 + z_w, g)
+			a_l = lerpf(0.05 - wob2 * 0.018, 0.05 + swing_drop, g)
+			f_l = lerpf(0.18, 0.26, g)
+			z_l = lerpf(-0.06 - z_w, -0.08 - z_w, g)
+		# —— 头颈：歪斜 5°~15°，随步伐晃动，下巴微低 ——
+		z_head_roll = (0.11 * _z_asym + wob * 0.035) * (1.0 - g) + (0.12 * _z_asym + 0.055 * sin(zp + 0.8) + 0.03 * sin(zp * 2.0 + 0.3)) * g
+		z_head_yaw = 0.06 * sin(zp + 0.4) * g + wob2 * 0.03 * (1.0 - g)
+		z_head_pitch = -(0.05 + 0.02 * _z_move) + 0.025 * sin(zp * 2.0 + 0.6) * g + 0.03 * maxf(0.0, sin(_t * 0.7 + _z_seed)) * (1.0 - g)
 
 	# 腿（玩家的站立错步已并入关键帧，丧尸沿用直腿）
 	var leg_l_base := 0.0
@@ -2200,7 +2288,7 @@ func _process(delta: float) -> void:
 
 	# 躯干
 	var lean := run_lean - hunch
-	var twist := run_twist
+	var twist := run_twist + z_twist
 	if hit_t > 0.0:
 		hit_t -= delta
 		lean += 0.22 * sin(clampf(hit_t / 0.20, 0.0, 1.0) * PI)
@@ -2261,16 +2349,21 @@ func _process(delta: float) -> void:
 		torso.rotation.x = lean
 		torso.rotation.y = twist
 		torso.rotation.z = torso_roll
-		head.rotation.x = -lean * 0.35 + crouch_head - run_head * RUN_HEAD_DOWN - sin(2.0 * ph) * 0.015 * r
-		head.rotation.y = sin(_t * 0.33) * 0.018 * (1.0 - minf(1.0, r / 0.30)) - sway * 0.016 * (1.0 - minf(1.0, r / 0.30)) - twist * 0.55
 		if kind == "player":
+			head.rotation.x = -lean * 0.35 + crouch_head - run_head * RUN_HEAD_DOWN - sin(2.0 * ph) * 0.015 * r
+			head.rotation.y = sin(_t * 0.33) * 0.018 * (1.0 - minf(1.0, r / 0.30)) - sway * 0.016 * (1.0 - minf(1.0, r / 0.30)) - twist * 0.55
 			# 转向跟随（v0.14）：头先转（当前角速度 + 剩余夹角预览），肩（躯干）晚 1 帧，骨盆晚 2 帧
 			head.rotation.y += clampf(turn_rem, -0.6, 0.6) * 0.32 + turn_omega * 0.05
 			torso.rotation.y += float(_om_hist[0]) * 0.06
 			if pelvis != null:
 				pelvis.rotation = Vector3(0.0, pelvis_yaw - float(_om_hist[1]) * 0.07, pelvis_roll)
-		elif pelvis != null:
-			pelvis.rotation = Vector3.ZERO
+		else:
+			# 丧尸：头颈前伸（靠驼背）+ 歪斜 + 随步晃动；下巴略低
+			head.rotation.x = -lean * 0.56 + z_head_pitch
+			head.rotation.y = z_head_yaw - twist * 0.55
+			head.rotation.z = z_head_roll
+			if pelvis != null:
+				pelvis.rotation = Vector3(0.0, pelvis_yaw, pelvis_roll)
 
 		# v0.18 被踢中后的趔趄（丧尸类）：上身后仰、双臂往前乱抓、两脚交替往后倒腾两步
 		if stagger_t > 0.0:
