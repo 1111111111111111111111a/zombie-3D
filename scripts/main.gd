@@ -47,6 +47,9 @@ var zomwalk_mode := false   # 丧尸行走展示（--zomwalk）
 var zomdown_mode := false   # v0.30 丧尸倒地躺平 / 趴地起身展示（--zomdown）
 var _zdown_t := 0.0
 var _zdown_stage := 0
+var topdown_mode := false   # v0.31 俯视角正式镜头：丧尸倒下→爬起 / 趴下→爬起（--topdown）
+var _topdown_t := 0.0
+var _topdown_stage := 0
 var _zwalk_t := 0.0
 var zomidle_mode := false   # 怪物待机姿态近景（--zomidle）
 var mapdemo_mode := false   # v0.20 地图场景建模展示（--mapdemo）：无 HUD，镜头依次扫破屋/栅栏/树石
@@ -102,6 +105,7 @@ func _ready() -> void:
 	zomidle_mode = "--zomidle" in OS.get_cmdline_user_args()
 	zomwalk_mode = "--zomwalk" in OS.get_cmdline_user_args()
 	zomdown_mode = "--zomdown" in OS.get_cmdline_user_args()
+	topdown_mode = "--topdown" in OS.get_cmdline_user_args()
 	topwalk_mode = "--topwalk" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
@@ -143,6 +147,17 @@ func _ready() -> void:
 			_zom_b.rotation.y = _zom_b.yaw
 			if _zom_b._bar != null:
 				_zom_b._bar.visible = false
+	if topdown_mode:
+		player.demo_control = true
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+		_tw_z = spawn_zombie("walker", Vector3(0.55, 0.0, -2.15), false)
+		if _tw_z != null:
+			_tw_z.player = null
+			_tw_z.yaw = PI
+			_tw_z.rotation.y = PI
+			if _tw_z._bar != null:
+				_tw_z._bar.visible = false
 	if zomdown_mode:
 		player.demo_control = true
 		player.demo_move = Vector3.ZERO
@@ -1216,6 +1231,31 @@ func _run_topwalk(delta: float) -> void:
 			_tw_z.state = "chase"
 
 
+# v0.31 俯视角正式游戏镜头 + HUD（--topdown）：看丧尸倒地爬起/趴地爬起在实战镜头里的样子
+# 0–1.0 站立 → 1.0 后倒仰躺（躺 2.6s）→ 3.6 翻身趴地撑起站直（约 7.5s）→ 8.5 前扑趴地 → 10.3 直接撑起站直（约 13.6s）
+func _run_topdown(delta: float) -> void:
+	_topdown_t += delta
+	var t := _topdown_t
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	var z := _tw_z
+	if z == null or not is_instance_valid(z):
+		return
+	if _topdown_stage == 0 and t >= 1.0:
+		_topdown_stage = 1
+		z.model.play_down("supine", 0.72)
+	elif _topdown_stage == 1 and t >= 3.6:
+		_topdown_stage = 2
+		z.model.play_getup(3.9)
+	elif _topdown_stage == 2 and t >= 8.5:
+		_topdown_stage = 3
+		z.model.play_down("prone", 0.72)
+	elif _topdown_stage == 3 and t >= 10.3:
+		_topdown_stage = 4
+		z.model.play_getup(3.3)
+
+
 func _run_topkick(delta: float) -> void:
 	_topkick_t += delta
 	player.demo_control = true
@@ -1449,6 +1489,8 @@ func _process(delta: float) -> void:
 		_run_topkick(delta)
 	if topwalk_mode and cam != null and player != null:
 		_run_topwalk(delta)
+	if topdown_mode and cam != null and player != null:
+		_run_topdown(delta)
 	if hud != null and player != null and not showcase_mode:
 		hud.prompt = player.gather_prompt
 	if cam != null and player != null:
