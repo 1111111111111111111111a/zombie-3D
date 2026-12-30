@@ -78,6 +78,8 @@ var _z_phase := 0.0
 var _z_move := 0.0
 var _z_stutter_t := 0.0
 var _z_stutter_cd := 3.0
+var chase_target := 0.0    # 追人权重（Zombie3D 每帧写：闲逛 0 / 追击 1）
+var _z_chase := 0.0
 var _rng := RandomNumberGenerator.new()
 
 
@@ -2190,25 +2192,28 @@ func _process(delta: float) -> void:
 		_z_stutter_cd -= delta
 		if _z_stutter_cd <= 0.0:
 			_z_stutter_cd = 3.0 + rnd1 * 3.0
-			if _z_move > 0.4:
+			if _z_move > 0.4 and _z_chase < 0.5:      # 追击时埋头往前扑，不停顿
 				_z_stutter_t = 0.28 + rnd1 * 0.16
 		var adv := 1.0
 		if _z_stutter_t > 0.0:
 			_z_stutter_t -= delta
 			adv = 0.0
 		var cad := (3.1 + 0.55 * sin(_t * 0.63 + _z_seed) + 0.35 * sin(_t * 1.71 + _z_seed * 2.3)) * (0.78 if is_brute else 1.0)
-		cad *= 1.0 + 0.38 * maxf(0.0, sin(_t * 0.83 + _z_seed * 4.7))
+		cad *= 1.0 + 0.38 * maxf(0.0, sin(_t * 0.83 + _z_seed * 4.7)) + 0.50 * _z_chase
 		_z_phase += delta * cad * adv * g
 		var zp := _z_phase
 		var wob := sin(_t * TAU / 3.4 + _z_seed)        # 2–4s 缓慢摇晃
 		var wob2 := sin(_t * TAU / 2.7 + _z_seed * 1.7)
+		# 追人权重（0 闲逛 → 1 追击）：追击时步频加快、步幅拉大、前倾更深、双臂往前够、摆幅更大，不再停顿
+		_z_chase = move_toward(_z_chase, chase_target, delta / 0.35)
+		var c := _z_chase * g
 		var front_l := _z_asym > 0.0                   # 站姿：前腿；走姿：迈步腿
-		# —— 腿：一腿迈（前摆 0.40 / 后摆 -0.43、摆动时屈膝），另一腿拖地擦行（小摆幅、几乎不屈膝） ——
+		# —— 腿：一腿迈（前摆 0.40~0.52 / 后摆、摆动时屈膝），另一腿拖地擦行（小摆幅、几乎不屈膝；追击时被带着抬一点）——
 		var c_step := maxf(0.0, cos(zp))
-		var hip_step := 0.40 * sin(zp) - 0.03
-		var knee_step := -(0.10 + 0.55 * c_step * c_step)
-		var hip_drag := 0.17 * sin(zp + 2.6) - 0.07
-		var knee_drag := -(0.06 + 0.10 * maxf(0.0, sin(zp + 2.2)))
+		var hip_step := lerpf(0.40, 0.52, c) * sin(zp) - 0.03
+		var knee_step := -(0.10 + lerpf(0.55, 0.68, c) * c_step * c_step + 0.06 * c)
+		var hip_drag := lerpf(0.17, 0.30, c) * sin(zp + 2.6) - lerpf(0.07, 0.10, c)
+		var knee_drag := -(0.06 + lerpf(0.10, 0.30, c) * maxf(0.0, sin(zp + 2.2)))
 		var hl := 0.0
 		var hr := 0.0
 		var kl := 0.0
@@ -2229,39 +2234,43 @@ func _process(delta: float) -> void:
 		shin_r_x = kr
 		leg_l_z = -0.035 - (0.055 if is_brute else 0.0)
 		leg_r_z = 0.035 + (0.055 if is_brute else 0.0)
-		# —— 骨盆/躯干：靠惯性甩着走，大幅左右摇摆；站姿重心偏一边、双肩不等高 ——
-		var sw_amp := 1.28 if is_brute else 1.0
+		# —— 骨盆/躯干：靠惯性甩着走，大幅左右摇摆；追击时甩得更狠 ——
+		var sw_amp := (1.28 if is_brute else 1.0) * (1.0 + 0.30 * c)
 		pelvis_yaw = 0.05 * _z_asym * (1.0 - g) + 0.170 * sin(zp) * g
 		pelvis_roll = (0.062 * _z_asym + wob * 0.022) * (1.0 - g) + 0.120 * sin(zp + 0.55) * sw_amp * g
 		torso_roll = (wob2 * 0.030 + 0.032 * _z_asym) * (1.0 - g) + (-0.080 * sin(zp + 0.55) * sw_amp) * g
-		z_twist = -0.10 * sin(zp) * g
+		z_twist = -0.10 * sin(zp) * g * (1.0 + 0.25 * c)
 		root_x = (0.030 * _z_asym + wob * 0.016) * (1.0 - g) + 0.055 * sin(zp + 0.55) * sw_amp * g
-		root_y = -0.030 - 0.028 * g + absf(sin(zp)) * 0.030 * g + wob * 0.004 - 0.022 * clampf(_z_stutter_t / 0.3, 0.0, 1.0)
-		run_lean = -(0.015 + 0.075 * _z_move)        # 合 hunch 0.30 → 上身前塌约 18°~22°
-		# —— 手臂：一侧略抬起前伸，另一侧下垂；随步伐被动晃动（相位滞后），肘微屈 ——
+		root_y = -0.030 - 0.028 * g + absf(sin(zp)) * lerpf(0.030, 0.052, c) * g + wob * 0.004 - 0.022 * clampf(_z_stutter_t / 0.3, 0.0, 1.0)
+		run_lean = -(0.015 + 0.075 * _z_move + 0.045 * c)   # 合 hunch 0.30 → 待机 18°、闲逛 22°、追击 25°
+		# —— 手臂：闲逛一侧略抬一侧垂着被动晃；追击时双臂都抬起来往前够（前伸一侧更高），仍是滞后被动晃 ——
 		var lift_l := not front_l
 		var pa := zp - 0.9
-		var swing_drop := 0.11 * sin(pa)
-		var swing_lift := 0.16 * sin(pa - 0.5)
+		var swing_drop := lerpf(0.11, 0.22, c) * sin(pa)
+		var swing_lift := lerpf(0.16, 0.26, c) * sin(pa - 0.5)
 		var z_w := 0.14 if is_brute else 0.0
+		var a_lift := lerpf(0.42, 0.95, c)
+		var a_drop := lerpf(0.05, 0.55, c)
+		var f_lift := lerpf(0.58, 0.55, c)
+		var f_drop := lerpf(0.26, 0.70, c)
 		if lift_l:
-			a_l = lerpf(0.07 + wob * 0.02, 0.42 + swing_lift, g)
-			f_l = lerpf(0.30, 0.58, g)
+			a_l = lerpf(0.07 + wob * 0.02, a_lift + swing_lift, g)
+			f_l = lerpf(0.30, f_lift, g)
 			z_l = lerpf(-0.11 - z_w, -0.18 - z_w, g)
-			a_r = lerpf(0.05 - wob2 * 0.018, 0.05 + swing_drop, g)
-			f_r = lerpf(0.18, 0.26, g)
+			a_r = lerpf(0.05 - wob2 * 0.018, a_drop + swing_drop, g)
+			f_r = lerpf(0.18, f_drop, g)
 			z_r = lerpf(0.06 + z_w, 0.08 + z_w, g)
 		else:
-			a_r = lerpf(0.07 + wob * 0.02, 0.42 + swing_lift, g)
-			f_r = lerpf(0.30, 0.58, g)
+			a_r = lerpf(0.07 + wob * 0.02, a_lift + swing_lift, g)
+			f_r = lerpf(0.30, f_lift, g)
 			z_r = lerpf(0.11 + z_w, 0.18 + z_w, g)
-			a_l = lerpf(0.05 - wob2 * 0.018, 0.05 + swing_drop, g)
-			f_l = lerpf(0.18, 0.26, g)
+			a_l = lerpf(0.05 - wob2 * 0.018, a_drop + swing_drop, g)
+			f_l = lerpf(0.18, f_drop, g)
 			z_l = lerpf(-0.06 - z_w, -0.08 - z_w, g)
-		# —— 头颈：歪斜 5°~15°，随步伐晃动，下巴微低 ——
+		# —— 头颈：歪斜 5°~15°，随步伐晃动，下巴微低；追击时探头更凶一点 ——
 		z_head_roll = (0.11 * _z_asym + wob * 0.035) * (1.0 - g) + (0.12 * _z_asym + 0.055 * sin(zp + 0.8) + 0.03 * sin(zp * 2.0 + 0.3)) * g
 		z_head_yaw = 0.06 * sin(zp + 0.4) * g + wob2 * 0.03 * (1.0 - g)
-		z_head_pitch = -(0.05 + 0.02 * _z_move) + 0.025 * sin(zp * 2.0 + 0.6) * g + 0.03 * maxf(0.0, sin(_t * 0.7 + _z_seed)) * (1.0 - g)
+		z_head_pitch = -(0.05 + 0.02 * _z_move) + 0.035 * c + 0.025 * sin(zp * 2.0 + 0.6) * g + 0.03 * maxf(0.0, sin(_t * 0.7 + _z_seed)) * (1.0 - g)
 
 	# 腿（玩家的站立错步已并入关键帧，丧尸沿用直腿）
 	var leg_l_base := 0.0

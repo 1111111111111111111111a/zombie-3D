@@ -940,29 +940,37 @@ func _run_mapdemo(delta: float) -> void:
 func _run_zomwalk(delta: float) -> void:
 	_zwalk_t += delta
 	var t := _zwalk_t
-	var brute_on := t >= 6.5
+	# 0–4.5 走尸闲逛 → 4.5–9.5 走尸追人 → 9.5–13.5 冲撞者闲逛 → 13.5–19 冲撞者追人
+	var brute_on := t >= 9.5
 	var z: Zombie3D = _zom_b if brute_on else _zom_w
 	if brute_on and not _zom_b.visible:
 		_zom_b.visible = true
 		_zom_w.visible = false
-		_zom_b.model.run_ratio = 0.36
+		_zom_b.model.run_ratio = 1.0
 		_zom_b.model._z_phase = 0.0
 		_zom_b.model._z_move = 0.0
+		_zom_b.model._z_chase = 0.0
+		_zom_b.model.chase_target = 0.0
 		_zom_b.model._z_stutter_cd = 2.0
-	var lt := t - (6.5 if brute_on else 0.0)
-	var center := Vector3(0.0, 0.0, -3.0)
-	var radius := 4.4
-	var ang := -0.9 + lt * (0.30 if brute_on else 0.36)
+	var lt := t - (9.5 if brute_on else 0.0)
+	var chase := lt >= (4.0 if brute_on else 4.5)
+	z.model.run_ratio = 1.0
+	z.model.chase_target = 1.0 if chase else 0.0
+	# 走位放在空地中央（x 2.4~7.6, z -2.0~3.2），镜头绕行半径内没有树/石挡镜
+	var center := Vector3(5.0, 0.0, 0.6)
+	var radius := 2.6
+	var spd := (0.34 if not chase else 0.52) if brute_on else (0.38 if not chase else 0.58)
+	var ang := -0.9 + lt * spd
 	z.global_position = center + Vector3(sin(ang) * radius, 0.0, cos(ang) * radius)
 	z.rotation.y = PI * 0.5 - ang
 	z.yaw = z.rotation.y
-	# 镜头：前侧 3/4（能看到正脸和拖步）慢慢绕到侧面
+	# 镜头：前侧 3/4（能看到正脸、前伸的双臂和拖步）慢慢绕到侧面
 	var fwd := Vector3(cos(ang), 0.0, -sin(ang))
-	var delta_a := lerpf(-0.85, 0.55, clampf(lt / 6.5, 0.0, 1.0))
+	var delta_a := lerpf(-0.85, 0.55, clampf(lt / 9.5, 0.0, 1.0))
 	var off := Basis(Vector3.UP, delta_a) * fwd
 	var tgt := z.global_position + Vector3(0.0, 1.12 if not brute_on else 1.55, 0.0)
-	var dd := 4.1 if not brute_on else 5.6
-	cam.global_position = tgt + off * dd + Vector3(0.0, 1.5 if not brute_on else 2.0, 0.0)
+	var dd := 3.5 if not brute_on else 4.6
+	cam.global_position = tgt + off * dd + Vector3(0.0, 1.35 if not brute_on else 1.85, 0.0)
 	cam.look_at(tgt, Vector3.UP)
 
 

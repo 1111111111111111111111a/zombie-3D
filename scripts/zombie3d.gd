@@ -119,6 +119,7 @@ func _physics_process(delta: float) -> void:
 		var sv := (_stag_dist / _stag_dur) * w / 1.018
 		velocity = Vector3(_stag_dir.x * sv, 0.0, _stag_dir.z * sv)
 		model.run_ratio = move_toward(model.run_ratio, 0.3, delta * 5.0)
+		model.chase_target = 0.0
 		move_and_slide()
 		global_position.y = 0.0
 		rotation.y = yaw
@@ -169,6 +170,8 @@ func _physics_process(delta: float) -> void:
 
 	var want_run := 1.0 if mv.length() > 0.1 else 0.0
 	model.run_ratio = move_toward(model.run_ratio, want_run, delta * 5.0)
+	# v0.22 追击权重：闲逛拖步走（0）↔ 追人前扑（1）——只在真正追人且还在移动时为 1
+	model.chase_target = 1.0 if (state == "chase" and mv.length() > 0.1) else 0.0
 	velocity.x = mv.x * speed + _knock.x
 	velocity.z = mv.z * speed + _knock.z
 	velocity.y = 0.0
