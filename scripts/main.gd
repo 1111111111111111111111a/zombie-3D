@@ -44,6 +44,9 @@ var _topwalk_t := 0.0
 var _topwalk_stage := 0
 var _tw_z: Zombie3D = null
 var zomwalk_mode := false   # 丧尸行走展示（--zomwalk）
+var zomdown_mode := false   # v0.30 丧尸倒地躺平 / 趴地起身展示（--zomdown）
+var _zdown_t := 0.0
+var _zdown_stage := 0
 var _zwalk_t := 0.0
 var zomidle_mode := false   # 怪物待机姿态近景（--zomidle）
 var mapdemo_mode := false   # v0.20 地图场景建模展示（--mapdemo）：无 HUD，镜头依次扫破屋/栅栏/树石
@@ -98,6 +101,7 @@ func _ready() -> void:
 	mapdemo_mode = "--mapdemo" in OS.get_cmdline_user_args()
 	zomidle_mode = "--zomidle" in OS.get_cmdline_user_args()
 	zomwalk_mode = "--zomwalk" in OS.get_cmdline_user_args()
+	zomdown_mode = "--zomdown" in OS.get_cmdline_user_args()
 	topwalk_mode = "--topwalk" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
@@ -139,6 +143,18 @@ func _ready() -> void:
 			_zom_b.rotation.y = _zom_b.yaw
 			if _zom_b._bar != null:
 				_zom_b._bar.visible = false
+	if zomdown_mode:
+		player.demo_control = true
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+		player.global_position = Vector3(0.0, 0.0, 14.0)
+		_zom_w = spawn_zombie("walker", Vector3(0.0, 0.0, -2.0), false)
+		if _zom_w != null:
+			_zom_w.player = null
+			_zom_w.yaw = PI
+			_zom_w.rotation.y = PI
+			if _zom_w._bar != null:
+				_zom_w._bar.visible = false
 	if zomwalk_mode:
 		player.demo_control = true
 		player.demo_move = Vector3.ZERO
@@ -154,7 +170,7 @@ func _ready() -> void:
 		_zom_w.model.run_ratio = 0.40
 	_build_camera()
 	_build_hud()
-	if zomdemo_mode or mapdemo_mode or zomidle_mode or zomwalk_mode:
+	if zomdemo_mode or mapdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode:
 		hud.visible = false
 	if not showcase_mode:
 		_sfx_pick = AudioStreamPlayer.new()
@@ -1048,6 +1064,31 @@ func _run_zomdemo(delta: float) -> void:
 	cam.look_at(target, Vector3.UP)
 
 
+# v0.30 丧尸倒地/起身展示（--zomdown）：
+# 0–1.2 站立待机 → 1.2 后倒仰躺（躺 2.7s，带抽搐）→ 3.9 翻身趴地→撑地→跪起→蹲起→站直（约 7.8s）
+# → 9.3 前扑趴地 → 11.0 直接从趴地撑起站直（约 14.3s）
+func _run_zomdown(delta: float) -> void:
+	_zdown_t += delta
+	var t := _zdown_t
+	if _zdown_stage == 0 and t >= 1.2:
+		_zdown_stage = 1
+		_zom_w.model.play_down("supine", 0.72)
+	elif _zdown_stage == 1 and t >= 3.9:
+		_zdown_stage = 2
+		_zom_w.model.play_getup(3.9)
+	elif _zdown_stage == 2 and t >= 9.3:
+		_zdown_stage = 3
+		_zom_w.model.play_down("prone", 0.72)
+	elif _zdown_stage == 3 and t >= 11.0:
+		_zdown_stage = 4
+		_zom_w.model.play_getup(3.3)
+	# 镜头：从右前侧 3/4 看侧面动作，缓慢推近
+	var u := clampf(t / 14.6, 0.0, 1.0)
+	var target := Vector3(0.0, lerpf(0.62, 0.86, smoothstep(0.0, 0.5, u)), -2.0)
+	cam.global_position = Vector3(lerpf(3.70, 3.10, u), lerpf(1.02, 1.22, u), lerpf(-0.80, -1.55, u))
+	cam.look_at(target, Vector3.UP)
+
+
 func _run_faceshot(delta: float) -> void:
 	# 调试用：正脸 3/4 近景慢扫（看脸部几何/布线）
 	_face_t += delta
@@ -1382,6 +1423,9 @@ func _process(delta: float) -> void:
 		return
 	if zomwalk_mode and cam != null and _zom_w != null:
 		_run_zomwalk(delta)
+		return
+	if zomdown_mode and cam != null and _zom_w != null:
+		_run_zomdown(delta)
 		return
 	if mapdemo_mode and cam != null:
 		_run_mapdemo(delta)

@@ -70,6 +70,12 @@ var stagger_t := -1.0     # v0.18 敌人被踢中后的趔趄后仰计时（秒�
 var stagger_dur := 0.70
 var dead := false
 var _dead_t := 0.0
+# v0.30 丧尸倒地/趴地起身
+var _down_state := ""        # "" / "fall" / "lie" / "getup"
+var _down_mode := "supine"   # supine 仰躺 / prone 趴地
+var _down_t := 0.0
+var _down_dur := 0.70
+var _lie_seed := 0.0
 var _t := 0.0
 var hunch := 0.0
 # 丧尸站立/行走（v0.21）：不对称拖步、卡顿节奏、站↔走缓冲
@@ -2132,6 +2138,177 @@ func play_hit() -> void:
 	hit_t = 0.20
 
 
+# ———————— v0.30 丧尸倒地躺平 / 趴地起身 ————————
+# 姿势表 21 项：[躯干x,y,z, 头x,y,z, 左臂x,y,z, 左肘, 右臂x,y,z, 右肘, 左腿x,z, 左膝, 右腿x,z, 右膝, 根节点抬高]
+# 符号口径：躯干/肢体 x 负 = 向前弯（驼背）；头 x 正 = 抬脸；腿 x 正 = 大腿前摆，膝负 = 小腿后折
+const ZP_STAND := [-0.315, 0.08, 0.03, 0.126, 0.0, 0.10, 0.07, 0.0, -0.11, 0.30, 0.08, 0.0, 0.10, 0.30, 0.14, -0.035, -0.22, -0.11, 0.035, -0.06, -0.03]
+const ZP_SUPINE := [-0.06, 0.10, 0.06, 0.22, 0.35, 0.55, -0.15, 0.0, -0.62, 0.35, 0.25, 0.0, 0.58, 0.85, 0.28, -0.14, -0.65, 0.03, 0.16, -0.10, 0.135]
+const ZP_ROLL := [-0.12, 0.0, 0.0, 0.15, 0.15, 0.15, 0.55, 0.15, -0.22, 1.10, 0.55, 0.0, 0.25, 1.05, 0.35, -0.04, -0.70, 0.15, 0.05, -0.35, 0.135]
+const ZP_PRONE := [0.05, -0.05, 0.02, 0.55, 0.50, 0.25, 1.25, 0.18, -0.42, 0.65, 0.55, 0.0, 0.72, 1.45, 0.12, -0.15, -0.50, 0.0, 0.14, -0.12, 0.125]
+const ZP_PUSH := [0.28, 0.0, 0.0, 0.50, 0.10, 0.12, 1.22, 0.0, -0.24, 0.18, 1.20, 0.0, 0.24, 0.15, 0.0, -0.12, -0.15, 0.06, 0.12, -0.10, 0.06]
+const ZP_KNEEL := [-0.10, 0.05, 0.03, 0.35, -0.05, 0.10, 0.75, 0.0, -0.22, 0.55, 0.55, 0.0, 0.22, 0.35, 1.25, -0.14, -1.60, 0.15, 0.12, -1.75, -0.30]
+const ZP_CROUCH := [-0.40, 0.05, 0.05, 0.32, 0.0, 0.12, 0.30, 0.0, -0.16, 0.35, 0.22, 0.0, 0.16, 0.45, 1.05, -0.14, -1.75, 0.95, 0.14, -1.65, -0.28]
+const ZP_FALL_S_MID := [-0.20, 0.05, 0.0, 0.30, 0.10, 0.15, 0.55, 0.05, -0.35, 0.45, 0.38, 0.0, 0.36, 0.50, 0.55, -0.10, -1.05, 0.35, 0.10, -0.60, 0.02]
+const ZP_FALL_P_MID := [-0.35, 0.0, 0.0, 0.35, 0.0, 0.05, 0.95, 0.05, -0.30, 0.40, 0.85, 0.0, 0.30, 0.40, 0.40, -0.10, -0.80, 0.20, 0.10, -0.45, -0.02]
+const Z_GETUP_PUSH_T := 0.32      # 撑起时躯干抬起的最大俯仰角（再大手臂够不到地）
+const Z_GETUP_ROLL_T := 0.75      # 仰躺翻到趴地的时间
+
+func play_down(mode: String = "supine", dur: float = 0.70) -> void:
+	# 倒地：supine 后倒仰躺（像被击倒/装死），prone 前扑趴地（脸朝下）
+	_down_state = "fall"
+	_down_mode = mode
+	_down_t = 0.0
+	_down_dur = maxf(0.25, dur)
+	_lie_seed = float(get_instance_id() % 131) * 0.37
+	attack_t = -1.0
+	hit_t = 0.0
+	stagger_t = 0.0
+
+func play_getup(dur: float = 3.2) -> void:
+	# 趴地起身：若当前仰躺会先翻身到趴地；到位后双手撑地→收腿跪起→蹲起→站直（起身后朝向会转 180°，与真实翻身一致）
+	if _down_state == "":
+		_down_mode = "prone"
+	_down_state = "getup"
+	_down_t = 0.0
+	_down_dur = maxf(1.2, dur)
+	attack_t = -1.0
+
+func _zpose_lerp(a: Array, b: Array, u: float) -> Array:
+	var o: Array = []
+	for i in a.size():
+		o.append(lerpf(float(a[i]), float(b[i]), u))
+	return o
+
+func _zpose_apply(pose: Array, q: Quaternion) -> void:
+	torso.rotation = Vector3(pose[0], pose[1], pose[2])
+	head.rotation = Vector3(pose[3], pose[4], pose[5])
+	arm_l.rotation = Vector3(pose[6], pose[7], pose[8])
+	fore_l.rotation.x = pose[9]
+	arm_r.rotation = Vector3(pose[10], pose[11], pose[12])
+	fore_r.rotation.x = pose[13]
+	leg_l.rotation = Vector3(pose[14], 0.0, pose[15])
+	shin_l.rotation.x = pose[16]
+	leg_r.rotation = Vector3(pose[17], 0.0, pose[18])
+	shin_r.rotation.x = pose[19]
+	if pelvis != null:
+		pelvis.rotation = Vector3.ZERO
+	if weapon != null:
+		weapon.rotation = Vector3.ZERO
+	var lf := 1.34 if kind == "brute" else 1.0   # 冲撞者体型更厚，躺地时抬高也按比例放大
+	root_visual.position = Vector3(0.0, float(pose[20]) * (lf if float(pose[20]) > 0.0 else 1.0), 0.0)
+	root_visual.quaternion = q
+
+func _q_pitch(a: float) -> Quaternion:
+	return Quaternion(Vector3(1.0, 0.0, 0.0), a)
+
+func _process_down(delta: float) -> void:
+	_t += delta
+	if _shadow != null:
+		_shadow.visible = false
+	var sgn_x := Vector3(1.0, 0.0, 0.0)
+	if _down_state == "fall":
+		_down_t += delta
+		var u := clampf(_down_t / _down_dur, 0.0, 1.0)
+		var e := 1.0 - pow(1.0 - u, 2.4)
+		var is_sup := _down_mode == "supine"
+		var q := Quaternion.IDENTITY.slerp(_q_pitch(1.52 if is_sup else -1.52), e)
+		var mid: Array = ZP_FALL_S_MID if is_sup else ZP_FALL_P_MID
+		var tgt: Array = ZP_SUPINE if is_sup else ZP_PRONE
+		var pose: Array
+		if e < 0.42:
+			pose = _zpose_lerp(ZP_STAND, mid, smoothstep(0.0, 0.42, e))
+		else:
+			pose = _zpose_lerp(mid, tgt, smoothstep(0.42, 1.0, e))
+		# 着地瞬间轻微回弹（躯干/头被地面磕一下）
+		if e >= 0.82:
+			var b := sin((e - 0.82) / 0.18 * PI) * 0.10
+			pose[0] = float(pose[0]) + b
+			pose[3] = float(pose[3]) - b * 0.8
+		_zpose_apply(pose, q)
+		if u >= 1.0:
+			_down_state = "lie"
+			_down_t = 0.0
+	elif _down_state == "lie":
+		_down_t += delta
+		var is_sup := _down_mode == "supine"
+		var target: Array = ZP_SUPINE if is_sup else ZP_PRONE
+		var pose: Array = target.duplicate()
+		# 躺地微动：胸口起伏、头慢慢偏一下、偶尔一条腿/手指抽一下（不是完全静止的模型）
+		var lt := _down_t + _lie_seed
+		var br := sin(lt * 1.35)
+		var roll := sin(lt * 0.5) * 0.10
+		var jerk := maxf(0.0, sin(lt * 1.7) - 0.90) * 4.0
+		var twitch := maxf(0.0, sin(lt * 2.9 + 1.3) - 0.94) * 6.0
+		pose[0] = float(pose[0]) + br * 0.018
+		pose[3] = float(pose[3]) + br * 0.02
+		pose[5] = float(pose[5]) + roll
+		pose[4] = float(pose[4]) + sin(lt * 0.37) * 0.06
+		pose[13] = float(pose[13]) + jerk * 0.55   # 右前臂手指抽动
+		pose[17] = float(pose[17]) + jerk * 0.22   # 右腿抽一下
+		pose[19] = float(pose[19]) - jerk * 0.30
+		pose[9] = float(pose[9]) + twitch * 0.25
+		_zpose_apply(pose, _q_pitch(1.52 if is_sup else -1.52))
+	elif _down_state == "getup":
+		_down_t += delta
+		var sup0 := _down_mode == "supine"
+		var roll_t := Z_GETUP_ROLL_T if sup0 else 0.0
+		var q_prone := _q_pitch(-1.52)
+		var rolled := false
+		var u_all := clampf(_down_t / _down_dur, 0.0, 1.0)
+		if sup0 and _down_t < roll_t:
+			# 仰躺 → 侧身 → 趴地（绕身体长轴翻滚）
+			var r := smoothstep(0.0, 1.0, _down_t / roll_t)
+			var q := Quaternion(Vector3(0.0, 0.0, 1.0), r * PI) * _q_pitch(1.52)
+			var pose: Array
+			if r < 0.5:
+				pose = _zpose_lerp(ZP_SUPINE, ZP_ROLL, smoothstep(0.0, 0.5, r))
+			else:
+				pose = _zpose_lerp(ZP_ROLL, ZP_PRONE, smoothstep(0.5, 1.0, r))
+			_zpose_apply(pose, q)
+			return
+		if sup0:
+			q_prone = Quaternion(Vector3(0.0, 0.0, 1.0), PI) * _q_pitch(1.52)
+			rolled = true
+		# 趴地阶段时间轴（总长 _down_dur - roll_t）：A 预备 → B 撑起 → C 收腿跪起 → D 蹲起 → E 站直
+		var total := maxf(0.5, _down_dur - roll_t)
+		var tp := clampf((_down_t - roll_t) / total, 0.0, 1.0) * 3.15
+		var phi := 0.0
+		var pose: Array
+		if tp < 0.35:
+			var u := smoothstep(0.0, 0.35, tp)
+			pose = _zpose_lerp(ZP_PRONE, ZP_PRONE, u)
+			pose[3] = float(pose[3]) + 0.10 * u
+			phi = 0.0
+		elif tp < 1.10:
+			var u := smoothstep(0.35, 1.10, tp)
+			pose = _zpose_lerp(ZP_PRONE, ZP_PUSH, u)
+			phi = lerpf(0.0, Z_GETUP_PUSH_T, u)
+		elif tp < 1.85:
+			var u := smoothstep(1.10, 1.85, tp)
+			pose = _zpose_lerp(ZP_PUSH, ZP_KNEEL, u)
+			phi = lerpf(Z_GETUP_PUSH_T, 0.95, u)
+		elif tp < 2.60:
+			var u := smoothstep(1.85, 2.60, tp)
+			pose = _zpose_lerp(ZP_KNEEL, ZP_CROUCH, u)
+			phi = lerpf(0.95, 1.28, u)
+		else:
+			var u := smoothstep(2.60, 3.15, tp)
+			pose = _zpose_lerp(ZP_CROUCH, ZP_STAND, u)
+			phi = lerpf(1.28, 1.52, u)
+		var dir_x := -1.0 if rolled else 1.0
+		var q := Quaternion(sgn_x, dir_x * phi) * q_prone
+		_zpose_apply(pose, q)
+		if _down_t >= _down_dur:
+			# 起身完成：翻身过来的朝向已转 180°，把朝向记到模型自身上，根节点姿势交还正常流程
+			if rolled:
+				rotation.y += PI
+			root_visual.rotation = Vector3.ZERO
+			root_visual.position = Vector3.ZERO
+			_down_state = ""
+			_down_mode = "prone"
+			if _shadow != null:
+				_shadow.visible = true
+
 # v0.18 敌人被踢中：往后趔趄两步的踉跄（后仰、双臂前伸乱抓、两脚倒腾着后退）
 func play_stagger(dur: float = 0.70) -> void:
 	stagger_t = dur
@@ -2170,6 +2347,10 @@ func _process(delta: float) -> void:
 		arm_r.rotation.x = 0.75 * dp
 		if _shadow != null:
 			_shadow.visible = false
+		return
+
+	if _down_state != "":
+		_process_down(delta)
 		return
 
 	_t += delta
