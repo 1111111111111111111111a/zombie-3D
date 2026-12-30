@@ -1020,7 +1020,7 @@ func _run_zomidle(delta: float) -> void:
 func _run_zomdemo(delta: float) -> void:
 	_zomdemo_t += delta
 	var t := _zomdemo_t
-	var w_on := t < 4.5
+	var w_on := t < 5.6
 	var target: Vector3
 	var dist: float
 	var cam_y: float
@@ -1028,22 +1028,22 @@ func _run_zomdemo(delta: float) -> void:
 	if w_on:
 		target = _zom_w.global_position + Vector3(0.0, 1.02, 0.0)
 		dist = 2.25
-		cam_y = lerpf(0.30, 0.85, clampf((t - 1.5) / 3.0, 0.0, 1.0))
-		ang = -0.60 + lerpf(0.0, 1.70, clampf(t / 4.5, 0.0, 1.0))
-		if _zom_atk == 0 and t > 1.9:
-			_zom_atk = 1
-			_zom_w.model.play_attack(0.62)
-		if _zom_atk == 1 and t > 3.2:
-			_zom_atk = 2
-			_zom_w.model.play_attack(0.62)
+		cam_y = lerpf(0.30, 0.85, clampf((t - 1.2) / 4.4, 0.0, 1.0))
+		ang = -0.60 + lerpf(0.0, 1.70, clampf(t / 5.6, 0.0, 1.0))
+		var wt := [1.5, 2.5, 3.5, 4.5]   # v0.26 一次演示走尸 4 招（随机顺序由 randi 决定，演示里按顺序）
+		if _zom_atk < wt.size() and t > wt[_zom_atk]:
+			_zom_w.model.play_attack(0.62, "slash", _zom_atk)
+			_zom_atk += 1
 	else:
 		target = _zom_b.global_position + Vector3(0.0, 1.45, 0.0)
 		dist = 3.75
-		cam_y = lerpf(0.35, 1.05, clampf((t - 5.5) / 3.5, 0.0, 1.0))
-		ang = -0.60 + lerpf(0.0, 1.60, clampf((t - 4.5) / 4.5, 0.0, 1.0))
-		if _zom_atk == 2 and t > 6.1:
-			_zom_atk = 3
-			_zom_b.model.play_attack(0.62)
+		cam_y = lerpf(0.35, 1.05, clampf((t - 5.6) / 3.5, 0.0, 1.0))
+		ang = -0.60 + lerpf(0.0, 1.60, clampf((t - 5.6) / 4.5, 0.0, 1.0))
+		var bt := [6.2, 7.2, 8.2]   # 冲撞者 3 招
+		var bi := _zom_atk - 4
+		if bi >= 0 and bi < bt.size() and t > bt[bi]:
+			_zom_b.model.play_attack(0.62, "slash", bi)
+			_zom_atk += 1
 	cam.global_position = target + Vector3(sin(ang) * dist * cos(cam_y * 0.35), cam_y, cos(ang) * dist * cos(cam_y * 0.35))
 	cam.look_at(target, Vector3.UP)
 
