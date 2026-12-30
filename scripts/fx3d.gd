@@ -301,6 +301,35 @@ static func spawn_pickup(parent: Node3D, from: Vector3, target: Node3D, kind: St
 		mat.emission = Color(0.30, 0.72, 0.90)
 		mat.emission_energy_multiplier = 1.4
 		mat.roughness = 0.35
+	elif kind == "cloth":
+		var cm := BoxMesh.new()
+		cm.size = Vector3(0.28, 0.11, 0.23)
+		mi.mesh = cm
+		mat.albedo_color = Color(0.56, 0.60, 0.38)
+	elif kind == "parts":
+		var pm2 := BoxMesh.new()
+		pm2.size = Vector3(0.24, 0.15, 0.19)
+		mi.mesh = pm2
+		mat.albedo_color = Color(0.62, 0.66, 0.70)
+		mat.metallic = 0.65
+		mat.roughness = 0.38
+	elif kind == "bandage":
+		var bm2 := BoxMesh.new()
+		bm2.size = Vector3(0.27, 0.13, 0.19)
+		mi.mesh = bm2
+		mat.albedo_color = Color(0.94, 0.95, 0.91)
+		mat.emission_enabled = true
+		mat.emission = Color(0.55, 0.95, 0.62)
+		mat.emission_energy_multiplier = 0.35
+	elif kind == "food":
+		var cyl := CylinderMesh.new()
+		cyl.top_radius = 0.09
+		cyl.bottom_radius = 0.09
+		cyl.height = 0.19
+		mi.mesh = cyl
+		mat.albedo_color = Color(0.86, 0.62, 0.26)
+		mat.metallic = 0.45
+		mat.roughness = 0.42
 	else:
 		mi.mesh = faceted_sphere(0.12, 5, 3, 0.28)
 		mat.albedo_color = Color(0.56, 0.56, 0.54)

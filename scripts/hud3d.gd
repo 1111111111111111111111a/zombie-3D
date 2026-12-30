@@ -26,6 +26,18 @@ var _knob_off := Vector2.ZERO
 var _flash := {}            # 按钮高亮光圈剩余时间（真实触屏/演示按下都会亮）
 var _toast := ""
 var _toast_t := 0.0
+
+# —— 生存背包 / 拾取流 / 搜刮木箱标记 ——
+var bag_open := false
+var inv_counts := {}
+var cam: Camera3D = null
+var crates_ref: Array = []
+var _pickup_feed: Array = []
+var _sb_panel: StyleBoxFlat
+var _sb_card: StyleBoxFlat
+var _sb_btn_ok: StyleBoxFlat
+var _sb_btn_dim: StyleBoxFlat
+const BAG_ITEM_ORDER := ["bandage", "food", "cloth", "parts", "wood", "stone"]
 var _sb_slot_idle: StyleBoxFlat
 var _sb_slot_act: StyleBoxFlat
 
@@ -69,6 +81,26 @@ func _ready() -> void:
 	_sb_slot_act.border_color = Color(0.96, 0.76, 0.34, 0.95)
 	_sb_slot_act.set_border_width_all(3)
 	_sb_slot_act.set_corner_radius_all(10)
+	_sb_panel = StyleBoxFlat.new()
+	_sb_panel.bg_color = Color(0.065, 0.075, 0.07, 0.96)
+	_sb_panel.border_color = Color(0.96, 0.79, 0.38, 0.65)
+	_sb_panel.set_border_width_all(2)
+	_sb_panel.set_corner_radius_all(12)
+	_sb_card = StyleBoxFlat.new()
+	_sb_card.bg_color = Color(0.11, 0.12, 0.115, 0.94)
+	_sb_card.border_color = Color(1.0, 0.96, 0.86, 0.14)
+	_sb_card.set_border_width_all(1)
+	_sb_card.set_corner_radius_all(8)
+	_sb_btn_ok = StyleBoxFlat.new()
+	_sb_btn_ok.bg_color = Color(0.14, 0.31, 0.17, 0.96)
+	_sb_btn_ok.border_color = Color(0.46, 0.96, 0.56, 0.85)
+	_sb_btn_ok.set_border_width_all(2)
+	_sb_btn_ok.set_corner_radius_all(6)
+	_sb_btn_dim = StyleBoxFlat.new()
+	_sb_btn_dim.bg_color = Color(0.10, 0.11, 0.10, 0.92)
+	_sb_btn_dim.border_color = Color(1.0, 1.0, 1.0, 0.12)
+	_sb_btn_dim.set_border_width_all(1)
+	_sb_btn_dim.set_corner_radius_all(6)
 	set_process(true)
 	set_process_input(true)
 
@@ -82,6 +114,10 @@ func _process(delta: float) -> void:
 		_flash[k] = float(_flash[k]) - delta
 		if float(_flash[k]) <= 0.0:
 			_flash.erase(k)
+	for i in range(_pickup_feed.size() - 1, -1, -1):
+		_pickup_feed[i]["t"] = float(_pickup_feed[i]["t"]) - delta
+		if float(_pickup_feed[i]["t"]) <= 0.0:
+			_pickup_feed.remove_at(i)
 	# 跟随视口逻辑尺寸（stretch canvas_items 下为 1280×720，宽屏手机 expand 自动贴边）
 	var vs := canvas.get_viewport_rect().size
 	if vs.x > 100.0 and vs.y > 100.0:
@@ -132,6 +168,16 @@ func _to_canvas_pos(screen_pos: Vector2) -> Vector2:
 	return canvas.get_global_transform_with_canvas().affine_inverse() * screen_pos
 
 func _touch_down(idx: int, pos: Vector2) -> bool:
+	if bag_open:
+		return _bag_click(pos)
+	if pos.distance_to(_bandage_c()) <= 42.0:
+		flash_button("bandage", 0.22)
+		trigger_ui("bandage")
+		return true
+	if pos.distance_to(_bag_c()) <= 42.0:
+		flash_button("backpack", 0.22)
+		open_bag()
+		return true
 	# 底部四格切枪栏
 	for i in 4:
 		var r := _slot_rect(i).grow(4.0)
@@ -189,6 +235,9 @@ func _input(event: InputEvent) -> void:
 		else:
 			_touch_up(event.index)
 	elif event is InputEventScreenDrag:
+		if bag_open:
+			get_viewport().set_input_as_handled()
+			return
 		if event.index == _joy_id:
 			_update_joy_vec(_to_canvas_pos(event.position))
 			get_viewport().set_input_as_handled()
@@ -212,6 +261,7 @@ func set_hp(h: float, m: float) -> void:
 
 
 func set_inv(inv: Dictionary) -> void:
+	inv_counts = inv.duplicate()
 	wood = int(inv.get("wood", 0))
 	stone = int(inv.get("stone", 0))
 	crystal = int(inv.get("crystal", 0))
@@ -259,23 +309,19 @@ func _on_draw() -> void:
 		c.draw_rect(Rect2(bar.position.x + 4.0, bar.position.y + 3.0, maxf(0.0, fw - 8.0), 5.0), Color(1.0, 0.68, 0.58, 0.32))
 
 	# —— 右上：资源 ——
-	var rw := 228.0
-	var rx := _w - 28.0 - rw
-	var rows := 3 if crystal > 0 else 2
-	c.draw_style_box(_bg, Rect2(rx, 24.0, rw, 26.0 + 54.0 * rows))
-	var r1 := 24.0 + 12.0
-	_draw_wood_icon(c, Vector2(rx + 20.0, r1 + 12.0))
-	_draw_outlined(c, Vector2(rx + 66.0, r1 + 31.0), "木材", 20, Color(0.88, 0.85, 0.78), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
-	c.draw_string(font, Vector2(rx + 20.0, r1 + 31.0), str(wood), HORIZONTAL_ALIGNMENT_RIGHT, rw - 40.0, 23, Color(0.98, 0.95, 0.88))
-	var r2 := 24.0 + 66.0
-	_draw_stone_icon(c, Vector2(rx + 20.0, r2 + 12.0))
-	_draw_outlined(c, Vector2(rx + 66.0, r2 + 31.0), "石头", 20, Color(0.88, 0.85, 0.78), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
-	c.draw_string(font, Vector2(rx + 20.0, r2 + 31.0), str(stone), HORIZONTAL_ALIGNMENT_RIGHT, rw - 40.0, 23, Color(0.98, 0.95, 0.88))
+	var rw := 252.0
+	var rx := _w - 24.0 - rw
+	var rh := _res_panel_height()
+	c.draw_style_box(_bg, Rect2(rx, 24.0, rw, rh))
+	var cw := 122.0
+	_draw_res_cell(c, Rect2(rx + 2.0, 26.0, cw, 40.0), "wood", "木材", wood, Color(0.90, 0.87, 0.80))
+	_draw_res_cell(c, Rect2(rx + 126.0, 26.0, cw, 40.0), "stone", "石头", stone, Color(0.90, 0.87, 0.80))
+	_draw_res_cell(c, Rect2(rx + 2.0, 66.0, cw, 40.0), "cloth", "布料", int(inv_counts.get("cloth", 0)), Color(0.78, 0.84, 0.60))
+	_draw_res_cell(c, Rect2(rx + 126.0, 66.0, cw, 40.0), "parts", "零件", int(inv_counts.get("parts", 0)), Color(0.76, 0.83, 0.92))
+	_draw_res_cell(c, Rect2(rx + 2.0, 106.0, cw, 40.0), "bandage", "绷带", int(inv_counts.get("bandage", 0)), Color(0.62, 1.0, 0.68))
+	_draw_res_cell(c, Rect2(rx + 126.0, 106.0, cw, 40.0), "food", "罐头", int(inv_counts.get("food", 0)), Color(1.0, 0.82, 0.44))
 	if crystal > 0:
-		var r3 := 24.0 + 120.0
-		_draw_crystal_icon(c, Vector2(rx + 20.0, r3 + 12.0))
-		_draw_outlined(c, Vector2(rx + 66.0, r3 + 31.0), "稀有矿", 20, Color(0.74, 0.92, 0.97), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
-		c.draw_string(font, Vector2(rx + 20.0, r3 + 31.0), str(crystal), HORIZONTAL_ALIGNMENT_RIGHT, rw - 40.0, 23, Color(0.90, 0.97, 1.0))
+		_draw_res_cell(c, Rect2(rx + 2.0, 146.0, cw * 2.0 + 4.0, 40.0), "stone", "稀有矿", crystal, Color(0.74, 0.92, 0.97))
 
 	# —— 采集交互提示（靠近可采集物时在底部中央显示）——
 	if prompt != "":
@@ -297,9 +343,14 @@ func _on_draw() -> void:
 		_draw_outlined(c, Vector2(0.0, 52.0), "击杀  %d" % kills, 24, Color(0.97, 0.93, 0.84), HORIZONTAL_ALIGNMENT_CENTER, _w, 6)
 
 	# —— 手机触屏操作 UI + 小字键盘快捷键提示 ——
+	_draw_crate_markers(c)
+	_draw_pickup_feed(c)
 	if touch_ui:
 		_draw_touch_ui(c)
-	c.draw_string(font, Vector2(406.0, _h - 5.0), "键盘：WASD 移动  1–4 切枪  R 换弹  右键瞄准  空格开火  C 蹲  Shift 奔跑", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.94, 0.93, 0.88, 0.46))
+		_draw_survival_buttons(c)
+	if bag_open:
+		_draw_bag_panel(c)
+	c.draw_string(font, Vector2(336.0, _h - 5.0), "键盘：WASD 移动  1–4 切枪  R 换弹  右键瞄准  空格开火  C 蹲  B 背包  G 绷带", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.94, 0.93, 0.88, 0.46))
 
 	# —— 开场标题 ——
 	if title_alpha > 0.002:
@@ -509,3 +560,254 @@ func _draw_pistol_icon(c: Control, p: Vector2, sc: float, col: Color) -> void:
 	c.draw_colored_polygon(PackedVector2Array([p + Vector2(-13, -2) * sc, p + Vector2(-2, -2) * sc, p + Vector2(-4, 16) * sc, p + Vector2(-15, 15) * sc]), col.darkened(0.18))
 	c.draw_line(p + Vector2(-2, -1) * sc, p + Vector2(4, 5) * sc, col, 2.0 * sc)
 	c.draw_line(p + Vector2(4, 5) * sc, p + Vector2(-3, 5) * sc, col, 2.0 * sc)
+
+
+# ———————————————— 生存背包 / 补给制作 / 拾取信息 / 木箱标记 ————————————————
+func _bandage_c() -> Vector2:
+	return Vector2(_w - 346.0, _h - 162.0)
+
+func _bag_c() -> Vector2:
+	return Vector2(_w - 260.0, _h - 138.0)
+
+func _bag_panel_rect() -> Rect2:
+	return Rect2(_w * 0.5 - 435.0, _h * 0.5 - 262.0, 870.0, 524.0)
+
+func _bag_close_rect() -> Rect2:
+	var pr := _bag_panel_rect()
+	return Rect2(pr.position.x + pr.size.x - 118.0, pr.position.y + 20.0, 94.0, 42.0)
+
+func _bag_card_rect(i: int) -> Rect2:
+	var pr := _bag_panel_rect()
+	var col := i % 2
+	var row := i / 2
+	return Rect2(pr.position.x + 28.0 + float(col) * 206.0, pr.position.y + 96.0 + float(row) * 120.0, 192.0, 108.0)
+
+func _bag_use_rect(i: int) -> Rect2:
+	var r := _bag_card_rect(i)
+	return Rect2(r.position.x + 12.0, r.position.y + 66.0, r.size.x - 24.0, 32.0)
+
+func _bag_recipe_rect(i: int) -> Rect2:
+	var pr := _bag_panel_rect()
+	return Rect2(pr.position.x + 468.0, pr.position.y + 96.0 + float(i) * 98.0, 374.0, 88.0)
+
+func _bag_craft_btn_rect(i: int) -> Rect2:
+	var r := _bag_recipe_rect(i)
+	return Rect2(r.position.x + r.size.x - 104.0, r.position.y + 23.0, 90.0, 42.0)
+
+
+func open_bag() -> void:
+	bag_open = true
+	move_vec = Vector2.ZERO
+	fire_held = false
+	_joy_id = -99
+	_fire_id = -99
+	_knob_off = Vector2.ZERO
+
+
+func close_bag() -> void:
+	bag_open = false
+	move_vec = Vector2.ZERO
+	fire_held = false
+	_joy_id = -99
+	_fire_id = -99
+	_knob_off = Vector2.ZERO
+
+
+func toggle_bag() -> void:
+	if bag_open:
+		close_bag()
+	else:
+		open_bag()
+
+
+func push_pickup(text: String, col: Color) -> void:
+	_pickup_feed.push_front({"text": text, "col": col, "t": 2.8})
+	while _pickup_feed.size() > 4:
+		_pickup_feed.pop_back()
+
+
+func _bag_click(pos: Vector2) -> bool:
+	if _bag_close_rect().has_point(pos) or not _bag_panel_rect().has_point(pos):
+		close_bag()
+		return true
+	for i in BAG_ITEM_ORDER.size():
+		if i < 2 and _bag_use_rect(i).has_point(pos):
+			var k: String = BAG_ITEM_ORDER[i]
+			close_bag()
+			trigger_ui("use_bandage" if k == "bandage" else "use_food")
+			return true
+	for j in Player3D.CRAFT_RECIPES.size():
+		if _bag_craft_btn_rect(j).has_point(pos):
+			var rid := String(Player3D.CRAFT_RECIPES[j]["id"])
+			flash_button("craft_" + rid, 0.24)
+			trigger_ui("craft:" + rid)
+			return true
+	return true
+
+
+func _draw_survival_buttons(c: Control) -> void:
+	var band_n := int(inv_counts.get("bandage", 0))
+	var healing_band := player != null and player.heal_kind == "bandage"
+	var bc := _bandage_c()
+	_draw_round_btn(c, bc, 36.0, "", "", bc, false, healing_band, band_n == 0 and not healing_band)
+	_draw_surv_icon(c, "bandage", bc + Vector2(0.0, -9.0), 0.72)
+	_draw_outlined(c, Vector2(bc.x - 40.0, bc.y + 28.0), "包扎" if healing_band else "绷带", 14, Color(0.95, 0.96, 0.90), HORIZONTAL_ALIGNMENT_CENTER, 80.0, 4)
+	_draw_outlined(c, Vector2(bc.x + 6.0, bc.y - 22.0), "×%d" % band_n, 15, Color(1.0, 0.92, 0.65) if band_n > 0 else Color(1.0, 0.5, 0.4), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+	if healing_band and player != null:
+		var hp_p := player.heal_progress()
+		c.draw_arc(bc, 41.0, -PI * 0.5, -PI * 0.5 + TAU * hp_p, 40, Color(0.42, 1.0, 0.54, 0.95), 4.5, true)
+	elif _flash.has("bandage"):
+		c.draw_arc(bc, 40.5, 0.0, TAU, 40, Color(0.55, 1.0, 0.65, 0.85), 3.5, true)
+
+	var bag_c := _bag_c()
+	_draw_round_btn(c, bag_c, 35.0, "", "", bag_c, bag_open, false, false)
+	_draw_bag_icon(c, bag_c + Vector2(0.0, -9.0))
+	_draw_outlined(c, Vector2(bag_c.x - 40.0, bag_c.y + 28.0), "背包", 14, Color(0.95, 0.92, 0.84), HORIZONTAL_ALIGNMENT_CENTER, 80.0, 4)
+	if player != null and (player.can_craft("bandage") or player.can_craft("shells")) and not bag_open:
+		c.draw_circle(bag_c + Vector2(25.0, -25.0), 6.0, Color(0.42, 1.0, 0.50))
+
+
+func _draw_bag_icon(c: Control, p: Vector2) -> void:
+	var r := Rect2(p.x - 12.0, p.y - 12.0, 24.0, 24.0)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.52, 0.42, 0.26)
+	sb.set_corner_radius_all(4)
+	c.draw_style_box(sb, r)
+	c.draw_rect(Rect2(p.x - 12.0, p.y - 12.0, 24.0, 8.0), Color(0.40, 0.31, 0.19))
+	c.draw_rect(Rect2(p.x - 8.0, p.y - 15.0, 16.0, 3.0), Color(0.34, 0.26, 0.16))
+	c.draw_rect(Rect2(p.x - 6.0, p.y + 2.0, 12.0, 7.0), Color(0.42, 0.33, 0.20))
+
+
+func _draw_surv_icon(c: Control, kind: String, p: Vector2, sc: float = 1.0) -> void:
+	match kind:
+		"bandage":
+			c.draw_rect(Rect2(p.x - 17.0 * sc, p.y - 11.0 * sc, 34.0 * sc, 22.0 * sc), Color(0.95, 0.96, 0.93))
+			c.draw_rect(Rect2(p.x - 4.0 * sc, p.y - 8.0 * sc, 8.0 * sc, 16.0 * sc), Color(0.86, 0.20, 0.16))
+			c.draw_rect(Rect2(p.x - 10.0 * sc, p.y - 3.0 * sc, 20.0 * sc, 6.0 * sc), Color(0.86, 0.20, 0.16))
+		"food":
+			c.draw_rect(Rect2(p.x - 12.0 * sc, p.y - 12.0 * sc, 24.0 * sc, 24.0 * sc), Color(0.84, 0.60, 0.25))
+			c.draw_rect(Rect2(p.x - 12.0 * sc, p.y - 13.0 * sc, 24.0 * sc, 4.0 * sc), Color(0.76, 0.78, 0.78))
+			c.draw_rect(Rect2(p.x - 12.0 * sc, p.y + 9.0 * sc, 24.0 * sc, 3.5 * sc), Color(0.66, 0.68, 0.68))
+		"cloth":
+			c.draw_rect(Rect2(p.x - 16.0 * sc, p.y - 5.0 * sc, 32.0 * sc, 15.0 * sc), Color(0.46, 0.50, 0.32))
+			c.draw_rect(Rect2(p.x - 14.0 * sc, p.y - 12.0 * sc, 28.0 * sc, 10.0 * sc), Color(0.62, 0.66, 0.44))
+		"parts":
+			c.draw_circle(p, 13.0 * sc, Color(0.62, 0.65, 0.68))
+			for k in 8:
+				var a := float(k) * TAU / 8.0
+				c.draw_rect(Rect2(p.x + cos(a) * 13.0 * sc - 3.0 * sc, p.y + sin(a) * 13.0 * sc - 3.0 * sc, 6.0 * sc, 6.0 * sc), Color(0.62, 0.65, 0.68))
+			c.draw_circle(p, 5.5 * sc, Color(0.10, 0.11, 0.11))
+		"wood":
+			_draw_wood_icon(c, p - Vector2(17.0, 0.0))
+		_:
+			_draw_stone_icon(c, p - Vector2(18.0, 0.0))
+
+
+func _res_panel_height() -> float:
+	return 164.0 if crystal > 0 else 126.0
+
+
+func _draw_res_cell(c: Control, r: Rect2, kind: String, label: String, val: int, col: Color) -> void:
+	var cy := r.get_center().y
+	if kind == "wood" or kind == "stone":
+		_draw_surv_icon(c, kind, Vector2(r.position.x + 20.0, cy), 0.62)
+	else:
+		_draw_surv_icon(c, kind, Vector2(r.position.x + 22.0, cy), 0.56)
+	_draw_outlined(c, Vector2(r.position.x + 38.0, cy + 6.0), label, 15, col, HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	_draw_outlined(c, Vector2(r.position.x + 68.0, cy + 6.0), "×%d" % val, 16, Color(0.99, 0.97, 0.92), HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 74.0, 4)
+
+
+func _draw_pickup_feed(c: Control) -> void:
+	if bag_open or _pickup_feed.is_empty():
+		return
+	var base_y := 24.0 + _res_panel_height() + 26.0
+	var rx := _w - 24.0
+	for i in range(mini(_pickup_feed.size(), 4)):
+		var e: Dictionary = _pickup_feed[i]
+		var a := clampf(float(e["t"]) / 0.5, 0.0, 1.0)
+		var col: Color = e["col"]
+		col.a = a
+		var yy := base_y + float(i) * 30.0
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.06, 0.07, 0.06, 0.55 * a)
+		sb.set_corner_radius_all(6)
+		c.draw_style_box(sb, Rect2(rx - 216.0, yy - 20.0, 216.0, 26.0))
+		_draw_outlined(c, Vector2(rx - 210.0, yy), String(e["text"]), 16, col, HORIZONTAL_ALIGNMENT_RIGHT, 204.0, 4)
+
+
+func _draw_crate_markers(c: Control) -> void:
+	if cam == null or player == null or bag_open:
+		return
+	for cr in crates_ref:
+		if cr == null or not is_instance_valid(cr) or cr.looted:
+			continue
+		var d := Vector2(cr.global_position.x - player.global_position.x, cr.global_position.z - player.global_position.z).length()
+		if d > 17.0:
+			continue
+		var wp: Vector3 = cr.global_position + Vector3(0.0, 1.42, 0.0)
+		if cam.is_position_behind(wp):
+			continue
+		var sp: Vector2 = cam.unproject_position(wp)
+		var col := Color(1.0, 0.80, 0.30, 0.92)
+		c.draw_circle(sp, 5.0, col)
+		_draw_outlined(c, sp + Vector2(10.0, 6.0), "补给箱", 14, col, HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+		if cr.search_p > 0.01:
+			c.draw_arc(sp, 15.0, -PI * 0.5, -PI * 0.5 + TAU * float(cr.search_p), 32, Color(0.45, 1.0, 0.50), 4.0, true)
+
+
+func _draw_bag_panel(c: Control) -> void:
+	c.draw_rect(Rect2(0.0, 0.0, _w, _h), Color(0.02, 0.025, 0.02, 0.58))
+	var pr := _bag_panel_rect()
+	c.draw_style_box(_sb_panel, pr)
+	_draw_outlined(c, pr.position + Vector2(28.0, 56.0), "背包 · 物资与补给制作", 28, Color(0.99, 0.93, 0.78), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+	c.draw_string(font, pr.position + Vector2(430.0, 55.0), "（B 键或点关闭收起）", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.80, 0.78, 0.70))
+	var cr := _bag_close_rect()
+	c.draw_style_box(_sb_card, cr)
+	_draw_outlined(c, Vector2(cr.position.x, cr.position.y + 29.0), "关闭", 20, Color(1.0, 0.86, 0.62), HORIZONTAL_ALIGNMENT_CENTER, cr.size.x, 4)
+
+	c.draw_string(font, pr.position + Vector2(28.0, 82.0), "随身物品（绷带 / 罐头点下方按钮使用）", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.86, 0.84, 0.76))
+	var sub_notes := ["读条 1.5s · 回血 +40", "读条 1.0s · 回血 +25", "材料：布料×2 制作绷带", "材料：零件合成各类子弹", "砍树获得", "挖矿获得"]
+	for i in BAG_ITEM_ORDER.size():
+		var k: String = BAG_ITEM_ORDER[i]
+		var r := _bag_card_rect(i)
+		c.draw_style_box(_sb_card, r)
+		_draw_surv_icon(c, k, r.position + Vector2(28.0, 28.0), 0.85)
+		_draw_outlined(c, r.position + Vector2(52.0, 35.0), String(Player3D.ITEM_NAMES.get(k, k)), 21, Color(0.96, 0.93, 0.86), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+		var n := int(inv_counts.get(k, 0))
+		c.draw_string(font, Vector2(r.position.x + 122.0, r.position.y + 37.0), "×%d" % n, HORIZONTAL_ALIGNMENT_RIGHT, 60.0, 22, Color(1.0, 0.90, 0.62) if n > 0 else Color(1.0, 0.5, 0.4))
+		if i < 2:
+			var ok := n > 0 and (player == null or player.hp < player.MAX_HP - 0.01)
+			var br := _bag_use_rect(i)
+			c.draw_style_box(_sb_btn_ok if ok else _sb_btn_dim, br)
+			_draw_outlined(c, Vector2(br.position.x, br.position.y + 23.0), "使用回血" if n > 0 else "未拥有", 17, Color(0.85, 1.0, 0.88) if ok else Color(0.65, 0.65, 0.62), HORIZONTAL_ALIGNMENT_CENTER, br.size.x, 4)
+		else:
+			c.draw_string(font, r.position + Vector2(14.0, 88.0), sub_notes[i], HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.78, 0.78, 0.72))
+
+	var rp0 := pr.position + Vector2(468.0, 82.0)
+	c.draw_string(font, rp0, "就地手搓（无需工作台）", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.86, 0.84, 0.76))
+	for j in Player3D.CRAFT_RECIPES.size():
+		var rec: Dictionary = Player3D.CRAFT_RECIPES[j]
+		var rr := _bag_recipe_rect(j)
+		c.draw_style_box(_sb_card, rr)
+		var outk := String(rec.get("out_kind", "parts"))
+		_draw_surv_icon(c, outk, rr.position + Vector2(30.0, 34.0), 0.9)
+		_draw_outlined(c, rr.position + Vector2(58.0, 32.0), String(rec["name"]), 21, Color(0.98, 0.94, 0.84), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+		var cost: Dictionary = rec["cost"]
+		var parts := PackedStringArray()
+		var lack := false
+		for ck in cost.keys():
+			var have := int(inv_counts.get(ck, 0))
+			var need := int(cost[ck])
+			if have < need:
+				lack = true
+			parts.append("%s %d/%d" % [String(Player3D.ITEM_NAMES.get(ck, ck)), have, need])
+		var can_c := not lack
+		var crow := " + ".join(parts) + (" · 可制作" if can_c else " · 缺料")
+		c.draw_string(font, rr.position + Vector2(58.0, 63.0), crow, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.52, 1.0, 0.60) if can_c else Color(1.0, 0.62, 0.45))
+		var br2 := _bag_craft_btn_rect(j)
+		c.draw_style_box(_sb_btn_ok if can_c else _sb_btn_dim, br2)
+		_draw_outlined(c, Vector2(br2.position.x, br2.position.y + 29.0), "制作", 20, Color(0.88, 1.0, 0.90) if can_c else Color(0.58, 0.58, 0.56), HORIZONTAL_ALIGNMENT_CENTER, br2.size.x, 4)
+		if _flash.has("craft_" + String(rec["id"])):
+			c.draw_rect(rr.grow(2.0), Color(0.45, 1.0, 0.55, 0.35), false, 3.0)
+
+	_draw_outlined(c, pr.position + Vector2(28.0, pr.size.y - 18.0), "来源：击杀丧尸掉落物资 · 走近地面发光补给木箱 1.3s 自动搜刮（附带弹药补给）", 16, Color(0.86, 0.84, 0.74), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)

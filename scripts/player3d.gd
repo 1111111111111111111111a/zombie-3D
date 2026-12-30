@@ -69,7 +69,26 @@ var gather_kind := ""
 var gather_prompt := ""    # 靠近可采集物时给 HUD 的交互提示文案（"" = 不显示）
 
 var model: Humanoid
-var inv := {"wood": 0, "stone": 0, "crystal": 0}
+var inv := {"wood": 0, "stone": 0, "crystal": 0, "cloth": 2, "parts": 3, "bandage": 2, "food": 1}
+
+# —— 生存物资：回血/进食读条与就地制作（A 方案）——
+signal healed(amount: float, kind: String)
+signal crafted(rid: String)
+const BANDAGE_DUR := 1.5
+const BANDAGE_HEAL := 40.0
+const FOOD_DUR := 1.0
+const FOOD_HEAL := 25.0
+const ITEM_NAMES := {"bandage": "绷带", "food": "罐头", "cloth": "布料", "parts": "零件", "wood": "木材", "stone": "石头"}
+const CRAFT_RECIPES := [
+	{"id": "bandage", "out_kind": "bandage", "name": "绷带 ×1", "sub": "1.5s 恢复 40 生命", "cost": {"cloth": 2}},
+	{"id": "shells", "out_kind": "", "ammo": {"shotgun": 4}, "name": "猎枪弹 ×4", "sub": "土制猎枪备弹", "cost": {"parts": 3}},
+	{"id": "rifle_ammo", "out_kind": "", "ammo": {"rifle": 20}, "name": "步枪弹 ×20", "sub": "步枪备弹补给", "cost": {"parts": 3}},
+	{"id": "pistol_ammo", "out_kind": "", "ammo": {"pistol": 12}, "name": "手枪弹 ×12", "sub": "手枪备弹补给", "cost": {"parts": 2}},
+]
+var heal_kind := ""
+var heal_t := 0.0
+var heal_dur := 1.5
+var ui_menu_open := false
 
 # 演示机器人接管
 var demo_control := false
@@ -151,35 +170,36 @@ func _physics_process(delta: float) -> void:
 		want_crouch = crouched
 		running = (Input.is_key_pressed(KEY_SHIFT) or touch_move.length() > 0.86) and not want_crouch
 
-		# 切枪快捷键（1 柴刀 / 2 步枪 / 3 手枪 / 4 土制猎枪）、R 换弹
-		if _key_just(KEY_1):
+		# 切枪快捷键（1 柴刀 / 2 步枪 / 3 手枪 / 4 土制猎枪）、R 换弹（背包面板打开时锁定不切）
+		if _key_just(KEY_1) and not ui_menu_open:
 			switch_weapon("machete")
-		if _key_just(KEY_2):
+		if _key_just(KEY_2) and not ui_menu_open:
 			switch_weapon("rifle")
-		if _key_just(KEY_3):
+		if _key_just(KEY_3) and not ui_menu_open:
 			switch_weapon("pistol")
-		if _key_just(KEY_4):
+		if _key_just(KEY_4) and not ui_menu_open:
 			switch_weapon("shotgun")
-		if _key_just(KEY_R):
+		if _key_just(KEY_R) and not ui_menu_open:
 			request_reload()
 
 		var gun_mode := model != null and model.is_gun_equipped()
-		var mouse_l := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not ui_block_mouse
+		var _in_lock := ui_menu_open or is_healing()
+		var mouse_l := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not ui_block_mouse and not _in_lock
 		if gun_mode:
 			# 持枪状态：左键/空格/触屏开火键射击，右键或瞄准切换键举枪瞄准
 			want_attack = false
-			if gathering:
+			if gathering and not _in_lock:
 				_end_gather(false)
-			var rmb := Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
-			model.set_gun_aim(aim_locked or touch_fire or mouse_l or rmb)
-			var f_now := touch_fire or Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_J) or mouse_l
+			var rmb := Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and not _in_lock
+			model.set_gun_aim(false if _in_lock else (aim_locked or touch_fire or mouse_l or rmb))
+			var f_now := (touch_fire or Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_J) or mouse_l) and not _in_lock
 			_aim_face_lock = false
 			if f_now and not model.is_reloading() and not model.is_switching():
 				if model.get_mag_ammo() <= 0:
 					model.start_reload()
 				else:
 					_update_gun_fire(delta)
-			elif (touch_fire or mouse_l or rmb or aim_locked) and not model.is_reloading():
+			elif not _in_lock and (touch_fire or mouse_l or rmb or aim_locked) and not model.is_reloading():
 				# 瞄准时即便没按住射击也朝最近目标缓转
 				var zt := _find_gun_target(22.0)
 				if zt != null:
@@ -189,16 +209,35 @@ func _physics_process(delta: float) -> void:
 			model.set_gun_aim(false)
 			aim_locked = false
 			_aim_face_lock = false
-			want_attack = touch_fire or mouse_l or Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_J)
+			want_attack = (touch_fire or mouse_l or Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_J)) and not _in_lock
 			if want_attack and not gathering:
 				var zn := _find_nearest_zombie(3.4)   # 近战纯按距离锁最近的怪（不带角度评分偏移）
 				if zn != null:
 					look_at_pos(zn.global_position)
 		# K 键：双腿并踹 + 后空翻退两步（对面前的丧尸）
-		var k_down := Input.is_key_pressed(KEY_K)
+		var k_down := Input.is_key_pressed(KEY_K) and not _in_lock
 		if k_down and not _kick_key_was_down and _swing_t <= 0.0 and not gathering:
 			try_kick()
 		_kick_key_was_down = k_down
+
+	# 生存读条结算（两种控制模式通用）：移动输入或受击打断且不扣材料，读满才扣物品回血
+	if heal_kind != "":
+		var move_cancel := mv.length() > 0.16 or (not demo_control and touch_move.length() > 0.16)
+		if hp <= 0.0:
+			_cancel_heal("")
+		elif move_cancel and not demo_control:
+			_cancel_heal("移动打断包扎，材料未消耗")
+		elif move_cancel and demo_control and not is_zero_approx(demo_move.length()):
+			_cancel_heal("移动打断包扎，材料未消耗")
+		else:
+			heal_t -= delta
+			if heal_t <= 0.0:
+				_finish_heal()
+	if ui_menu_open or is_healing():
+		mv = Vector3.ZERO
+		running = false
+		want_crouch = crouched
+		want_attack = false
 
 	crouch_ratio = move_toward(crouch_ratio, 1.0 if want_crouch else 0.0, delta * 5.0)
 	model.crouch_ratio = crouch_ratio
@@ -209,7 +248,7 @@ func _physics_process(delta: float) -> void:
 		gather_prompt = ""
 		return
 
-	if want_attack and not gathering:
+	if want_attack and not gathering and not ui_menu_open and not is_healing():
 		try_attack()
 
 	var has_input := mv.length() > 0.05
@@ -329,6 +368,8 @@ func switch_weapon(kind: String) -> void:
 		return
 	if gathering:
 		_end_gather(true)
+	if is_healing():
+		_cancel_heal("")
 	_swing_t = -1.0
 	_hit_done = true
 	_melee_locked = null
@@ -768,6 +809,8 @@ func take_damage(dmg: float) -> void:
 	_hurt_cd = 0.18
 	if gathering:
 		_end_gather(true)   # 受击打断采集，进度保留 50%
+	if is_healing():
+		_cancel_heal("受击打断包扎，材料未消耗")
 	hp = maxf(0.0, hp - dmg)
 	model.play_hit()
 	hp_changed.emit(hp, MAX_HP)
@@ -775,5 +818,90 @@ func take_damage(dmg: float) -> void:
 
 
 func add_item(kind: String, n: int) -> void:
-	inv[kind] = int(inv.get(kind, 0)) + n
+	inv[kind] = maxi(0, int(inv.get(kind, 0)) + n)
 	inv_changed.emit(inv)
+
+
+# —— 回血/进食与配方制作实现 ——
+func is_healing() -> bool:
+	return heal_kind != ""
+
+
+func heal_progress() -> float:
+	if not is_healing():
+		return 0.0
+	return clampf(1.0 - heal_t / maxf(heal_dur, 0.01), 0.0, 1.0)
+
+
+func start_heal(kind: String) -> bool:
+	if hp <= 0.0:
+		return false
+	if is_healing():
+		return false
+	if int(inv.get(kind, 0)) <= 0:
+		if model != null:
+			model.notice.emit("没有%s了（%s）" % [ITEM_NAMES.get(kind, kind), "背包用 布料×2 制作" if kind == "bandage" else "搜刮木箱或打怪掉落"])
+		return false
+	if hp >= MAX_HP - 0.01:
+		if model != null:
+			model.notice.emit("生命值已满，无需使用")
+		return false
+	if gathering:
+		_end_gather(true)
+	heal_kind = kind
+	heal_dur = BANDAGE_DUR if kind == "bandage" else FOOD_DUR
+	heal_t = heal_dur
+	touch_fire = false
+	return true
+
+
+func _cancel_heal(msg: String) -> void:
+	heal_kind = ""
+	heal_t = 0.0
+	if msg != "" and model != null:
+		model.notice.emit(msg)
+
+
+func _finish_heal() -> void:
+	var k := heal_kind
+	heal_kind = ""
+	heal_t = 0.0
+	if int(inv.get(k, 0)) <= 0:
+		return
+	add_item(k, -1)
+	var amt := BANDAGE_HEAL if k == "bandage" else FOOD_HEAL
+	hp = minf(MAX_HP, hp + amt)
+	hp_changed.emit(hp, MAX_HP)
+	healed.emit(amt, k)
+
+
+func can_craft(rid: String) -> bool:
+	for r in CRAFT_RECIPES:
+		if String(r["id"]) == rid:
+			for ck in r["cost"].keys():
+				if int(inv.get(ck, 0)) < int(r["cost"][ck]):
+					return false
+			return true
+	return false
+
+
+func craft_recipe(rid: String) -> bool:
+	for r in CRAFT_RECIPES:
+		if String(r["id"]) != rid:
+			continue
+		var cost: Dictionary = r["cost"]
+		for ck in cost.keys():
+			if int(inv.get(ck, 0)) < int(cost[ck]):
+				if model != null:
+					model.notice.emit("材料不足：需要 %s×%d" % [ITEM_NAMES.get(ck, ck), int(cost[ck])])
+				return false
+		for ck in cost.keys():
+			add_item(String(ck), -int(cost[ck]))
+		if String(r.get("out_kind", "")) != "":
+			add_item(String(r["out_kind"]), 1)
+		elif r.get("ammo") is Dictionary and model != null:
+			for ak in r["ammo"].keys():
+				model.reserve_ammo[ak] = int(model.reserve_ammo.get(ak, 0)) + int(r["ammo"][ak])
+		crafted.emit(rid)
+		return true
+	return false

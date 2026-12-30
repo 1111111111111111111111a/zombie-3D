@@ -15,6 +15,8 @@ const ROAD_PTS := [
 	Vector2(9, -5), Vector2(13, -11), Vector2(20, -19), Vector2(30, -27), Vector2(48, -36),
 ]
 
+const LootCrateScript = preload("res://scripts/loot_crate3d.gd")
+
 var rng := RandomNumberGenerator.new()
 var player: Player3D
 var cam: Camera3D
@@ -58,6 +60,20 @@ var sgdemo_close := false   # 左前上方近景看左手拉栓/抛壳细节（-
 var _sg_t := 0.0
 var slashrange_mode := false  # 柴刀去刀光与命中扇形范围验收（--slashrange）
 var mlock_mode := false       # 近战锁定最近的怪验收（--mlock，真实玩法按住开火路径）
+var survival_mode := false   # 搜刮+回血+背包制作闭环验收（--survival）
+var _survival_core_on := false
+var _survival_loot_on := false
+var _crates: Array = []
+var _sv_t := 0.0
+var _sv_mask = {}
+var _sv_stage := 0
+var _sv_target_crate: Node3D = null
+var _b_key_was := false
+var _g_key_was := false
+var _sfx_surv: Array = []
+var _sfx_surv_idx := 0
+var _surv_streams := {}
+var _sv_stats := {"bandage_heals": 0, "food_heals": 0, "crafts": 0, "crates": 0}
 var _mlock_t := 0.0
 var _mlock_stage := 0
 var _mlock_mask := 0
@@ -142,6 +158,7 @@ func _ready() -> void:
 	mobgun_close = "--mobgunclose" in OS.get_cmdline_user_args()
 	sgdemo_mode = "--sgdemo" in OS.get_cmdline_user_args() or "--sgclose" in OS.get_cmdline_user_args()
 	sgdemo_close = "--sgclose" in OS.get_cmdline_user_args()
+	survival_mode = "--survival" in OS.get_cmdline_user_args()
 	topwalk_mode = "--topwalk" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
@@ -277,6 +294,7 @@ func _ready() -> void:
 		_sfx_pick.stream = load("res://assets/audio/pickup.wav")
 		_sfx_pick.volume_db = -6.0
 		add_child(_sfx_pick)
+		_setup_survival()
 	if showcase_mode:
 		hud.visible = false
 		if "--gait" in OS.get_cmdline_user_args():
@@ -900,6 +918,8 @@ func _build_hud() -> void:
 	hud.set_hp(player.hp, Player3D.MAX_HP)
 	hud.set_inv(player.inv)
 	hud.player = player
+	if cam != null:
+		hud.cam = cam
 	if not hud.ui_action.is_connected(_on_hud_action):
 		hud.ui_action.connect(_on_hud_action)
 	if not player.model.notice.is_connected(hud.show_toast):
@@ -962,11 +982,13 @@ func spawn_zombie(kind: String, pos: Vector3, force_chase: bool = false) -> Zomb
 	return z
 
 
-func _on_zombie_died(_z: Zombie3D) -> void:
+func _on_zombie_died(z: Zombie3D) -> void:
 	kills += 1
 	if hud != null:
 		hud.set_kills(kills)
 	_shake = maxf(_shake, 0.5)
+	if _survival_loot_on:
+		_spawn_zombie_loot(z)
 
 
 func _update_occlusion() -> void:
@@ -1707,7 +1729,22 @@ func _run_topgun(delta: float) -> void:
 func _on_hud_action(action: String) -> void:
 	if player == null:
 		return
+	if action.begins_with("craft:"):
+		var rid := action.substr(6)
+		if player.craft_recipe(rid):
+			_play_surv_sfx("craft_done", -4.0)
+			hud.show_toast("制作完成：" + _craft_reward_text(rid))
+			FX3D.spawn_number(self, player.global_position + Vector3(0.0, 2.25, 0.0), _craft_reward_text(rid), Color(0.48, 1.0, 0.58), hud.font, 52)
+			_sv_stats["crafts"] = int(_sv_stats["crafts"]) + 1
+		return
 	match action:
+		"bandage", "use_bandage":
+			if player.start_heal("bandage"):
+				hud.flash_button("bandage", 0.3)
+		"use_food":
+			player.start_heal("food")
+		"backpack":
+			hud.toggle_bag()
 		"slot_machete":
 			player.switch_weapon("machete")
 		"slot_rifle":
@@ -1933,12 +1970,16 @@ func _process(delta: float) -> void:
 		return
 	if mlock_mode and cam != null and player != null:
 		_run_mlock(delta)
+	if survival_mode and cam != null and player != null:
+		_run_survival(delta)
 	if hud != null and player != null and not showcase_mode:
 		hud.prompt = player.gather_prompt
 	if hud != null and player != null and not player.demo_control:
 		player.touch_move = hud.move_vec
 		player.touch_fire = hud.fire_held
 		player.ui_block_mouse = hud._mouse_ui or hud._joy_id == -2 or hud._fire_id == -2
+	if _survival_core_on and cam != null and player != null:
+		_update_survival(delta)
 	if cam != null and player != null:
 		var target := player.global_position + CAM_OFFSET
 		if CAM_LAG_ENABLED:
@@ -2295,3 +2336,291 @@ func _run_mlock(delta: float) -> void:
 		hud._touch_up(1)
 		hud._touch_up(0)
 		print("MLOCK_RESULT kills=%d hit_events=%d non_nearest_hits=%d hp=%.1f" % [kills, _mlock_hits, _mlock_non_nearest, player.hp])
+
+
+# ———————————————— 生存循环 A：掉落/木箱搜刮 + 拾取入包 + 绷带回血/罐头 + 简易制作 ————————————————
+func _setup_survival() -> void:
+	_surv_streams = {
+		"bandage": load("res://assets/audio/bandage_wrap.wav"),
+		"craft": load("res://assets/audio/craft_done.wav"),
+		"crate": load("res://assets/audio/crate_open.wav"),
+	}
+	for i in 2:
+		var ap := AudioStreamPlayer.new()
+		ap.volume_db = -3.0
+		add_child(ap)
+		_sfx_surv.append(ap)
+	if not player.healed.is_connected(_on_player_healed):
+		player.healed.connect(_on_player_healed)
+	hud.crates_ref = _crates
+	if cam != null:
+		hud.cam = cam
+
+	_survival_core_on = survival_mode or not (
+		demo_mode or slashrange_mode or mlock_mode or mobgun_mode or sgdemo_mode
+		or mapdemo_mode or zomdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode
+		or gunpose_mode or topgun_mode or topwalk_mode or topdown_mode
+	)
+	if not _survival_core_on:
+		return
+	_survival_loot_on = true
+	if survival_mode:
+		_spawn_crate_at(Vector3(3.4, 0.0, -2.8), 11)
+		_spawn_crate_at(Vector3(10.5, 0.0, 5.5), 23)
+	else:
+		var pts := [Vector2(3.2, -3.4), Vector2(-3.8, 4.8), Vector2(9.5, 2.8), Vector2(11.8, -8.2), Vector2(-6.5, -6.5), Vector2(-7.0, -15.5), Vector2(-18.5, -3.0), Vector2(15.5, 6.5), Vector2(-12.0, 12.5), Vector2(20.0, -15.0)]
+		for i in pts.size():
+			_spawn_crate_at(Vector3(pts[i].x, 0.0, pts[i].y), i + 3)
+	hud.crates_ref = _crates
+
+
+func _spawn_crate_at(pos: Vector3, seed_v: int) -> Node3D:
+	var c: Node3D = LootCrateScript.new()
+	add_child(c)
+	c.global_position = Vector3(pos.x, 0.0, pos.z)
+	c.setup_crate(seed_v)
+	_crates.append(c)
+	return c
+
+
+func _play_surv_sfx(key: String, vol_db: float = -4.0) -> void:
+	if _sfx_surv.is_empty() or not _surv_streams.has(key):
+		return
+	var ap: AudioStreamPlayer = _sfx_surv[_sfx_surv_idx % _sfx_surv.size()]
+	_sfx_surv_idx += 1
+	ap.stream = _surv_streams[key]
+	ap.volume_db = vol_db
+	ap.play()
+
+
+func _on_player_healed(amt: float, kind: String) -> void:
+	_play_surv_sfx("bandage", -4.0)
+	FX3D.spawn_number(self, player.global_position + Vector3(0.0, 2.3, 0.0), "+%d 生命" % int(amt), Color(0.42, 1.0, 0.52), hud.font, 64)
+	FX3D.burst(self, player.global_position + Vector3(0.0, 1.0, 0.0), Color(0.55, 1.0, 0.62), 16, 2.6, 0.04, 0.5, -4.0, Vector3(0.0, 1.4, 0.0), 70.0)
+	hud.push_pickup("恢复 +%d 生命（%s）" % [int(amt), "绷带" if kind == "bandage" else "罐头"], Color(0.45, 1.0, 0.56))
+	if kind == "bandage":
+		_sv_stats["bandage_heals"] = int(_sv_stats["bandage_heals"]) + 1
+	else:
+		_sv_stats["food_heals"] = int(_sv_stats["food_heals"]) + 1
+
+
+func _craft_reward_text(rid: String) -> String:
+	match rid:
+		"bandage": return "+1 绷带"
+		"shells": return "+4 猎枪弹"
+		"rifle_ammo": return "+20 步枪弹"
+		"pistol_ammo": return "+12 手枪弹"
+	return "制作完成"
+
+
+func _loot_col(kind: String) -> Color:
+	match kind:
+		"cloth": return Color(0.72, 0.80, 0.52)
+		"parts": return Color(0.72, 0.80, 0.92)
+		"bandage": return Color(0.55, 1.0, 0.62)
+		"food": return Color(1.0, 0.78, 0.38)
+	return Color(0.95, 0.93, 0.86)
+
+
+func _spawn_survival_pickup(kind: String, n: int, pos: Vector3, idx: int) -> void:
+	if n <= 0:
+		return
+	var k_name := kind
+	var amt := n
+	var cb := func() -> void:
+		if player == null or not is_instance_valid(player):
+			return
+		player.add_item(k_name, amt)
+		if _sfx_pick != null and is_instance_valid(_sfx_pick):
+			_sfx_pick.play()
+		if hud != null:
+			hud.push_pickup("+%d %s" % [amt, String(Player3D.ITEM_NAMES.get(k_name, k_name))], _loot_col(k_name))
+	FX3D.spawn_pickup(self, pos, player, kind, 0.07 * float(idx), cb)
+
+
+func _spawn_zombie_loot(z: Zombie3D) -> void:
+	if player == null or z == null:
+		return
+	var pos: Vector3 = z.global_position + Vector3(0.0, 0.55, 0.0)
+	var is_brute: bool = z.get("kind") == "brute"
+	var drops: Array = []
+	drops.append(["cloth", 2 if rng.randf() < 0.30 else 1])
+	if rng.randf() < (0.90 if is_brute else 0.55):
+		drops.append(["parts", 2 if (is_brute and rng.randf() < 0.4) else 1])
+	if rng.randf() < (0.42 if is_brute else 0.17):
+		drops.append(["bandage", 1])
+	if rng.randf() < (0.32 if is_brute else 0.13):
+		drops.append(["food", 1])
+	for i in drops.size():
+		_spawn_survival_pickup(String(drops[i][0]), int(drops[i][1]), pos, i)
+
+
+func _open_loot_crate(c: Node3D) -> void:
+	c.open_up()
+	_play_surv_sfx("crate", -3.0)
+	var pos: Vector3 = c.global_position + Vector3(0.0, 0.65, 0.0)
+	var bundles := [["bandage", 1], ["food", 1], ["cloth", 2], ["parts", 2]]
+	if rng.randf() < 0.5:
+		bundles.append(["bandage", 1])
+	else:
+		bundles.append(["parts", 1])
+	for i in bundles.size():
+		_spawn_survival_pickup(String(bundles[i][0]), int(bundles[i][1]), pos, i)
+	if player.model != null:
+		player.model.reserve_ammo["rifle"] = int(player.model.reserve_ammo.get("rifle", 0)) + 18
+		player.model.reserve_ammo["pistol"] = int(player.model.reserve_ammo.get("pistol", 0)) + 10
+		player.model.reserve_ammo["shotgun"] = int(player.model.reserve_ammo.get("shotgun", 0)) + 4
+	hud.push_pickup("弹药包 +18/+10/+4", Color(1.0, 0.84, 0.40))
+	hud.show_toast("补给箱已打开：物资飞入背包，三类备弹已补给")
+	FX3D.burst(self, pos, Color(1.0, 0.84, 0.36), 20, 3.2, 0.045, 0.45, -8.0, Vector3(0.0, 2.2, 0.0), 75.0)
+	_sv_stats["crates"] = int(_sv_stats["crates"]) + 1
+
+
+func _update_survival(delta: float) -> void:
+	player.ui_menu_open = hud.bag_open
+	if hud.bag_open:
+		player.touch_fire = false
+		player.touch_move = Vector2.ZERO
+
+	# 键盘快捷键：B 开关背包、G 快捷打绷带
+	var b_now := Input.is_key_pressed(KEY_B)
+	if b_now and not _b_key_was and not player.demo_control:
+		hud.toggle_bag()
+	_b_key_was = b_now
+	var g_now := Input.is_key_pressed(KEY_G)
+	if g_now and not _g_key_was and not player.demo_control and not hud.bag_open:
+		if player.start_heal("bandage"):
+			hud.flash_button("bandage", 0.3)
+	_g_key_was = g_now
+
+	# 补给箱自动搜刮：距箱 2.15m 内且未在背包/治疗中，持续 1.3s 完成；离开范围进度缓慢回退
+	var near_c: Node3D = null
+	var best_d := 2.15
+	var can_search := player.hp > 0.0 and not hud.bag_open and not player.is_healing()
+	if can_search:
+		for cr in _crates:
+			if cr == null or not is_instance_valid(cr) or cr.looted:
+				continue
+			var d := Vector2(cr.global_position.x - player.global_position.x, cr.global_position.z - player.global_position.z).length()
+			if d < best_d:
+				best_d = d
+				near_c = cr
+	for cr in _crates:
+		if cr == null or not is_instance_valid(cr) or cr.looted:
+			continue
+		if cr == near_c:
+			cr.set_search_progress(float(cr.search_p) + delta / 1.3)
+		else:
+			cr.set_search_progress(maxf(0.0, float(cr.search_p) - delta * 1.2))
+	if near_c != null and not near_c.looted:
+		if float(near_c.search_p) >= 1.0:
+			_open_loot_crate(near_c)
+		else:
+			hud.prompt = "正在搜刮补给箱… %d%%（留在附近）" % int(float(near_c.search_p) * 100.0)
+
+
+# —— --survival 验收演示驱动：全部走真实 HUD 触控与动作回调路径 ——
+func _sv_once(key: String, cond: bool) -> bool:
+	if cond and not _sv_mask.has(key):
+		_sv_mask[key] = true
+		return true
+	return false
+
+
+func _run_survival(delta: float) -> void:
+	_sv_t += delta
+	var t := _sv_t
+
+	if _sv_once("init", t >= 0.02):
+		_sv_mask = {"init": true}
+		player.demo_control = false
+		player.auto_face_assist = true
+		player.global_position = Vector3(0.0, 0.0, 0.0)
+		player.yaw = 0.0
+		player.rotation.y = 0.0
+		player.facing = Vector3(0.0, 0.0, -1.0)
+		player.inv["bandage"] = 2
+		player.inv["food"] = 1
+		player.inv["cloth"] = 2
+		player.inv["parts"] = 5
+		player.inv_changed.emit(player.inv)
+		player.model.equip_weapon("machete")
+		player.model.set_gun_aim(false)
+		hud.title_alpha = 0.0
+		rng.seed = 20261230
+		for z in get_tree().get_nodes_in_group("zombies"):
+			z.queue_free()
+		for r in get_tree().get_nodes_in_group("resources"):
+			if (r as Node3D).global_position.distance_to(player.global_position) < 9.0:
+				r.queue_free()
+		_spawn_mob_ring([-12.0, 22.0], 1.65, false)
+		_spawn_mob_ring([195.0], 2.0, false)
+		hud.show_toast("第一阶段：击杀丧尸掉落物资，走近自动拾取")
+
+	if _sv_once("fire_on", t >= 0.35):
+		hud._touch_down(0, hud._fire_c())
+	if _sv_once("wave_extra", t >= 2.2):
+		_spawn_mob_ring([150.0], 2.4, false)
+	if _sv_once("fire_off", t >= 6.55):
+		hud._touch_up(0)
+		# 清掉残余目标，留出干净包扎窗口
+		for z in get_tree().get_nodes_in_group("zombies"):
+			if not z.dead:
+				z.queue_free()
+
+	if _sv_once("bandage_btn", t >= 7.15):
+		hud._touch_down(1, hud._bandage_c())
+		hud._touch_up(1)
+		hud.show_toast("快捷绷带：1.5s 读条回血（移动/受击会中断）")
+
+	# 阶段3：真实左摇杆推往最近补给箱（3.4, -2.8），靠近后松开停步自动搜刮
+	if t >= 9.35 and t < 13.2:
+		if hud._joy_id != 2:
+			hud._touch_down(2, hud._joy_c())
+		var cp: Vector3 = _crates[0].global_position
+		var to_c: Vector3 = cp - player.global_position
+		to_c.y = 0.0
+		if to_c.length() > 1.45 and not _crates[0].looted:
+			var dir2 := Vector2(to_c.x, to_c.z).normalized()
+			hud._update_joy_vec(hud._joy_c() + dir2 * 44.0)
+		else:
+			hud._update_joy_vec(hud._joy_c())
+	if _sv_once("joy_up", t >= 13.2):
+		hud._touch_up(2)
+
+	if _sv_once("bite_wave", t >= 13.25):
+		_spawn_mob_ring([40.0, 220.0], 2.0, true)
+		hud.show_toast("再受点伤，打开背包使用罐头并手搓物资")
+	if _sv_once("bag_open", t >= 13.8):
+		for z in get_tree().get_nodes_in_group("zombies"):
+			if not z.dead:
+				z.queue_free()
+		hud._touch_down(3, hud._bag_c())
+		hud._touch_up(3)
+	if _sv_once("craft_b", t >= 15.25):
+		_click_bag_btn(hud._bag_craft_btn_rect(0).get_center(), 4)
+	if _sv_once("craft_s", t >= 16.0):
+		_click_bag_btn(hud._bag_craft_btn_rect(1).get_center(), 4)
+	if _sv_once("craft_r", t >= 16.75):
+		_click_bag_btn(hud._bag_craft_btn_rect(2).get_center(), 4)
+	if _sv_once("eat_food", t >= 17.65):
+		_click_bag_btn(hud._bag_use_rect(1).get_center(), 5)   # 点「罐头」卡片的食用按钮（自动收起面板开始吃）
+	if _sv_once("slot_sg", t >= 19.7):
+		hud._touch_down(6, hud._slot_rect(3).get_center())
+		hud._touch_up(6)
+		hud.show_toast("切猎枪验证：搜刮 + 制作的备弹已到账")
+	if _sv_once("report", t >= 21.0):
+		var ra := player.model.reserve_ammo
+		print("SURVIVAL_RESULT kills=%d crates=%d bandage_heals=%d food_heals=%d crafts=%d inv=%s reserve=%s hp=%.1f" % [kills, int(_sv_stats["crates"]), int(_sv_stats["bandage_heals"]), int(_sv_stats["food_heals"]), int(_sv_stats["crafts"]), str(player.inv), str(ra), player.hp])
+
+
+func _click_bag_btn(pos: Vector2, idx: int) -> void:
+	hud._touch_down(idx, pos)
+	hud._touch_up(idx)
+
+
+func _spawn_mob_ring(angles: Array, radius: float, chase: bool) -> void:
+	for a_deg in angles:
+		var r := deg_to_rad(float(a_deg))
+		var p: Vector3 = player.global_position + Vector3(sin(r), 0.0, -cos(r)) * radius
+		spawn_zombie("walker", p, chase)
