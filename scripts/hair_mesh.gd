@@ -73,10 +73,9 @@ const LENS := [
 
 
 static func _width_factor(t: float) -> float:
-	# 根 0.62 → 0.3 处最宽 1.0 → 发梢收尖（留一点尖不归零）
-	var root := lerpf(0.62, 1.0, smoothstep(0.0, 0.24, t))
-	# 从中段开始一路收到尖（细长尖梢，避免叶片状宽梢）
-	var tip := pow(1.0 - smoothstep(0.42, 1.0, t), 1.15) * 0.97 + 0.03
+	# v0.43 头发重做：根 0.72（根部更饱满）→ 中段 1.0 → 发梢收窄但保留 14% 宽度（叶片式发束，不再收成细针尖）
+	var root := lerpf(0.72, 1.0, smoothstep(0.0, 0.26, t))
+	var tip := pow(1.0 - smoothstep(0.46, 1.0, t), 1.0) * 0.86 + 0.14
 	return root * tip
 
 
@@ -104,7 +103,7 @@ static func tress(path: Array, w: float, thick: float, root_col: Color, tip_col:
 			N = N * cos(a) - B * sin(a)
 			B = nb
 		var wf := _width_factor(t) * w
-		var tf := thick * lerpf(0.75, 1.0, smoothstep(0.0, 0.30, t)) * (1.0 - 0.88 * smoothstep(0.45, 1.0, t))
+		var tf := thick * lerpf(0.80, 1.0, smoothstep(0.0, 0.30, t)) * (1.0 - 0.78 * smoothstep(0.48, 1.0, t))
 		var c := root_col.lerp(tip_col, smoothstep(0.02, 0.95, t))
 		for k in range(ring_n):
 			var l: Vector2 = LENS[k]
@@ -115,7 +114,7 @@ static func tress(path: Array, w: float, thick: float, root_col: Color, tip_col:
 			uvs.append(Vector2(float(k) / float(ring_n), t))
 	# 发根/发梢尖点
 	var tip_T: Vector3 = fr[n - 1][0]
-	var tip_p: Vector3 = path[n - 1] - root + tip_T * 0.014 * maxf(w / 0.03, 0.45)
+	var tip_p: Vector3 = path[n - 1] - root + tip_T * 0.006 * maxf(w / 0.03, 0.45)
 	var tip_i := verts.size()
 	verts.append(tip_p)
 	cols.append(tip_col)

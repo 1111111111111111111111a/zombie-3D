@@ -246,6 +246,18 @@ func build(k: String) -> void:
 	kind = k
 	_rng.seed = hash(k) + 17
 	var p := _palette(k)
+	_pal = p
+	_pal_style.clear()
+	if k == "player":
+		# v0.43 材质分层：按配色键登记每个颜色用什么程序化材质（0 布料 / 1 皮革 / 2 金属 / 3 皮肤）
+		for kn in ["shirt", "shirt_light", "shirt_dark", "sleeve", "sleeve_light", "pants", "pants_dark", "pack", "pack_dark", "roll", "wrap"]:
+			_pal_style[p[kn]] = 0
+		for kn in ["belt", "boots", "boots_light", "sole", "grip"]:
+			_pal_style[p[kn]] = 1
+		for kn in ["metal", "blade"]:
+			_pal_style[p[kn]] = 2
+		for kn in ["skin", "skin_dark", "skin_shade", "skin_mid"]:
+			_pal_style[p[kn]] = 3
 	hunch = 0.0 if k == "player" else 0.30
 
 	root_visual = Node3D.new()
@@ -1043,7 +1055,9 @@ func _build_player(p: Dictionary) -> void:
 	skin_rig.bind_humanoid(self)
 	# 默认穿上「内衬短袖 + 多袋工装背心」蒙皮套装（穿背心即脱掉原夹克，内衬盖住夹克躯干/袖子/领口）。
 	# 资源缺失或非蒙皮件时 attach_garment 只 push_warning 并返回 null，不影响角色本体。
-	skin_rig.attach_garment("res://assets/models/utility_vest_v035.glb")
+	var vest_inst := skin_rig.attach_garment("res://assets/models/utility_vest_v035.glb")
+	# v0.43 背心 + 内衬短袖也套上材质分层（布料/皮革/金属各自的程序化纹理）
+	_apply_wear_to_garment(vest_inst)
 	# v0.42 主角精细化细节件（左手四指 / 鞋带鞋底齿踝带 / 裤膝补丁与工装袋 / 背包织带扣）
 	_build_player_details(p)
 
@@ -1298,11 +1312,11 @@ func _build_hair(head: Node3D, p: Dictionary) -> void:
 				continue
 			var th1: float = lk[0]
 			# 发束长度统一收到 0.86（不全部扫到发际线/外沿，露出基底壳外圈 + 梢端自由翘起，避免每束都像花瓣直铺到边）
-			var psi1: float = lerpf(0.55, lk[1], 0.86) if lk[1] > 0.55 else lk[1]
+			var psi1: float = lerpf(0.55, lk[1], 0.80) if lk[1] > 0.55 else lk[1]
 			var psi0: float = HairMesh.WHORL_PSI + 0.035 * sin(float(layer_i) * 2.3)
 			var path: Array = HairMesh.flow(HairMesh.WHORL_TH, th1, psi1, lk[2], lk[5], lk[6], lk[7], 9, psi0)
 			var shade: float = lk[8]
-			var mesh: ArrayMesh = HairMesh.tress(path, lk[3] * 0.60, lk[4] * 0.68, root_c * shade, tip_c * shade, (0.25 if layer_i % 3 == 0 else -0.2))
+			var mesh: ArrayMesh = HairMesh.tress(path, lk[3] * 0.92, lk[4] * 0.82, root_c * shade, tip_c * shade, (0.25 if layer_i % 3 == 0 else -0.2))
 			_add_hair_piece(hair_root, path, mesh, vol_mat, psi1, lk[3])
 			layer_i += 1
 
@@ -1335,7 +1349,7 @@ func _build_hair(head: Node3D, p: Dictionary) -> void:
 			continue
 		_cdi += 1
 		var path: Array = HairMesh.flow(HairMesh.WHORL_TH, cd[0], cd[1], cd[2], cd[4], cd[5], cd[6])
-		var mesh: ArrayMesh = HairMesh.card(path, cd[3], cd[7])
+		var mesh: ArrayMesh = HairMesh.card(path, cd[3] * 1.12, cd[7])
 		if OS.get_cmdline_user_args().has("--hairboxcard"):
 			mesh = ModelKit.chamfer_box(Vector3(0.06, 0.06, 0.06), 0.01)
 		_add_hair_piece(hair_root, path, mesh, card_mat, cd[1], cd[3])
@@ -3711,7 +3725,11 @@ func _fseg(parent: Node3D, p0: Vector3, p1: Vector3, r0: float, r1: float, col: 
 
 const DECAY_SHADER_PATH := "res://shaders/decay_mottle.gdshader"
 const FACE_SKIN_SHADER_PATH := "res://shaders/skin_face.gdshader"
+const WEAR_SHADER_PATH := "res://shaders/surface_wear.gdshader"
 var _face_skin_shader: Shader
+var _wear_shader: Shader
+var _pal: Dictionary = {}
+var _pal_style: Dictionary = {}
 var _decay_shader: Shader
 var _decay_idx := 0
 var _fine_mottle := false   # v0.41：头部/手部等小件把腐斑调细调淡，避免脸上一块块大黑斑
@@ -3745,6 +3763,18 @@ func _mat(col: Color, rough: float = 0.92, metallic: float = 0.0, emission: Colo
 			sm.set_shader_parameter("seed", Vector3(fmod(_decay_idx * 3.17, 31.0), fmod(_decay_idx * 5.31, 23.0), fmod(_decay_idx * 1.73, 29.0)))
 		mats.append(sm)
 		return sm
+	# v0.43 主角材质分层：布料 / 皮革 / 金属 / 皮肤 各自走 surface_wear 空间着色器（叠加程序化纹理），
+	# 调色板以外的颜色（武器件、特效件、自发光件）继续用普通 StandardMaterial3D。
+	if not has_em and _pal_style.has(col):
+		# 刀身/金属扣件的锈斑按件收一点：刀身保持亮钢带少量划痕，扣件中度氧化
+		var dirt_v := 1.0
+		if _pal.has("blade") and col == _pal["blade"]:
+			dirt_v = 0.22
+		elif _pal.has("metal") and col == _pal["metal"]:
+			dirt_v = 0.55
+		var wm := _wear_mat(col, int(_pal_style[col]), rough, metallic, dirt_v)
+		mats.append(wm)
+		return wm
 	var m := StandardMaterial3D.new()
 	m.albedo_color = col
 	m.roughness = rough
@@ -3755,6 +3785,50 @@ func _mat(col: Color, rough: float = 0.92, metallic: float = 0.0, emission: Colo
 		m.emission_energy_multiplier = 1.8
 	mats.append(m)
 	return m
+
+
+## v0.43 生成一件材质分层用的 ShaderMaterial（style：0 布料 / 1 皮革 / 2 金属 / 3 皮肤）
+func _wear_mat(col: Color, style: int, rough: float, metallic: float, dirt: float = 1.0) -> ShaderMaterial:
+	if _wear_shader == null:
+		_wear_shader = load(WEAR_SHADER_PATH)
+	var sm := ShaderMaterial.new()
+	sm.shader = _wear_shader
+	sm.set_shader_parameter("base_color", col)
+	sm.set_shader_parameter("style", style)
+	sm.set_shader_parameter("roughness_v", rough)
+	sm.set_shader_parameter("metallic_v", metallic)
+	sm.set_shader_parameter("dirt", dirt)
+	return sm
+
+
+## v0.43 给蒙皮服装 GLB（工装背心 + 内衬短袖）的每个表面套上材质分层着色器（颜色沿用 GLB 里自带材质色）
+func _apply_wear_to_garment(inst: Node) -> void:
+	if inst == null:
+		return
+	if inst is MeshInstance3D:
+		var mi := inst as MeshInstance3D
+		if mi.mesh == null:
+			return
+		for si in mi.mesh.get_surface_count():
+			var bm := mi.mesh.surface_get_material(si)
+			var bcol := Color(0.45, 0.45, 0.42)
+			var brough := 0.9
+			var bmetal := 0.0
+			var mname := ""
+			if bm is BaseMaterial3D:
+				var b3 := bm as BaseMaterial3D
+				bcol = b3.albedo_color
+				brough = b3.roughness
+				bmetal = b3.metallic
+				mname = b3.resource_name.to_lower()
+			var st := 0
+			if mname.find("metal") >= 0 or bmetal > 0.3:
+				st = 2
+			elif mname.find("leather") >= 0:
+				st = 1
+			mi.set_surface_override_material(si, _wear_mat(bcol, st, brough, bmetal))
+	for ch in inst.get_children():
+		_apply_wear_to_garment(ch)
 
 
 func _smooth(parent: Node3D, mesh: ArrayMesh, col: Color, pos: Vector3 = Vector3.ZERO, rough: float = 0.85,
