@@ -69,6 +69,13 @@ var demo_control := false
 var demo_move := Vector3.ZERO
 var demo_run := false
 var demo_crouch := false
+# —— 触屏 / 手机输入与枪械控制（v0.37）：由 Hud3D 触屏 UI 或 main 同步写入 ——
+var touch_move := Vector2.ZERO     # 摇杆向量（x 右、y 屏幕下 → 世界 +Z）；长度 >0.85 视为奔跑
+var touch_fire := false           # 触屏主攻击/开火键按住
+var aim_locked := false           # 触屏「瞄准」切换键：保持举枪瞄准
+var ui_block_mouse := false       # 指针正按在/悬停在触屏按钮上时，屏蔽桌面鼠标左键近战/开火
+var _aim_face_lock := false
+var _keys_down := {}
 
 # 蹲伏潜行
 var crouched := false
@@ -126,14 +133,58 @@ func _physics_process(delta: float) -> void:
 			mv.x -= 1.0
 		if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
 			mv.x += 1.0
+		# 触屏摇杆并入移动（摇杆有输入时以摇杆为主；推满外圈奔跑）
+		if touch_move.length() > 0.04:
+			mv = (mv + Vector3(touch_move.x, 0.0, touch_move.y)).limit_length(1.0)
 		# C 键切换蹲伏（按一下蹲、再按一下起）
 		var c_down := Input.is_key_pressed(KEY_C)
 		if c_down and not _crouch_key_was_down:
 			crouched = not crouched
 		_crouch_key_was_down = c_down
 		want_crouch = crouched
-		running = Input.is_key_pressed(KEY_SHIFT) and not want_crouch
-		want_attack = Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) or Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_J)
+		running = (Input.is_key_pressed(KEY_SHIFT) or touch_move.length() > 0.86) and not want_crouch
+
+		# 切枪快捷键（1 柴刀 / 2 步枪 / 3 手枪）、R 换弹
+		if _key_just(KEY_1):
+			switch_weapon("machete")
+		if _key_just(KEY_2):
+			switch_weapon("rifle")
+		if _key_just(KEY_3):
+			switch_weapon("pistol")
+		if _key_just(KEY_R):
+			request_reload()
+
+		var gun_mode := model != null and model.is_gun_equipped()
+		var mouse_l := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not ui_block_mouse
+		if gun_mode:
+			# 持枪状态：左键/空格/触屏开火键射击，右键或瞄准切换键举枪瞄准
+			want_attack = false
+			if gathering:
+				_end_gather(false)
+			var rmb := Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
+			model.set_gun_aim(aim_locked or touch_fire or mouse_l or rmb)
+			var f_now := touch_fire or Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_J) or mouse_l
+			_aim_face_lock = false
+			if f_now and not model.is_reloading() and not model.is_switching():
+				if model.get_mag_ammo() <= 0:
+					model.start_reload()
+				else:
+					_update_gun_fire(delta)
+			elif (touch_fire or mouse_l or rmb or aim_locked) and not model.is_reloading():
+				# 瞄准时即便没按住射击也朝最近目标缓转
+				var zt := _find_gun_target(22.0)
+				if zt != null:
+					look_at_pos(zt.global_position)
+					_aim_face_lock = true
+		else:
+			model.set_gun_aim(false)
+			aim_locked = false
+			_aim_face_lock = false
+			want_attack = touch_fire or mouse_l or Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_J)
+			if want_attack and not gathering:
+				var zn := _find_gun_target(3.4)
+				if zn != null:
+					look_at_pos(zn.global_position)
 		# K 键：双腿并踹 + 后空翻退两步（对面前的丧尸）
 		var k_down := Input.is_key_pressed(KEY_K)
 		if k_down and not _kick_key_was_down and _swing_t <= 0.0 and not gathering:
@@ -184,11 +235,14 @@ func _physics_process(delta: float) -> void:
 	# 朝向：限速 10 rad/s 朝目标方向平滑转（不再一帧到位）；挥砍/采集期间锁朝向
 	var face_yaw := yaw
 	var want_face := false
-	if has_input:
+	if has_input and not _aim_face_lock:
 		face_yaw = atan2(-mv.x, -mv.z)
 		want_face = true
 	elif _has_look:
 		face_yaw = _look_yaw
+		want_face = true
+	elif has_input:
+		face_yaw = atan2(-mv.x, -mv.z)
 		want_face = true
 	_has_look = false
 	_turn_omega = 0.0
@@ -233,12 +287,83 @@ func _physics_process(delta: float) -> void:
 			_swing_t = -1.0
 
 	# 交互提示：靠近可采集物（且不在采集/挥砍中）时显示
-	var near := scan_resource() if not gathering and _swing_t <= 0.0 else null
+	var near := scan_resource() if (not gathering and _swing_t <= 0.0 and (model == null or not model.is_gun_equipped())) else null
 	if near != null:
-		gather_prompt = ("空格 / 左键  ·  砍伐" if near.kind == "tree" else "空格 / 左键  ·  挖掘")
+		gather_prompt = ("点击攻击键 · 砍伐" if near.kind == "tree" else "点击攻击键 · 挖掘")
 	else:
 		gather_prompt = ""
 
+
+func _key_just(key: int) -> bool:
+	var now := Input.is_key_pressed(key)
+	var was := bool(_keys_down.get(key, false))
+	_keys_down[key] = now
+	return now and not was
+
+# 切换武器（手机切枪栏 / 键盘 1·2·3 统一入口）
+func switch_weapon(kind: String) -> void:
+	if model == null:
+		return
+	if model.weapon_kind == kind and not model.is_switching():
+		return
+	if gathering:
+		_end_gather(true)
+	_swing_t = -1.0
+	_hit_done = true
+	attack_cd = maxf(attack_cd, 0.1)
+	model.switch_weapon(kind)
+
+func request_reload() -> void:
+	if model != null and model.is_gun_equipped():
+		model.start_reload()
+
+func toggle_aim() -> void:
+	if model == null:
+		return
+	if not model.is_gun_equipped():
+		aim_locked = false
+		model.notice.emit("先切换到枪械再瞄准")
+		return
+	aim_locked = not aim_locked
+
+func toggle_crouch() -> void:
+	crouched = not crouched
+
+func _find_gun_target(max_dist: float) -> Node3D:
+	var tree := get_tree()
+	if tree == null:
+		return null
+	var best: Node3D = null
+	var best_score := 99999.0
+	for z in tree.get_nodes_in_group("zombies"):
+		if z.get("dead") == true:
+			continue
+		var to: Vector3 = z.global_position - global_position
+		to.y = 0.0
+		var d := to.length()
+		if d > max_dist or d < 0.05:
+			continue
+		var ang := facing.angle_to(to.normalized())
+		var score := d + ang * 2.2
+		if score < best_score:
+			best_score = score
+			best = z
+	return best
+
+func _update_gun_fire(_delta: float) -> void:
+	if model == null:
+		return
+	var zt := _find_gun_target(22.0 if model.weapon_kind == "rifle" else 16.0)
+	if zt != null:
+		look_at_pos(zt.global_position)
+		_aim_face_lock = true
+		var err := absf(wrapf(_look_yaw - yaw, -PI, PI))
+		var dist := global_position.distance_to(zt.global_position)
+		if err < 0.34 or dist < 2.0:
+			model.fire_gun()
+	else:
+		_aim_face_lock = false
+		model.fire_gun()
 
 # 加减速曲线：加速 v = v0 + (vt-v0)·(t/0.15)²（ease-in），减速 v = vt + (v0-vt)·(1-t/0.12)²（ease-out）
 func _update_speed(vt: float, delta: float) -> void:
@@ -462,7 +587,7 @@ func _kick_hit() -> void:
 
 
 func try_attack() -> void:
-	if attack_cd > 0.0:
+	if attack_cd > 0.0 or (model != null and model.is_gun_equipped()):
 		return
 	var mode := _scan_action()
 	if mode == "chop" or mode == "mine":

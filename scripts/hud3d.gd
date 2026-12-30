@@ -13,6 +13,22 @@ var kills := 0
 var title_alpha := 0.0
 var hurt_flash := 0.0
 
+# —— 手机触屏 UI（v0.37，横屏布局，口径对标《地球末日生存》圆形大按键 + 底部切枪栏）——
+signal ui_action(action: String)
+var player: Player3D = null
+var touch_ui := true
+var move_vec := Vector2.ZERO
+var fire_held := false
+var _joy_id := -99          # -99 空闲，>=0 触屏手指编号，-2 鼠标拖动
+var _fire_id := -99
+var _mouse_ui := false
+var _knob_off := Vector2.ZERO
+var _flash := {}            # 按钮高亮光圈剩余时间（真实触屏/演示按下都会亮）
+var _toast := ""
+var _toast_t := 0.0
+var _sb_slot_idle: StyleBoxFlat
+var _sb_slot_act: StyleBoxFlat
+
 var canvas: Control
 var _bg: StyleBoxFlat
 var _bar_bg: StyleBoxFlat
@@ -43,13 +59,151 @@ func _ready() -> void:
 	canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(canvas)
 	canvas.draw.connect(_on_draw)
+	_sb_slot_idle = StyleBoxFlat.new()
+	_sb_slot_idle.bg_color = Color(0.05, 0.06, 0.06, 0.62)
+	_sb_slot_idle.border_color = Color(1.0, 0.96, 0.86, 0.20)
+	_sb_slot_idle.set_border_width_all(2)
+	_sb_slot_idle.set_corner_radius_all(10)
+	_sb_slot_act = StyleBoxFlat.new()
+	_sb_slot_act.bg_color = Color(0.20, 0.17, 0.09, 0.80)
+	_sb_slot_act.border_color = Color(0.96, 0.76, 0.34, 0.95)
+	_sb_slot_act.set_border_width_all(3)
+	_sb_slot_act.set_corner_radius_all(10)
 	set_process(true)
+	set_process_input(true)
 
 
 func _process(delta: float) -> void:
 	if hurt_flash > 0.0:
 		hurt_flash = maxf(0.0, hurt_flash - delta * 2.6)
+	if _toast_t > 0.0:
+		_toast_t = maxf(0.0, _toast_t - delta)
+	for k in _flash.keys():
+		_flash[k] = float(_flash[k]) - delta
+		if float(_flash[k]) <= 0.0:
+			_flash.erase(k)
+	# 跟随视口逻辑尺寸（stretch canvas_items 下为 1280×720，宽屏手机 expand 自动贴边）
+	var vs := canvas.get_viewport_rect().size
+	if vs.x > 100.0 and vs.y > 100.0:
+		_w = vs.x
+		_h = vs.y
+		canvas.size = Vector2(_w, _h)
 	canvas.queue_redraw()
+
+# ———————————————— 触屏交互与命中（触屏多点触控 + 桌面鼠标点击共用）————————————————
+func flash_button(action: String, dur: float = 0.26) -> void:
+	_flash[action] = dur
+
+func show_toast(msg: String) -> void:
+	_toast = msg
+	_toast_t = 1.6
+
+func trigger_ui(action: String) -> void:
+	flash_button(action, 0.26)
+	ui_action.emit(action)
+
+func set_virtual_input(mv: Vector2, fire: bool) -> void:
+	move_vec = mv
+	fire_held = fire
+
+func _joy_c() -> Vector2:
+	return Vector2(136.0, _h - 132.0)
+
+func _fire_c() -> Vector2:
+	return Vector2(_w - 140.0, _h - 128.0)
+
+func _aim_c() -> Vector2:
+	return Vector2(_w - 58.0, _h - 262.0)
+
+func _reload_c() -> Vector2:
+	return Vector2(_w - 270.0, _h - 244.0)
+
+func _crouch_c() -> Vector2:
+	return Vector2(262.0, _h - 138.0)
+
+func _slot_rect(i: int) -> Rect2:
+	var sw := 128.0
+	var sh := 78.0
+	var gap := 16.0
+	var x0 := _w * 0.5 - (3.0 * sw + 2.0 * gap) * 0.5
+	return Rect2(x0 + float(i) * (sw + gap), _h - 20.0 - sh, sw, sh)
+
+func _to_canvas_pos(screen_pos: Vector2) -> Vector2:
+	return canvas.get_global_transform_with_canvas().affine_inverse() * screen_pos
+
+func _touch_down(idx: int, pos: Vector2) -> bool:
+	# 底部三格切枪栏
+	for i in 3:
+		var r := _slot_rect(i).grow(4.0)
+		if r.has_point(pos):
+			var act: String = ["slot_machete", "slot_rifle", "slot_pistol"][i]
+			trigger_ui(act)
+			return true
+	if pos.distance_to(_reload_c()) <= 48.0:
+		trigger_ui("reload")
+		return true
+	if pos.distance_to(_aim_c()) <= 46.0:
+		trigger_ui("aim")
+		return true
+	if pos.distance_to(_crouch_c()) <= 38.0:
+		trigger_ui("crouch")
+		return true
+	if pos.distance_to(_fire_c()) <= 78.0:
+		_fire_id = idx
+		fire_held = true
+		flash_button("fire", 0.18)
+		return true
+	# 左下摇杆热区放宽到周围一圈，手指落点偏一点也能抓起
+	if pos.distance_to(_joy_c()) <= 135.0 or (pos.x < 250.0 and pos.y > _h - 250.0):
+		_joy_id = idx
+		_update_joy_vec(pos)
+		return true
+	return false
+
+func _touch_up(idx: int) -> void:
+	if _joy_id == idx:
+		_joy_id = -99
+		_knob_off = Vector2.ZERO
+		move_vec = Vector2.ZERO
+	if _fire_id == idx:
+		_fire_id = -99
+		fire_held = false
+
+func _update_joy_vec(pos: Vector2) -> void:
+	var d := pos - _joy_c()
+	var maxr := 62.0
+	if d.length() > maxr:
+		d = d.normalized() * maxr
+	_knob_off = d
+	var v := d / maxr
+	move_vec = Vector2.ZERO if v.length() < 0.10 else v
+
+func _input(event: InputEvent) -> void:
+	if not touch_ui:
+		return
+	if event is InputEventScreenTouch:
+		var p := _to_canvas_pos(event.position)
+		if event.pressed:
+			if _touch_down(event.index, p):
+				get_viewport().set_input_as_handled()
+		else:
+			_touch_up(event.index)
+	elif event is InputEventScreenDrag:
+		if event.index == _joy_id:
+			_update_joy_vec(_to_canvas_pos(event.position))
+			get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		var mp := _to_canvas_pos(event.position)
+		if event.pressed:
+			if _touch_down(-2, mp):
+				_mouse_ui = true
+				get_viewport().set_input_as_handled()
+		else:
+			var had := _mouse_ui or _joy_id == -2 or _fire_id == -2
+			_touch_up(-2)
+			_mouse_ui = false
+			if had:
+				get_viewport().set_input_as_handled()
 
 
 func set_hp(h: float, m: float) -> void:
@@ -128,7 +282,7 @@ func _on_draw() -> void:
 		var fsz := 24
 		var tw := font.get_string_size(prompt, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x
 		var bx := (_w - tw) * 0.5 - 26.0
-		var by := _h - 112.0
+		var by := _h - 236.0 if touch_ui else _h - 112.0
 		c.draw_style_box(_bg, Rect2(bx, by, tw + 52.0, 48.0))
 		c.draw_rect(Rect2(bx + 1.0, by + 8.0, 3.0, 32.0), Color(0.93, 0.78, 0.42, 0.95))
 		_draw_outlined(c, Vector2(bx + 26.0, by + 32.0), prompt, fsz, Color(0.98, 0.95, 0.86), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
@@ -137,8 +291,11 @@ func _on_draw() -> void:
 	if kills > 0:
 		_draw_outlined(c, Vector2(0.0, 52.0), "击杀  %d" % kills, 24, Color(0.97, 0.93, 0.84), HORIZONTAL_ALIGNMENT_CENTER, _w, 6)
 
-	# —— 左下：操作提示 ——
-	c.draw_string(font, Vector2(28.0, _h - 22.0), "WASD 移动  ·  Shift 奔跑  ·  C 蹲伏潜行  ·  空格 / 鼠标左键 挥砍", HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color(0.94, 0.93, 0.88, 0.72))
+	# —— 手机触屏操作 UI + 小字键盘快捷键提示 ——
+	if touch_ui:
+		_draw_touch_ui(c)
+	c.draw_string(font, Vector2(866.0, _h - 34.0), "键盘：WASD 移动  1/2/3 切枪  R 换弹", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.94, 0.93, 0.88, 0.48))
+	c.draw_string(font, Vector2(866.0, _h - 16.0), "右键瞄准  空格开火  C 蹲  Shift 奔跑", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.94, 0.93, 0.88, 0.48))
 
 	# —— 开场标题 ——
 	if title_alpha > 0.002:
@@ -181,3 +338,151 @@ func _draw_stone_icon(c: Control, p: Vector2) -> void:
 		Vector2(p.x + 8.0, p.y - 7.0), Vector2(p.x + 22.0, p.y - 9.0), Vector2(p.x + 27.0, p.y - 2.0), Vector2(p.x + 12.0, p.y - 1.0),
 	])
 	c.draw_colored_polygon(hi, Color(0.68, 0.69, 0.68))
+
+# ———————————————— 手机触屏 UI 绘制 ————————————————
+func _draw_touch_ui(c: Control) -> void:
+	var kind := "machete"
+	if player != null and player.model != null:
+		kind = player.model.weapon_kind
+	var info: Dictionary = player.model.get_gun_info() if (player != null and player.model != null) else {}
+	var crouched_now := player.crouched if player != null else false
+
+	# 1) 左下虚拟摇杆
+	var jc := _joy_c()
+	c.draw_circle(jc, 80.0, Color(0.04, 0.05, 0.05, 0.34))
+	c.draw_arc(jc, 80.0, 0.0, TAU, 48, Color(1.0, 0.96, 0.86, 0.30), 2.5, true)
+	c.draw_arc(jc, 58.0, 0.0, TAU, 40, Color(1.0, 0.96, 0.86, 0.10), 1.5, true)
+	var kc := jc + (_knob_off if _joy_id != -99 else move_vec.limit_length(1.0) * 62.0)
+	c.draw_circle(kc, 32.0, Color(0.16, 0.17, 0.16, 0.62))
+	c.draw_arc(kc, 32.0, 0.0, TAU, 32, Color(0.85, 0.80, 0.68, 0.28), 2.0, true)
+	c.draw_string(font, Vector2(jc.x - 36.0, jc.y + 108.0), "移动 / 推满奔跑", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.95, 0.92, 0.84, 0.55))
+
+	# 蹲伏小圆键（摇杆右侧）
+	_draw_round_btn(c, _crouch_c(), 30.0, "蹲", "", _crouch_c(), crouched_now, false, false)
+
+	# 2) 底部三格切枪栏：柴刀 / 步枪 / 手枪
+	var kinds := ["machete", "rifle", "pistol"]
+	var labels := ["柴刀", "步枪", "手枪"]
+	for i in 3:
+		var r := _slot_rect(i)
+		var act: bool = kind == kinds[i]
+		if act:
+			r.position.y -= 6.0
+		c.draw_style_box(_sb_slot_act if act else _sb_slot_idle, r)
+		# 左图标右文字
+		var ic := Vector2(r.position.x + 34.0, r.position.y + 36.0)
+		if kinds[i] == "machete":
+			_draw_machete_icon(c, ic, 1.0, Color(0.86, 0.85, 0.78))
+		elif kinds[i] == "rifle":
+			_draw_rifle_icon(c, ic, 1.0, Color(0.82, 0.82, 0.72))
+		else:
+			_draw_pistol_icon(c, ic, 1.0, Color(0.82, 0.82, 0.78))
+		var lcol := Color(0.99, 0.90, 0.64) if act else Color(0.92, 0.89, 0.82)
+		_draw_outlined(c, Vector2(r.position.x + 68.0, r.position.y + 35.0), labels[i], 20, lcol, HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+		var sub := "近战"
+		var sub_col := Color(0.78, 0.82, 0.74)
+		if kinds[i] != "machete" and player != null and player.model != null:
+			sub = "%d/%d" % [player.model.get_mag_ammo(kinds[i]), player.model.get_reserve_ammo(kinds[i])]
+			if player.model.get_mag_ammo(kinds[i]) == 0:
+				sub_col = Color(1.0, 0.55, 0.38)
+		_draw_outlined(c, Vector2(r.position.x + 68.0, r.position.y + 59.0), sub, 15, sub_col, HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+		c.draw_string(font, Vector2(r.position.x + 8.0, r.position.y + 19.0), str(i + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0, 1.0, 1.0, 0.42))
+
+	# 3) 右下主开火/挥砍大圆键（带弹药条 / 换弹进度）
+	var fc := _fire_c()
+	var fl_on := _flash.has("fire")
+	c.draw_circle(fc, 66.0, Color(0.24, 0.09, 0.06, 0.58) if kind != "machete" else Color(0.08, 0.09, 0.08, 0.58))
+	c.draw_arc(fc, 66.0, 0.0, TAU, 48, Color(0.96, 0.76, 0.34, 0.55), 2.5, true)
+	var firing_now := fire_held
+	c.draw_arc(fc, 69.0, 0.0, TAU, 48, Color(1.0, 0.80, 0.38, 0.85 if (firing_now or fl_on) else 0.0), 4.0, true)
+	if kind == "machete":
+		_draw_machete_icon(c, fc + Vector2(0.0, -20.0), 1.05, Color(0.95, 0.90, 0.76))
+		_draw_outlined(c, Vector2(fc.x - 40.0, fc.y + 28.0), "挥砍", 24, Color(0.98, 0.94, 0.82), HORIZONTAL_ALIGNMENT_CENTER, 80.0, 5)
+	else:
+		var mag := int(info.get("mag", 0))
+		var res := int(info.get("reserve", 0))
+		var reloading := bool(info.get("reloading", false))
+		var rp := float(info.get("reload_p", 0.0))
+		if reloading:
+			_draw_outlined(c, Vector2(fc.x - 50.0, fc.y - 12.0), "换弹中", 21, Color(1.0, 0.84, 0.40), HORIZONTAL_ALIGNMENT_CENTER, 100.0, 5)
+			_draw_outlined(c, Vector2(fc.x - 50.0, fc.y + 22.0), "%d%%" % int(rp * 100.0), 25, Color(0.99, 0.95, 0.85), HORIZONTAL_ALIGNMENT_CENTER, 100.0, 5)
+		else:
+			_draw_outlined(c, Vector2(fc.x - 50.0, fc.y - 16.0), "开火", 20, Color(0.96, 0.86, 0.70), HORIZONTAL_ALIGNMENT_CENTER, 100.0, 4)
+			var ncol := Color(1.0, 0.48, 0.34) if mag == 0 else Color(1.0, 0.96, 0.88)
+			_draw_outlined(c, Vector2(fc.x - 50.0, fc.y + 20.0), str(mag), 34, ncol, HORIZONTAL_ALIGNMENT_CENTER, 100.0, 6)
+		c.draw_string(font, Vector2(fc.x - 50.0, fc.y + 39.0), "备弹 %d" % res, HORIZONTAL_ALIGNMENT_CENTER, 100.0, 14, Color(0.88, 0.84, 0.74, 0.88))
+		# 键下弹药/换弹进度条（弹匣比例或换弹进度）
+		var bw := 88.0
+		c.draw_style_box(_bar_bg, Rect2(fc.x - bw * 0.5, fc.y + 48.0, bw, 6.0))
+		var ratio := (float(mag) / maxf(float(info.get("mag_max", 30)), 1.0)) if not reloading else rp
+		if ratio > 0.01:
+			c.draw_rect(Rect2(fc.x - bw * 0.5, fc.y + 48.0, bw * clampf(ratio, 0.0, 1.0), 6.0), Color(1.0, 0.78, 0.32) if reloading else Color(0.92, 0.70, 0.30))
+
+	# 4) 换弹圆键（外圈换弹进度弧）
+	var rc := _reload_c()
+	var is_rl := bool(info.get("reloading", false))
+	var mag_full := kind == "machete" or int(info.get("mag", 0)) >= int(info.get("mag_max", 1))
+	_draw_round_btn(c, rc, 40.0, "换弹", "", rc, false, is_rl, mag_full)
+	if is_rl:
+		var rp2 := float(info.get("reload_p", 0.0))
+		c.draw_arc(rc, 45.0, -PI * 0.5, -PI * 0.5 + TAU * clampf(rp2, 0.0, 1.0), 40, Color(1.0, 0.80, 0.32, 0.96), 4.5, true)
+
+	# 5) 瞄准切换圆键（准星图标 + 文字）
+	var ac := _aim_c()
+	var aim_on := bool(info.get("aim", false))
+	_draw_round_btn(c, ac, 38.0, "", "", ac, aim_on, false, false)
+	var acol := Color(1.0, 0.82, 0.40) if aim_on else Color(0.90, 0.88, 0.80)
+	c.draw_arc(ac + Vector2(0, -5), 11.0, 0.0, TAU, 28, acol, 2.2, true)
+	for d in [Vector2(0, -1), Vector2(0, 1), Vector2(-1, 0), Vector2(1, 0)]:
+		c.draw_line(ac + Vector2(0, -5) + d * 9.0, ac + Vector2(0, -5) + d * 16.0, acol, 2.2)
+	_draw_outlined(c, Vector2(ac.x - 36.0, ac.y + 27.0), "瞄准", 14, acol, HORIZONTAL_ALIGNMENT_CENTER, 72.0, 4)
+
+	# 6) 切枪 / 换弹提示 toast（顶部居中，自动淡出）
+	if _toast_t > 0.0 and _toast != "":
+		var a := clampf(_toast_t / 0.4, 0.0, 1.0)
+		var fsz := 20
+		var tw := font.get_string_size(_toast, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x
+		var bx := (_w - tw) * 0.5 - 22.0
+		var by := 68.0
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.05, 0.06, 0.06, 0.68 * a)
+		sb.set_corner_radius_all(16)
+		c.draw_style_box(sb, Rect2(bx, by, tw + 44.0, 36.0))
+		_draw_outlined(c, Vector2(bx, by + 25.0), _toast, fsz, Color(0.99, 0.92, 0.76, a), HORIZONTAL_ALIGNMENT_CENTER, tw + 44.0, 4)
+
+
+func _draw_round_btn(c: Control, center: Vector2, r: float, label: String, _sub: String, _pos: Vector2, active: bool, busy: bool, dim: bool) -> void:
+	var al := 0.42 if dim else 0.62
+	c.draw_circle(center, r, Color(0.06, 0.07, 0.07, al + (0.12 if active else 0.0)))
+	var bc := Color(1.0, 0.78, 0.34, 0.92) if (active or busy) else Color(1.0, 0.97, 0.88, 0.26 if dim else 0.42)
+	c.draw_arc(center, r, 0.0, TAU, 40, bc, 3.0 if (active or busy) else 2.0, true)
+	var tcol := Color(1.0, 0.88, 0.58) if (active or busy) else (Color(0.85, 0.84, 0.80, 0.55) if dim else Color(0.95, 0.92, 0.84))
+	if label != "":
+		_draw_outlined(c, Vector2(center.x - r, center.y + 7.0), label, 20 if r >= 38.0 else 18, tcol, HORIZONTAL_ALIGNMENT_CENTER, r * 2.0, 4)
+
+func _draw_machete_icon(c: Control, p: Vector2, sc: float, col: Color) -> void:
+	# 斜置柴刀：刀柄在左下、刀尖朝右上
+	var pts := PackedVector2Array([
+		Vector2(-8, 12), Vector2(10, -12), Vector2(19, -20), Vector2(23, -13),
+		Vector2(15, 0), Vector2(-2, 18),
+	])
+	for i in pts.size():
+		pts[i] = p + pts[i] * sc
+	c.draw_colored_polygon(pts, col)
+	c.draw_rect(Rect2(p + Vector2(-16.0, 14.0) * sc, Vector2(11.0, 7.0) * sc), Color(0.28, 0.20, 0.13))
+
+func _draw_rifle_icon(c: Control, p: Vector2, sc: float, col: Color) -> void:
+	# 简化步枪剪影（横放，枪口朝右）
+	c.draw_rect(Rect2(p + Vector2(-26.0, -4.0) * sc, Vector2(14.0, 11.0) * sc), Color(0.45, 0.42, 0.28))   # 枪托
+	c.draw_rect(Rect2(p + Vector2(-13.0, -5.0) * sc, Vector2(27.0, 8.0) * sc), col)                        # 机匣
+	c.draw_rect(Rect2(p + Vector2(12.0, -4.5) * sc, Vector2(14.0, 6.0) * sc), Color(0.42, 0.43, 0.30))     # 护木
+	c.draw_rect(Rect2(p + Vector2(25.0, -3.0) * sc, Vector2(11.0, 3.0) * sc), col)                         # 枪管
+	c.draw_colored_polygon(PackedVector2Array([p + Vector2(-2, 3) * sc, p + Vector2(6, 3) * sc, p + Vector2(8, 15) * sc, p + Vector2(1, 16) * sc]), col.darkened(0.15))
+	c.draw_rect(Rect2(p + Vector2(-10.0, 2.0) * sc, Vector2(5.0, 9.0) * sc), col.darkened(0.2))            # 握把
+	c.draw_rect(Rect2(p + Vector2(-4.0, -10.0) * sc, Vector2(11.0, 5.0) * sc), col.darkened(0.1))          # 瞄具
+
+func _draw_pistol_icon(c: Control, p: Vector2, sc: float, col: Color) -> void:
+	c.draw_rect(Rect2(p + Vector2(-15.0, -10.0) * sc, Vector2(30.0, 8.0) * sc), col)                       # 套筒
+	c.draw_colored_polygon(PackedVector2Array([p + Vector2(-13, -2) * sc, p + Vector2(-2, -2) * sc, p + Vector2(-4, 16) * sc, p + Vector2(-15, 15) * sc]), col.darkened(0.18))
+	c.draw_line(p + Vector2(-2, -1) * sc, p + Vector2(4, 5) * sc, col, 2.0 * sc)
+	c.draw_line(p + Vector2(4, 5) * sc, p + Vector2(-3, 5) * sc, col, 2.0 * sc)

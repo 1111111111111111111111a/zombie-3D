@@ -51,6 +51,9 @@ var topdown_mode := false   # v0.31 俯视角正式镜头：丧尸倒下→爬�
 var _topdown_t := 0.0
 var gunpose_mode := false
 var topgun_mode := false
+var mobgun_mode := false   # v0.37 手机触屏 UI：换弹 + 切换武器正式俯视角演示（--mobgun）
+var mobgun_close := false  # 近景看弹匣/拉栓细节（--mobgunclose）
+var _mobgun_t := 0.0
 var _gunpose_t := 0.0
 var _topgun_t := 0.0
 var _gun_step := 0
@@ -114,10 +117,16 @@ func _ready() -> void:
 	topdown_mode = "--topdown" in OS.get_cmdline_user_args()
 	gunpose_mode = "--gunpose" in OS.get_cmdline_user_args()
 	topgun_mode = "--topgun" in OS.get_cmdline_user_args()
+	mobgun_mode = "--mobgun" in OS.get_cmdline_user_args() or "--mobgunclose" in OS.get_cmdline_user_args()
+	mobgun_close = "--mobgunclose" in OS.get_cmdline_user_args()
 	topwalk_mode = "--topwalk" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
 	_build_grass()
+	if mobgun_close:
+		var gm := get_node_or_null("Grass")
+		if gm != null:
+			gm.visible = false
 	_build_props()
 	_build_scatter()
 	_spawn_player()
@@ -182,6 +191,18 @@ func _ready() -> void:
 		player.model.equip_weapon("rifle")
 		player.model.set_gun_aim(false)
 		_top_spawn_wave(player.global_position, [Vector3(-1.5, 0.0, -4.5), Vector3(0.6, 0.0, -5.3), Vector3(-0.5, 0.0, -6.0)])
+	if mobgun_mode:
+		# 手机换弹/切枪演示：玩家保持真实非演示输入路径（由触屏摇杆/按钮字段驱动），正面摆靶子
+		player.demo_control = false
+		player.yaw = 0.0
+		player.rotation.y = 0.0
+		player.model.equip_weapon("machete")
+		player.model.set_gun_aim(false)
+		_top_spawn_wave(player.global_position, [
+			Vector3(-1.5, 0.0, -5.6), Vector3(0.8, 0.0, -6.6), Vector3(-0.4, 0.0, -7.8),
+			Vector3(1.9, 0.0, -6.8), Vector3(-2.3, 0.0, -6.4), Vector3(0.2, 0.0, -9.4),
+		])
+		# 收尾近战段用的近处丧尸（稍后才刷）
 	if zomdown_mode:
 		player.demo_control = true
 		player.demo_move = Vector3.ZERO
@@ -209,6 +230,8 @@ func _ready() -> void:
 		_zom_w.model.run_ratio = 0.40
 	_build_camera()
 	_build_hud()
+	if mobgun_close:
+		hud.visible = false
 	if zomdemo_mode or mapdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode or gunpose_mode:
 		hud.visible = false
 	if not showcase_mode:
@@ -838,6 +861,11 @@ func _build_hud() -> void:
 	player.hurt.connect(_on_player_hurt)
 	hud.set_hp(player.hp, Player3D.MAX_HP)
 	hud.set_inv(player.inv)
+	hud.player = player
+	if not hud.ui_action.is_connected(_on_hud_action):
+		hud.ui_action.connect(_on_hud_action)
+	if not player.model.notice.is_connected(hud.show_toast):
+		player.model.notice.connect(hud.show_toast)
 
 
 func _on_hp_changed(h: float, m: float) -> void:
@@ -1638,6 +1666,107 @@ func _run_topgun(delta: float) -> void:
 			if absf(t - st) < delta * 0.6:
 				m.fire_gun()
 
+func _on_hud_action(action: String) -> void:
+	if player == null:
+		return
+	match action:
+		"slot_machete":
+			player.switch_weapon("machete")
+		"slot_rifle":
+			player.switch_weapon("rifle")
+		"slot_pistol":
+			player.switch_weapon("pistol")
+		"reload":
+			player.request_reload()
+		"aim":
+			player.toggle_aim()
+		"crouch":
+			player.toggle_crouch()
+
+# 手机触屏 UI：换弹与切换武器演示（--mobgun 正式俯视角 + HUD；--mobgunclose 近景看弹匣与拉栓细节）
+func _run_mobgun(delta: float) -> void:
+	_mobgun_t += delta
+	var t := _mobgun_t
+	var m: Humanoid = player.model
+	var mv := Vector2.ZERO
+	var fire := false
+	if t < 1.4:
+		# 柴刀 + 左下摇杆轻推走位
+		if t >= 0.35 and t < 1.2:
+			mv = Vector2(0.38, -0.22)
+	elif t < 1.5:
+		pass
+	# 各节点按钮点击（全部走真实 _on_hud_action 回调 + 按钮光圈高亮）
+	_mob_once(0, t >= 1.5, "slot_rifle")
+	_mob_once(1, t >= 5.0, "reload")
+	_mob_once(2, t >= 7.6, "slot_pistol")
+	_mob_once(3, t >= 9.6, "reload")
+	_mob_once(4, t >= 11.4, "slot_rifle")
+	_mob_once(5, t >= 11.9, "aim")
+	_mob_once(6, t >= 13.9, "aim")
+	_mob_once(7, t >= 14.6, "reload")
+	_mob_once(8, t >= 15.5, "slot_pistol")
+	_mob_once(9, t >= 16.25, "hud_toast_cancel")
+	_mob_once(10, t >= 16.3, "slot_rifle")
+	_mob_once(11, t >= 18.0, "slot_machete")
+	_mob_once(12, t >= 18.5, "spawn_melee")
+
+	if t >= 2.0 and t < 2.5:
+		mv = Vector2(0.30, -0.10)
+	elif t >= 2.7 and t < 4.7:
+		fire = true
+	elif t >= 5.0 and t < 7.1:
+		# 步枪换弹中途推摇杆慢走一小段，演示移动中换弹
+		if t >= 5.75 and t < 6.65:
+			mv = Vector2(0.26, -0.08)
+	elif t >= 8.3 and t < 9.5:
+		fire = true
+	elif t >= 12.4 and t < 13.8:
+		fire = true
+	elif t >= 16.7 and t < 17.7:
+		fire = true   # 切回步枪后立刻能打，证明状态正常
+	elif t >= 18.55 and t < 19.5:
+		# 摇杆推向近身靶子（_mob_once 12 刷在正前 2.1m）
+		mv = Vector2(-0.18, -0.85)
+	elif t >= 19.6 and t < 21.7:
+		fire = true   # 柴刀主按钮：连续挥砍
+
+	hud.set_virtual_input(mv, fire)
+
+	if mobgun_close:
+		# 近景机位：默认斜前上方，换弹/切枪时略推近看弹匣井、枪机与套筒
+		var basis_p := Basis(Vector3.UP, player.yaw)
+		var target := player.global_position + basis_p * Vector3(-0.03, 1.18, -0.12)
+		var off := Vector3(-1.62, 0.72, -1.56)
+		if m.is_reloading():
+			target = player.global_position + basis_p * Vector3(-0.03, 1.22, -0.14)
+			off = Vector3(-1.20, 0.64, -1.24)
+		elif m.is_switching():
+			target = player.global_position + basis_p * Vector3(0.0, 1.12, -0.10)
+			off = Vector3(-1.55, 0.62, -1.50)
+		var want := player.global_position + basis_p * off
+		cam.global_position = cam.global_position.lerp(want, clampf(delta * 6.5, 0.0, 1.0))
+		cam.look_at(target, Vector3.UP)
+
+func _mob_once(id: int, cond: bool, action: String) -> void:
+	if not cond or _gun_step >= 0 and (_gun_step & (1 << id)) != 0:
+		return
+	_gun_step |= (1 << id)
+	if action == "hud_toast_cancel":
+		hud.show_toast("换弹中途切枪：取消换弹，未装弹药保留")
+	elif action == "spawn_melee":
+		# 在近处刷两只可劈砍丧尸（放在角色前方 2.2m，别贴太近）
+		var fwd := Vector3(-sin(player.yaw), 0.0, -cos(player.yaw))
+		for o in [-0.7, 0.7]:
+			var side := Vector3(-fwd.z, 0.0, fwd.x)
+			var tz := spawn_zombie("walker", player.global_position + fwd * 2.3 + side * float(o), false)
+			if tz != null:
+				tz.player = null
+				tz.aggro_range = 0.0
+				_gun_targets.append(tz)
+	else:
+		hud.trigger_ui(action)
+
 func _process(delta: float) -> void:
 	_time += delta
 	if player != null:
@@ -1687,8 +1816,16 @@ func _process(delta: float) -> void:
 		return
 	if topgun_mode and cam != null and player != null:
 		_run_topgun(delta)
+	if mobgun_mode and cam != null and player != null:
+		_run_mobgun(delta)
+		if mobgun_close:
+			return
 	if hud != null and player != null and not showcase_mode:
 		hud.prompt = player.gather_prompt
+	if hud != null and player != null and not player.demo_control:
+		player.touch_move = hud.move_vec
+		player.touch_fire = hud.fire_held
+		player.ui_block_mouse = hud._mouse_ui or hud._joy_id == -2 or hud._fire_id == -2
 	if cam != null and player != null:
 		var target := player.global_position + CAM_OFFSET
 		if CAM_LAG_ENABLED:
