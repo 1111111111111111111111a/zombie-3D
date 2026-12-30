@@ -429,18 +429,21 @@ func _build_zombie(p: Dictionary) -> void:
 		else:
 			leg_r = leg
 		var shin := _node(leg, Vector3(0.0, -0.42, 0.0))
+		var foot := _node(shin, Vector3(0.0, -0.405, 0.0))   # 脚踝枢轴（起身 IK 用来把鞋底压平贴地）
 		if is_l:
 			shin_l = shin
+			foot_l = foot
 		else:
 			shin_r = shin
+			foot_r = foot
 		if brute:
 			# 冲撞者：粗腿 + 破裤衩 + 大赤脚（脚趾分明）
 			_smooth(leg, ModelKit.bone(0.142, 0.120, 0.42, 12), pants_dk, Vector3.ZERO)
 			_smooth(shin, ModelKit.bone(0.118, 0.102, 0.36, 12), pants, Vector3.ZERO)
 			_smooth(shin, ModelKit.ellipsoid(0.098, 0.060, 0.120, Vector3(0.0, -0.145, 0.0), 5, 10), shirt_dk)
-			_smooth(shin, ModelKit.ellipsoid(0.095, 0.075, 0.170, Vector3(0.0, -0.385, -0.050), 6, 12), skin_dk)
+			_smooth(foot, ModelKit.ellipsoid(0.095, 0.075, 0.170, Vector3(0.0, 0.020, -0.050), 6, 12), skin_dk)
 			for ti in 4:
-				_fseg(shin, Vector3(-0.052 + ti * 0.034, -0.425, -0.185), Vector3(-0.056 + ti * 0.036, -0.430, -0.235), 0.024, 0.018, skin)
+				_fseg(foot, Vector3(-0.052 + ti * 0.034, -0.020, -0.185), Vector3(-0.056 + ti * 0.036, -0.025, -0.235), 0.024, 0.018, skin)
 		else:
 			# 走尸：左腿裤管撕到膝下露小腿，右腿裤管完整；左脚烂靴、右脚赤脚
 			_smooth(leg, ModelKit.bone(0.098, 0.084, 0.42, 12, true, false), pants, Vector3.ZERO)
@@ -454,18 +457,18 @@ func _build_zombie(p: Dictionary) -> void:
 				# 突出的膝盖骨（贴着小腿顶端）
 				_smooth(shin, ModelKit.ellipsoid(0.042, 0.046, 0.028, Vector3(0.0, 0.006, -0.046), 5, 10), skin_dk)
 				# 赤脚 + 脚趾
-				_smooth(shin, ModelKit.ellipsoid(0.060, 0.045, 0.135, Vector3(0.0, -0.388, -0.045), 5, 12), skin_dk)
+				_smooth(foot, ModelKit.ellipsoid(0.060, 0.045, 0.135, Vector3(0.0, 0.017, -0.045), 5, 12), skin_dk)
 				for ti in 4:
-					_fseg(shin, Vector3(-0.036 + ti * 0.024, -0.405, -0.150), Vector3(-0.038 + ti * 0.025, -0.408, -0.185), 0.016, 0.012, skin_dk)
+					_fseg(foot, Vector3(-0.036 + ti * 0.024, 0.0, -0.150), Vector3(-0.038 + ti * 0.025, -0.003, -0.185), 0.016, 0.012, skin_dk)
 			else:
 				_smooth(shin, ModelKit.bone(0.076, 0.062, 0.36, 12, true, false), pants, Vector3.ZERO)
 				_smooth(shin, ModelKit.ellipsoid(0.086, 0.042, 0.090, Vector3(0.0, -0.330, 0.0), 5, 12), pants_dk)
 				# 裤脚磨破露一截小腿皮 + 血痕
 				_smooth(shin, ModelKit.ellipsoid(0.036, 0.046, 0.022, Vector3(-0.022, -0.320, -0.046), 4, 8), skin_dk)
 				_smooth(shin, ModelKit.ellipsoid(0.018, 0.030, 0.012, Vector3(-0.022, -0.322, -0.062), 4, 8), p["blood"])
-				# 烂靴
+				# 烂靴（靴筒跟小腿、靴身跟脚踝枢轴）
 				_smooth(shin, ModelKit.ellipsoid(0.066, 0.072, 0.075, Vector3(0.0, -0.330, 0.0), 5, 12), boots)
-				_smooth(shin, ModelKit.ellipsoid(0.070, 0.052, 0.145, Vector3(0.0, -0.392, -0.048), 5, 12), boots)
+				_smooth(foot, ModelKit.ellipsoid(0.070, 0.052, 0.145, Vector3(0.0, 0.013, -0.048), 5, 12), boots)
 
 
 
@@ -2144,7 +2147,7 @@ func play_hit() -> void:
 # （第 26 项 [25] = 根节点 z 偏移，坐起时用）
 const ZP_STAND := [-0.315, 0.08, 0.03, 0.126, 0.0, 0.10, 0.07, 0.0, -0.11, 0.30, 0.08, 0.0, 0.10, 0.30, 0.14, -0.035, -0.22, -0.11, 0.035, -0.06, -0.03, 0.0, 0.0, 0.0, 0.0, 0.0]
 # 仰躺（瘫软）：身体略侧倒压向一侧、肩胯拧着；左臂甩到头顶上方摊开，右臂耷在身侧地上；左腿屈膝向外侧塌倒、右腿伸直略外撇，脚踝放松外翻
-const ZP_SUPINE := [-0.16, 0.22, 0.16, 0.26, 0.62, 0.46, 0.02, 0.0, -0.85, 0.95, -0.05, 0.0, -0.35, 0.10, -0.04, -0.56, -0.20, -0.03, 0.26, -0.10, 0.145, 0.16, 0.14, -0.95, -0.75, 0.0]
+const ZP_SUPINE := [-0.10, 0.10, 0.08, 0.20, 0.42, 0.24, 0.03, 0.0, -0.26, 0.22, -0.04, 0.0, 0.22, 0.18, -0.03, -0.07, -0.05, -0.02, 0.07, -0.05, 0.075, 0.0, 0.04, -0.08, 0.08, 0.0]
 # 仰躺发力（卷腹抬头准备坐起）：收下巴抬头、膝盖屈起往回收、双手撑向身侧地面
 const ZP_CURL := [-0.45, 0.15, 0.12, 0.62, 0.40, 0.35, -0.25, 0.0, -0.50, 0.60, -0.15, 0.0, 0.50, 0.55, 0.55, -0.35, -0.95, 0.40, 0.20, -0.70, 0.145, 0.16, 0.12, -0.60, -0.50, 0.0]
 # 坐起（屁股着地、腿伸在身前、双手在身后/身侧撑地）
@@ -2152,12 +2155,12 @@ const ZP_SIT := [-0.18, 0.05, 0.06, 0.34, -0.12, 0.16, -0.85, 0.0, -0.42, 0.30, 
 # 翻身途中（侧卧蜷着）
 const ZP_ROLL := [-0.16, 0.05, 0.0, 0.18, 0.20, 0.15, 0.60, 0.15, -0.22, 1.15, 0.55, 0.0, 0.25, 1.05, 0.42, -0.08, -0.85, 0.18, 0.05, -0.40, 0.140, 0.0, 0.0, -0.5, -0.4, 0.0]
 # 趴地（瘫软）：上身略拧向一侧、头侧枕；左臂摊在头侧地上，右臂顺身侧略弯；左腿屈膝向外侧塌、右腿伸直，脚踝放松外翻
-const ZP_PRONE := [0.10, 0.26, -0.14, 0.32, -0.78, -0.34, 2.75, 0.0, -0.30, 0.25, 0.15, 0.0, 0.95, 0.25, 0.06, -0.46, -0.06, 0.04, 0.14, -0.12, 0.135, 0.14, -0.10, -0.80, -0.70, 0.0]
+const ZP_PRONE := [0.06, 0.10, -0.06, 0.24, -0.55, -0.18, 0.04, 0.0, -0.78, 0.08, -0.03, 0.0, 0.28, 0.08, -0.03, -0.07, -0.05, -0.02, 0.07, -0.05, 0.075, 0.0, -0.03, -0.06, 0.06, 0.0]
 const ZP_PUSH := [0.28, 0.0, 0.0, 0.50, 0.10, 0.12, 1.22, 0.0, -0.24, 0.18, 1.20, 0.0, 0.24, 0.15, 0.0, -0.12, -0.15, 0.06, 0.12, -0.10, 0.06, 0.0, 0.0, 0.0, 0.0, 0.0]
 const ZP_KNEEL := [-0.10, 0.05, 0.03, 0.35, -0.05, 0.10, 0.75, 0.0, -0.22, 0.55, 0.55, 0.0, 0.22, 0.35, 1.25, -0.14, -1.60, 0.15, 0.12, -1.75, -0.30, 0.0, 0.0, 0.0, 0.0, 0.0]
 const ZP_CROUCH := [-0.40, 0.05, 0.05, 0.32, 0.0, 0.12, 0.30, 0.0, -0.16, 0.35, 0.22, 0.0, 0.16, 0.45, 1.05, -0.14, -1.75, 0.95, 0.14, -1.65, -0.28, 0.0, 0.0, 0.0, 0.0, 0.0]
-const ZP_FALL_S_MID := [-0.20, 0.08, 0.08, 0.30, 0.20, 0.20, 0.25, 0.05, -0.35, 0.45, 0.48, 0.0, 0.30, 0.70, 0.62, -0.25, -1.10, 0.30, 0.12, -0.60, 0.03, 0.08, 0.06, -0.4, -0.3, 0.0]
-const ZP_FALL_P_MID := [-0.35, 0.0, 0.0, 0.35, 0.0, 0.05, 0.95, 0.05, -0.30, 0.40, 0.85, 0.0, 0.30, 0.40, 0.40, -0.10, -0.80, 0.20, 0.10, -0.45, -0.02, 0.0, 0.0, -0.3, -0.2, 0.0]
+const ZP_FALL_S_MID := [-0.14, 0.06, 0.06, 0.26, 0.18, 0.16, 0.22, 0.05, -0.30, 0.40, 0.40, 0.0, 0.28, 0.55, 0.12, -0.06, -0.22, 0.08, 0.06, -0.16, 0.045, 0.03, 0.03, -0.02, 0.02, 0.0]
+const ZP_FALL_P_MID := [-0.30, 0.0, 0.0, 0.32, 0.0, 0.05, 0.90, 0.05, -0.30, 0.35, 0.80, 0.0, 0.28, 0.35, 0.06, -0.06, -0.16, 0.04, 0.06, -0.12, 0.02, 0.0, 0.0, -0.02, 0.02, 0.0]
 const Z_GETUP_PUSH_T := 0.32      # 撑起时躯干抬起的最大俯仰角（再大手臂够不到地）
 const Z_GETUP_ROLL_T := 0.75      # 仰躺翻到趴地的时间
 
@@ -2209,6 +2212,51 @@ func _zpose_apply(pose: Array, q: Quaternion) -> void:
 func _q_pitch(a: float) -> Quaternion:
 	return Quaternion(Vector3(1.0, 0.0, 0.0), a)
 
+# 模型空间（脚底 y≈0、正前方 -Z）双腿解析 IK：给定左右脚踝落点，反算大腿/膝盖/鞋底姿态，脚底不打滑、不穿地
+func _ik_leg_pair(ank_l: Vector3, ank_r: Vector3, q_root: Quaternion) -> void:
+	_ik_one_leg(leg_l, shin_l, foot_l, ank_l, q_root)
+	_ik_one_leg(leg_r, shin_r, foot_r, ank_r, q_root)
+
+func _ik_one_leg(leg: Node3D, shin: Node3D, foot: Node3D, target_ank: Vector3, q_root: Quaternion) -> void:
+	if leg == null or shin == null:
+		return
+	var l1 := shin.position.length()
+	var l2 := foot.position.length() if foot != null else 0.405
+	var hip_model := root_visual.position + q_root * leg.position
+	var v := target_ank - hip_model
+	var r := clampf(v.length(), 0.14, l1 + l2 - 0.004)
+	var d_dir := v.normalized()
+	var pole := q_root * Vector3(0.0, 0.0, -1.0)
+	var p := pole - d_dir * pole.dot(d_dir)
+	if p.length_squared() < 0.0001:
+		p = Vector3(0.0, 1.0, 0.0) - d_dir * d_dir.y
+	p = p.normalized()
+	var cos_a := clampf((l1 * l1 + r * r - l2 * l2) / (2.0 * l1 * r), -1.0, 1.0)
+	var sin_a := sqrt(maxf(0.0, 1.0 - cos_a * cos_a))
+	var t_dir := (d_dir * cos_a + p * sin_a).normalized()
+	var knee_pos := hip_model + t_dir * l1
+	var s_dir := (hip_model + d_dir * r - knee_pos).normalized()
+	var t_root := (q_root.inverse() * t_dir).normalized()
+	var s_root := (q_root.inverse() * s_dir).normalized()
+	var x_ax := -t_root.cross(s_root)
+	if x_ax.length_squared() < 0.000001:
+		x_ax = Vector3(1.0, 0.0, 0.0)
+	x_ax = x_ax.normalized()
+	var y_ax := -t_root
+	var z_ax := x_ax.cross(y_ax).normalized()
+	var b := Basis(x_ax, y_ax, z_ax)
+	leg.basis = b
+	var k_ang := -t_root.angle_to(s_root)
+	shin.rotation = Vector3(k_ang, 0.0, 0.0)
+	if foot != null:
+		var shin_in_model := Basis(q_root) * b * Basis(Vector3(1.0, 0.0, 0.0), k_ang)
+		foot.basis = shin_in_model.inverse()
+
+# 按「髋线高度 Hp、髋线前后位置 Pz（模型系，负=前）」摆放 root_visual，使骨盆精确落到指定位置
+func _place_hips(q_root: Quaternion, hp: float, pz: float, px: float = 0.0) -> void:
+	var pv := q_root * Vector3(0.0, 0.9, 0.0)
+	root_visual.position = Vector3(px - pv.x, hp - pv.y, pz - pv.z)
+
 func _lie_roll(is_sup: bool) -> float:
 	return 0.16 if is_sup else -0.08
 
@@ -2258,8 +2306,8 @@ func _process_down(delta: float) -> void:
 		pose[5] = float(pose[5]) + roll
 		pose[4] = float(pose[4]) + sin(lt * 0.37) * 0.06
 		pose[13] = float(pose[13]) + jerk * 0.55   # 右前臂手指抽动
-		pose[17] = float(pose[17]) + jerk * 0.22   # 右腿抽一下
-		pose[19] = float(pose[19]) - jerk * 0.30
+		pose[17] = float(pose[17]) + jerk * 0.04   # 右腿轻微抽一下（保持伸直）
+		pose[19] = float(pose[19]) - jerk * 0.10
 		pose[9] = float(pose[9]) + twitch * 0.25
 		# 缓慢地往一侧又塌一点（身体侧倒角度慢慢变化），别像板子一样定住
 		pose[2] = float(pose[2]) + sin(lt * 0.31) * 0.035
@@ -2270,56 +2318,116 @@ func _process_down(delta: float) -> void:
 		var sup0 := _down_mode == "supine"
 		var q_prone := _q_pitch(-1.52)
 		if sup0:
-			# v0.32：仰躺起身不再翻身趴地，而是「卷腹抬头 → 坐起来 → 收腿蹲起 → 站直」（起来后面朝原方向，直接追人）
+			# v0.33：正常仰躺起身——倒地/躺平腿伸直 → 屈膝脚跟拖回踩地 → 双手后撑坐起（脚不挪位）→ 前倾手推膝撑起下蹲 → 起身站定（小碎步归位）
 			var total := maxf(0.8, _down_dur)
 			var tt := clampf(_down_t / total, 0.0, 1.0)
-			var pose: Array
-			var theta := 0.12
-			var roll := 0.0
-			var anchored := true
-			var py := 0.18
-			var pz := 0.899
-			if tt < 0.14:
-				var u := smoothstep(0.0, 0.14, tt)
-				pose = _zpose_lerp(ZP_SUPINE, ZP_CURL, u)
+			var pose: Array = ZP_SUPINE.duplicate()
+			var theta := 1.52
+			var roll := 0.14
+			var hp := 0.155
+			var pz := 0.80
+			var ank_l := Vector3(-0.14, 0.048, -0.02)
+			var ank_r := Vector3(0.14, 0.048, -0.02)
+			if tt < 0.22:
+				# 1) 屈膝抬膝，双脚底沿地面拖回到屁股前方踩实
+				var u := smoothstep(0.0, 0.22, tt)
+				pose = _zpose_lerp(ZP_SUPINE, ZP_CURL, u * 0.8)
 				theta = lerpf(1.52, 1.40, u)
-				roll = 0.16 * (1.0 - u)
-			elif tt < 0.40:
-				var u := smoothstep(0.14, 0.40, tt)
+				roll = lerpf(0.14, 0.04, u)
+				hp = lerpf(0.155, 0.15, u)
+				pz = lerpf(0.80, 0.76, u)
+				ank_l = Vector3(lerpf(-0.14, -0.17, u), 0.048, lerpf(-0.02, 0.36, u))
+				ank_r = Vector3(lerpf(0.14, 0.17, u), 0.048, lerpf(-0.02, 0.36, u))
+			elif tt < 0.50:
+				# 2) 双手撑在身后地上把上身推坐起来；双脚踩住不动（膝朝上弯着）
+				var u := smoothstep(0.22, 0.50, tt)
 				pose = _zpose_lerp(ZP_CURL, ZP_SIT, u)
-				theta = lerpf(1.40, 0.12, u)
-				roll = 0.06 * (1.0 - u)
-			elif tt < 0.53:
-				var u := smoothstep(0.40, 0.53, tt)
+				pose[6] = lerpf(pose[6], -0.58, u)
+				pose[8] = lerpf(pose[8], -0.28, u)
+				pose[9] = lerpf(pose[9], 0.32, u)
+				pose[10] = lerpf(pose[10], -0.55, u)
+				pose[12] = lerpf(pose[12], 0.26, u)
+				pose[13] = lerpf(pose[13], 0.30, u)
+				pose[0] = lerpf(pose[0], -0.14, u)
+				pose[3] = lerpf(pose[3], 0.30, u)
+				theta = lerpf(1.40, 0.10, u)
+				roll = lerpf(0.04, 0.0, u)
+				hp = lerpf(0.15, 0.145, u)
+				pz = lerpf(0.76, 0.68, u)
+				ank_l = Vector3(-0.17, 0.048, 0.36)
+				ank_r = Vector3(0.17, 0.048, 0.36)
+			elif tt < 0.62:
+				# 3) 坐稳一瞬，身体前倾、双手从身后收回搭上膝盖
+				var u := smoothstep(0.50, 0.62, tt)
 				pose = ZP_SIT.duplicate()
-				var sw := sin((tt - 0.40) / 0.13 * PI)
-				pose[3] = float(pose[3]) + sw * 0.10
-				pose[4] = float(pose[4]) + sin((tt - 0.40) / 0.13 * TAU) * 0.12
-				theta = 0.12 + sw * 0.05
-			elif tt < 0.76:
-				var u := smoothstep(0.53, 0.76, tt)
-				pose = _zpose_lerp(ZP_SIT, ZP_CROUCH, u)
-				theta = lerpf(0.12, -0.24, u)
-				anchored = false
-				var q_sit := Quaternion(sgn_x, 0.12)
-				var pv_sit := q_sit * Vector3(0.0, 0.9, 0.0)
-				var sit_y := py - pv_sit.y
-				var sit_z := pz - pv_sit.z
-				pose[20] = lerpf(sit_y, -0.28, u)
-				pose[25] = lerpf(sit_z, 0.0, u)
+				pose[6] = lerpf(-0.58, 0.62, u)
+				pose[8] = lerpf(-0.28, -0.14, u)
+				pose[9] = lerpf(0.32, 0.38, u)
+				pose[10] = lerpf(-0.55, 0.60, u)
+				pose[12] = lerpf(0.26, 0.14, u)
+				pose[13] = lerpf(0.30, 0.38, u)
+				pose[0] = lerpf(-0.14, -0.34, u)
+				pose[3] = lerpf(0.30, 0.22, u)
+				theta = lerpf(0.10, -0.22, u)
+				hp = lerpf(0.145, 0.22, u)
+				pz = lerpf(0.68, 0.62, u)
+				ank_l = Vector3(-0.17, 0.048, 0.36)
+				ank_r = Vector3(0.17, 0.048, 0.36)
+			elif tt < 0.80:
+				# 4) 手推膝/大腿借力撑起到深蹲，脚仍然踩在原位
+				var u := smoothstep(0.62, 0.80, tt)
+				pose = ZP_CROUCH.duplicate()
+				pose[0] = lerpf(-0.34, -0.36, u)
+				pose[6] = lerpf(0.62, 0.92, u)
+				pose[8] = -0.14
+				pose[9] = lerpf(0.38, 0.52, u)
+				pose[10] = lerpf(0.60, 0.88, u)
+				pose[12] = 0.14
+				pose[13] = lerpf(0.38, 0.52, u)
+				theta = lerpf(-0.22, -0.40, u)
+				hp = lerpf(0.22, 0.48, u)
+				pz = lerpf(0.62, 0.52, u)
+				ank_l = Vector3(-0.17, 0.048, 0.36)
+				ank_r = Vector3(0.17, 0.048, 0.36)
 			else:
-				var u := smoothstep(0.76, 1.0, tt)
+				# 5) 伸髋伸膝站直；起身过程中左右脚先后小跨一步收回髋下，落地后精确回 ZP_STAND
+				var u := smoothstep(0.80, 1.0, tt)
 				pose = _zpose_lerp(ZP_CROUCH, ZP_STAND, u)
-				theta = lerpf(-0.24, 0.0, u)
-			var q_s := Quaternion(Vector3(0.0, 0.0, 1.0), roll) * Quaternion(sgn_x, theta)
-			if anchored:
-				var pv := q_s * Vector3(0.0, 0.9, 0.0)
-				pose[20] = py - pv.y
-				pose[25] = pz - pv.z
+				pose[6] = lerpf(0.92, float(pose[6]), u)
+				pose[9] = lerpf(0.52, float(pose[9]), u)
+				pose[10] = lerpf(0.88, float(pose[10]), u)
+				pose[13] = lerpf(0.52, float(pose[13]), u)
+				theta = lerpf(-0.40, 0.0, u)
+				hp = lerpf(0.48, 0.90, u)
+				pz = lerpf(0.52, 0.0, u)
+				var ul := clampf((tt - 0.80) / 0.10, 0.0, 1.0)
+				var ur := clampf((tt - 0.88) / 0.10, 0.0, 1.0)
+				var sl := smoothstep(0.0, 1.0, ul)
+				var sr := smoothstep(0.0, 1.0, ur)
+				ank_l = Vector3(lerpf(-0.17, -0.114, sl), 0.048 + sin(ul * PI) * 0.11, lerpf(0.36, 0.0, sl))
+				ank_r = Vector3(lerpf(0.17, 0.114, sr), 0.048 + sin(ur * PI) * 0.11, lerpf(0.36, 0.0, sr))
+			var q_s := Quaternion(Vector3(0.0, 0.0, 1.0), roll) * _q_pitch(theta)
 			_zpose_apply(pose, q_s)
+			pelvis.rotation = Vector3.ZERO
+			_place_hips(q_s, hp, pz)
+			_ik_leg_pair(ank_l, ank_r, q_s)
+			if tt > 0.97:
+				var ub := smoothstep(0.97, 1.0, tt)
+				leg_l.rotation = leg_l.rotation.slerp(Vector3(float(pose[14]), 0.0, float(pose[15])), ub)
+				shin_l.rotation = shin_l.rotation.slerp(Vector3(float(pose[16]), 0.0, float(pose[23])), ub)
+				leg_r.rotation = leg_r.rotation.slerp(Vector3(float(pose[17]), 0.0, float(pose[18])), ub)
+				shin_r.rotation = shin_r.rotation.slerp(Vector3(float(pose[19]), 0.0, float(pose[24])), ub)
+				if foot_l != null:
+					foot_l.rotation = foot_l.rotation.slerp(Vector3.ZERO, ub)
+				if foot_r != null:
+					foot_r.rotation = foot_r.rotation.slerp(Vector3.ZERO, ub)
 			if _down_t >= _down_dur:
 				root_visual.rotation = Vector3.ZERO
 				root_visual.position = Vector3.ZERO
+				if foot_l != null:
+					foot_l.rotation = Vector3.ZERO
+				if foot_r != null:
+					foot_r.rotation = Vector3.ZERO
 				shin_l.rotation.z = 0.0
 				shin_r.rotation.z = 0.0
 				_down_state = ""
@@ -2359,6 +2467,10 @@ func _process_down(delta: float) -> void:
 		if _down_t >= _down_dur:
 			root_visual.rotation = Vector3.ZERO
 			root_visual.position = Vector3.ZERO
+			if foot_l != null:
+				foot_l.rotation = Vector3.ZERO
+			if foot_r != null:
+				foot_r.rotation = Vector3.ZERO
 			shin_l.rotation.z = 0.0
 			shin_r.rotation.z = 0.0
 			_down_state = ""
