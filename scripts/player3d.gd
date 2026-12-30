@@ -625,6 +625,36 @@ func _end_gather(interrupted: bool) -> void:
 	attack_cd = 0.0
 
 
+# 单体索敌：优先正前方 ±60° 扇形（半径 ATTACK_RANGE 内）距离最近的 1 只；
+# 扇形内无候选时，才在完全贴身内圈（<ATTACK_INNER_RADIUS）里取最近的 1 只，避免背后擦边抢走正面挥砍
+func pick_melee_target() -> Node3D:
+	var tree := get_tree()
+	if tree == null:
+		return null
+	var best_cone: Node3D = null
+	var best_cone_d := INF
+	var best_inner: Node3D = null
+	var best_inner_d := INF
+	for z in tree.get_nodes_in_group("zombies"):
+		if z.dead:
+			continue
+		var to: Vector3 = z.global_position - global_position
+		to.y = 0.0
+		var d := to.length()
+		if d > ATTACK_RANGE:
+			continue
+		var ang := facing.angle_to(to.normalized()) if d > 0.001 else 0.0
+		if ang <= ATTACK_HALF_ARC:
+			if d < best_cone_d:
+				best_cone_d = d
+				best_cone = z
+		elif d < ATTACK_INNER_RADIUS:
+			if d < best_inner_d:
+				best_inner_d = d
+				best_inner = z
+	return best_cone if best_cone != null else best_inner
+
+
 func _do_hit() -> void:
 	var tree := get_tree()
 	if tree == null:
@@ -651,19 +681,12 @@ func _do_hit() -> void:
 	if _swing_mode == "slash":
 		_hit_flash = 0.20
 
+	# 近战单体规则：一次挥砍最多命中 1 只丧尸，不再横扫扇形内全部目标
 	var hit_any := false
-	for z in tree.get_nodes_in_group("zombies"):
-		if z.dead:
-			continue
-		var to: Vector3 = z.global_position - global_position
-		to.y = 0.0
-		var d := to.length()
-		# 命中条件：距离 ≤ 1.70m 且在前方 ±60° 扇形内（仅 d<0.42m 完全贴身重叠时允许非扇形角度）
-		if d <= ATTACK_RANGE:
-			var ang := facing.angle_to(to.normalized()) if d > 0.001 else 0.0
-			if ang <= ATTACK_HALF_ARC or d < ATTACK_INNER_RADIUS:
-				z.take_damage(DMG, facing, self)
-				hit_any = true
+	var target_z := pick_melee_target()
+	if target_z != null:
+		target_z.take_damage(DMG, facing, self)
+		hit_any = true
 	if not hit_any:
 		var r: ResourceNode3D = null
 		if gathering and gather_target != null and is_instance_valid(gather_target) and not gather_target.dead:

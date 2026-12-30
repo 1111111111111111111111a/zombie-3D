@@ -289,8 +289,8 @@ func _on_draw() -> void:
 
 	# —— 柴刀命中范围参数条（开启范围显示时可见）——
 	if player != null and player.show_hit_range:
-		c.draw_style_box(_bg, Rect2(28.0, 114.0, 430.0, 36.0))
-		c.draw_string(font, Vector2(42.0, 139.0), "柴刀命中：半径 1.70m · 扇形 ±60°（贴身 <0.42m）", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0, 0.86, 0.48))
+		c.draw_style_box(_bg, Rect2(28.0, 114.0, 505.0, 36.0))
+		c.draw_string(font, Vector2(42.0, 139.0), "柴刀命中：半径 1.70m · 扇形 ±60° · 单体（只打最近 1 只）", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0, 0.86, 0.48))
 
 	# —— 顶部中央：击杀数 ——
 	if kills > 0:

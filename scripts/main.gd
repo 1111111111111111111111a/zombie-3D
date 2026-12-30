@@ -64,6 +64,8 @@ var _sr_dummies: Array = []
 var _sr_gizmo: Node3D
 var _sr_fill_mat: StandardMaterial3D
 var _sr_edge_mat: StandardMaterial3D
+var _sr_ring: MeshInstance3D
+var _sr_s1_hp: Dictionary = {}
 var _mobgun_t := 0.0
 var _gunpose_t := 0.0
 var _topgun_t := 0.0
@@ -1960,18 +1962,17 @@ func _setup_slashrange() -> void:
 	player.auto_face_assist = false   # 固定朝北，精确验证扇形边界不被自动转身干扰
 	player.show_hit_range = true
 	if hud != null:
-		hud.show_toast("琥珀扇形 = 柴刀命中范围（去刀光）")
+		hud.show_toast("琥珀扇形 = 候选范围 · 绿圈 = 本刀唯一目标")
 
-	# 测试靶：前 3 只在范围内（应出伤害数字），后 5 只在距离外/扇形角度外/正后方（不应出伤害）
+	# 测试靶：A/B/C/D 四只全部挤在正前扇形内（验证一次只掉 A 一只的血），E 距离外、F 角度外、G 背后（全程不动）
 	var specs := [
-		["A", 1.15, 0.0],
-		["B", 1.50, -42.0],
-		["C", 1.50, 42.0],
-		["D", 1.95, 18.0],
-		["E", 2.35, -16.0],
-		["F", 1.35, 85.0],
-		["G", 1.35, -85.0],
-		["H", 0.85, 180.0],
+		["A", 1.05, 0.0],
+		["B", 1.35, -25.0],
+		["C", 1.38, 26.0],
+		["D", 1.62, -44.0],
+		["E", 2.10, 8.0],
+		["F", 1.30, -78.0],
+		["G", 1.10, 125.0],
 	]
 	for sp in specs:
 		var d: float = sp[1]
@@ -1989,10 +1990,41 @@ func _setup_slashrange() -> void:
 			if z._bar != null:
 				z._bar.visible = false
 			z.set_meta("sr_home", home)
+			z.set_meta("sr_tag", sp[0])
+			z.set_meta("sr_d0", home)
+			# 2D 字母角标钉在怪身侧固定屏幕偏移处，绝不与头顶上升的伤害飘字重叠
+			var lb := Label.new()
+			lb.text = String(sp[0])
+			lb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			lb.add_theme_font_size_override("font_size", 24)
+			lb.add_theme_constant_override("outline_size", 8)
+			lb.add_theme_color_override("font_outline_color", Color(0.05, 0.05, 0.05, 0.96))
+			if hud != null:
+				hud.add_child(lb)
+			z.set_meta("sr_lbl", lb)
 			_sr_dummies.append(z)
 	_build_slash_range_gizmo()
-	cam.global_position = Vector3(0.0, 8.8, 8.8)
-	cam.look_at(Vector3(0.0, 0.3, 0.55), Vector3.UP)
+	# 绿色目标圈：实时标出本次单体挥砍选中的唯一目标（半径大于怪身体，不被腿遮挡）
+	_sr_ring = MeshInstance3D.new()
+	var ring_pts := PackedVector3Array()
+	for i in range(48):
+		var a0 := TAU * float(i) / 48.0
+		var a1 := TAU * float(i + 1) / 48.0
+		_quad_strip(ring_pts, Vector3(sin(a0) * 0.62, 0.0, -cos(a0) * 0.62), Vector3(sin(a0) * 0.74, 0.0, -cos(a0) * 0.74), Vector3(sin(a1) * 0.62, 0.0, -cos(a1) * 0.62), Vector3(sin(a1) * 0.74, 0.0, -cos(a1) * 0.74))
+	var ram := ArrayMesh.new()
+	var rarr := []
+	rarr.resize(Mesh.ARRAY_MAX)
+	rarr[Mesh.ARRAY_VERTEX] = ring_pts
+	ram.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, rarr)
+	_sr_ring.mesh = ram
+	var rmat := StandardMaterial3D.new()
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	rmat.albedo_color = Color(0.35, 1.0, 0.45, 1.0)
+	_sr_ring.material_override = rmat
+	add_child(_sr_ring)
+	cam.global_position = player.global_position + CAM_OFFSET
+	cam.look_at(player.global_position + Vector3(0.0, 0.3, 0.0), Vector3.UP)
 
 
 func _build_slash_range_gizmo() -> void:
@@ -2082,8 +2114,14 @@ func _run_slashrange(delta: float) -> void:
 	_sr_t += delta
 	var t := _sr_t
 	# 测试靶钉在原地（不吃击退位移、不掉血死亡，只跳伤害数字便于核对命中次数）
+	# 5.8–6.8s 最近靶 A 退到 2.6m 外（脱离范围），下一刀应自动改打新的最近靶 B
 	for z in _sr_dummies:
 		if is_instance_valid(z):
+			if String(z.get_meta("sr_tag")) == "A":
+				var base_p: Vector3 = Vector3(0.0, 0.0, 1.0)
+				var k := smoothstep(5.8, 6.8, t)
+				var fwd_d := lerpf(1.05, 2.60, k)
+				z.set_meta("sr_home", base_p + Vector3(0.0, 0.0, -1.0) * fwd_d)
 			z.global_position = z.get_meta("sr_home")
 			z._knock = Vector3.ZERO
 			z.velocity = Vector3.ZERO
@@ -2098,17 +2136,24 @@ func _run_slashrange(delta: float) -> void:
 		_sr_fill_mat.albedo_color = Color(1.0, lerpf(0.78, 0.52, fl), lerpf(0.24, 0.16, fl), 0.23 + 0.20 * fl)
 		_sr_edge_mat.albedo_color = Color(1.0, lerpf(0.84, 0.62, fl), 0.34, 0.85)
 
-	# 7.0–7.8s 角色往前走一步：原本在范围外的 D（1.95m）进入扇形后，下一刀即被命中
-	if t >= 7.0 and t < 7.8:
-		var k := smoothstep(7.0, 7.8, t)
-		player.global_position = Vector3(0.0, 0.0, 1.0).lerp(Vector3(0.10, 0.0, 0.55), k)
-		player.velocity = Vector3.ZERO
+	if _sr_ring != null:
+		var sel: Node3D = player.pick_melee_target()
+		_sr_ring.visible = sel != null and player.show_hit_range
+		if sel != null:
+			_sr_ring.global_position = Vector3(sel.global_position.x, 0.05, sel.global_position.z)
+		for z in _sr_dummies:
+			if is_instance_valid(z) and z.has_meta("sr_lbl"):
+				var lb: Label = z.get_meta("sr_lbl")
+				var sp2: Vector2 = cam.unproject_position(z.global_position + Vector3(0.0, 1.25, 0.0))
+				lb.position = sp2 + Vector2(-40.0, -14.0)
+				lb.add_theme_color_override("font_color", Color(0.32, 1.0, 0.42) if z == sel else Color(1.0, 0.88, 0.45))
+
 	player.yaw = 0.0
 	player.rotation.y = 0.0
 	player.facing = Vector3(0.0, 0.0, -1.0)
 
-	# 固定节奏挥砍（每次 0.46s 间隔，大于 ATTACK_DUR 0.46 不卡冷却）
-	var swing_times := [2.0, 3.6, 5.2, 8.4, 9.8]
+	# 固定节奏挥砍（间隔 1.5s > ATTACK_DUR 0.88s，不卡冷却）
+	var swing_times := [1.4, 2.9, 4.4, 8.2, 9.7, 11.2]
 	for i in range(swing_times.size()):
 		if t >= float(swing_times[i]) and (_sr_mask & (1 << i)) == 0:
 			_sr_mask |= (1 << i)
@@ -2116,11 +2161,26 @@ func _run_slashrange(delta: float) -> void:
 
 	if t >= 0.3 and _sr_stage == 0:
 		_sr_stage = 1
-		hud.show_toast("前 3 刀：扇形内 3 只出伤害，其余 5 只不动")
-	elif t >= 7.0 and _sr_stage == 1:
+		hud.show_toast("扇形内挤了 4 只：每刀只打最近 1 只（绿圈）")
+	elif t >= 5.6 and _sr_stage == 1:
 		_sr_stage = 2
-		hud.show_toast("角色往前走一步：外侧靶进入范围")
+		for z in _sr_dummies:
+			if is_instance_valid(z):
+				_sr_s1_hp[String(z.get_meta("sr_tag"))] = float(z.hp)
+		hud.show_toast("最近目标退开后：自动改打新的最近目标")
+	elif t >= 12.5 and _sr_stage == 2:
+		_sr_stage = 3
+		var s1_parts: Array = []
+		var s2_parts: Array = []
+		for z in _sr_dummies:
+			if is_instance_valid(z):
+				var tag := String(z.get_meta("sr_tag"))
+				var l1 := 100000.0 - float(_sr_s1_hp.get(tag, 100000.0))
+				var l2 := float(_sr_s1_hp.get(tag, z.hp)) - float(z.hp)
+				s1_parts.append("%s:%.0f" % [tag, l1])
+				s2_parts.append("%s:%.0f" % [tag, l2])
+		print("SR_RESULT stage1_loss=[%s] stage2_loss=[%s]" % [", ".join(s1_parts), ", ".join(s2_parts)])
 
-	# 相机略高于默认，完整看清地面扇形和周围 8 个测试靶
-	cam.global_position = cam.global_position.lerp(player.global_position + Vector3(0.0, 8.6, 7.5), clampf(delta * 6.0, 0.0, 1.0))
-	cam.look_at(player.global_position + Vector3(0.0, 0.3, -0.35), Vector3.UP)
+	# 正式游戏镜头偏移（与默认玩法相机一致）
+	cam.global_position = cam.global_position.lerp(player.global_position + CAM_OFFSET, clampf(delta * 6.0, 0.0, 1.0))
+	cam.look_at(player.global_position + Vector3(0.0, 0.3, 0.0), Vector3.UP)
