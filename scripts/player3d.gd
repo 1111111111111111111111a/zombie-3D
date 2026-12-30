@@ -12,8 +12,9 @@ const RUN_SPEED := 5.8
 const CROUCH_SPEED := 1.8        # 蹲走约为走路的一半，潜行更慢
 const CROUCH_SENSE_MUL := 0.60   # 蹲着时丧尸的察觉半径打六折
 const MAX_HP := 100.0
-const ATTACK_RANGE := 2.45
-const ATTACK_HALF_ARC := 1.15
+const ATTACK_RANGE := 1.70
+const ATTACK_HALF_ARC := 1.05
+const ATTACK_INNER_RADIUS := 0.42  # 仅完全贴身重叠时的极小保护半径（去掉原 1.15m 背后 360° 命中）
 const ATTACK_DUR := 0.46      # v0.17：挥砍恢复段多留 0.04s（命中延迟不变 0.16s）
 const ATTACK_HIT_DELAY := 0.16
 const ATTACK_RECOVER := 0.10
@@ -45,6 +46,9 @@ const TURN_LEAN_MAX_DEG := 8.0
 var hp := MAX_HP
 var yaw := 0.0
 var facing := Vector3(0.0, 0.0, -1.0)
+var show_hit_range := false      # 显示柴刀地面命中扇形（按 H 切换，验收范围用）
+var auto_face_assist := true     # 挥砍瞬间软锁面向：仅对正前方近距离目标微调，不再朝远处/背后瞬转
+var _hit_flash := 0.0            # 挥砍命中判定的扇形闪烁计时（仅视觉提示）
 var attack_cd := 0.0
 var _swing_t := -1.0
 var _swing_dur := ATTACK_DUR
@@ -278,6 +282,9 @@ func _physics_process(delta: float) -> void:
 	global_position.z = clampf(global_position.z, -ARENA_LIMIT, ARENA_LIMIT)
 	global_position.y = 0.0
 
+	_hit_flash = maxf(0.0, _hit_flash - delta)
+	if _key_just(KEY_H):
+		show_hit_range = not show_hit_range
 	if _swing_t > 0.0:
 		_swing_t -= delta
 		if not _hit_done and _swing_t <= _swing_dur - _swing_delay:
@@ -475,7 +482,7 @@ func _scan_action() -> String:
 			continue
 		var to: Vector3 = z.global_position - global_position
 		to.y = 0.0
-		if to.length() < 3.6:
+		if to.length() < 2.6:
 			return "slash"
 	var r := scan_resource()
 	if r != null:
@@ -620,55 +627,41 @@ func _do_hit() -> void:
 	var tree := get_tree()
 	if tree == null:
 		return
-	# 自动面向最近的丧尸
-	var zs := tree.get_nodes_in_group("zombies")
-	var best: Node3D = null
-	var best_d := 3.6
-	for z in zs:
-		if z.dead:
-			continue
-		var to: Vector3 = z.global_position - global_position
-		to.y = 0.0
-		var d := to.length()
-		if d < best_d:
-			best_d = d
-			best = z
-	if best != null:
-		face_pos(best.global_position)
-		rotation.y = yaw
-		facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
+	# 软锁面向：只对「正前方 ±75°、半径 ATTACK_RANGE+0.25 内」最近的丧尸微调朝向，避免向远处或背后瞬间转身
+	if auto_face_assist:
+		var best: Node3D = null
+		var best_d := ATTACK_RANGE + 0.25
+		for z in tree.get_nodes_in_group("zombies"):
+			if z.dead:
+				continue
+			var to: Vector3 = z.global_position - global_position
+			to.y = 0.0
+			var d := to.length()
+			if d < best_d and d > 0.05 and facing.angle_to(to.normalized()) <= 1.31:
+				best_d = d
+				best = z
+		if best != null:
+			face_pos(best.global_position)
+			rotation.y = yaw
+			facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
 
-	if _swing_mode == "mine":
-		# 竖劈：竖直面的弧形刀光（从上往下砸向石面）
-		FX3D.spawn_smash(get_parent(), global_position + Vector3(0.0, 0.95, 0.0), yaw, 1.75)
-	elif _swing_mode == "chop":
-		# 过肩竖劈：正对俯视角相机的月牙弧光，落在身前树干上
-		FX3D.spawn_chop_arc(get_parent(), global_position + facing * 0.60 + Vector3(0.0, 1.42, 0.0), yaw, 0.82)
-	else:
-		# 战斗挥砍：贴屏幕平面的细月牙刃光，落在身前胸腰之间（v0.17 重做，替掉脚边大扇形）
-		var leftv := Vector3(facing.z, 0.0, -facing.x)
-		var sk: String = model.slash_kind() if model != null and model.has_method("slash_kind") else "L"
-		if sk == "V":
-			FX3D.spawn_slash_arc(get_parent(), global_position + facing * 0.42 + leftv * 0.06 + Vector3(0.0, 0.92, 0.0), yaw, 1.05, 0.0)
-		elif sk == "R":
-			FX3D.spawn_slash_arc(get_parent(), global_position + facing * 0.24 - leftv * 0.46 + Vector3(0.0, 0.98, 0.0), yaw, 1.0, -0.66)
-		else:
-			FX3D.spawn_slash_arc(get_parent(), global_position + facing * 0.24 + leftv * 0.50 + Vector3(0.0, 0.98, 0.0), yaw, 1.0, 0.66)
+	# 刀光已按验收要求全部去掉（不再生成月牙刃光/砍柴弧光），命中反馈保留血点、碎屑与飘字
+	if _swing_mode == "slash":
+		_hit_flash = 0.20
 
 	var hit_any := false
-	var hit_pos := global_position + facing * 1.5 + Vector3(0.0, 1.2, 0.0)
-	for z in zs:
+	for z in tree.get_nodes_in_group("zombies"):
 		if z.dead:
 			continue
 		var to: Vector3 = z.global_position - global_position
 		to.y = 0.0
 		var d := to.length()
-		if d <= ATTACK_RANGE + 0.40:
-			var ang := facing.angle_to(to.normalized()) if d > 0.05 else 0.0
-			if ang <= ATTACK_HALF_ARC or d < 1.15:
+		# 命中条件：距离 ≤ 1.70m 且在前方 ±60° 扇形内（仅 d<0.42m 完全贴身重叠时允许非扇形角度）
+		if d <= ATTACK_RANGE:
+			var ang := facing.angle_to(to.normalized()) if d > 0.001 else 0.0
+			if ang <= ATTACK_HALF_ARC or d < ATTACK_INNER_RADIUS:
 				z.take_damage(DMG, facing, self)
 				hit_any = true
-				hit_pos = z.global_position + Vector3(0.0, 0.0, 0.0)
 	if not hit_any:
 		var r: ResourceNode3D = null
 		if gathering and gather_target != null and is_instance_valid(gather_target) and not gather_target.dead:
@@ -681,13 +674,12 @@ func _do_hit() -> void:
 			if to.length() <= GATHER_RANGE + 0.6:
 				r.hit(facing)
 				hit_any = true
-				hit_pos = r.global_position + Vector3(0.0, 1.0, 0.0)
 				if gathering and r == gather_target:
 					face_pos(r.global_position)
 					rotation.y = yaw
 					facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
 					if r.dead:
-						_end_gather(false)   # 进度满 → 枯竭 → 掉落（ResourceNode 自己发 collected）→ 回待机
+						_end_gather(false)
 				else:
 					face_pos(r.global_position)
 					rotation.y = yaw

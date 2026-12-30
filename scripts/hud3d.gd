@@ -287,6 +287,11 @@ func _on_draw() -> void:
 		c.draw_rect(Rect2(bx + 1.0, by + 8.0, 3.0, 32.0), Color(0.93, 0.78, 0.42, 0.95))
 		_draw_outlined(c, Vector2(bx + 26.0, by + 32.0), prompt, fsz, Color(0.98, 0.95, 0.86), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
 
+	# —— 柴刀命中范围参数条（开启范围显示时可见）——
+	if player != null and player.show_hit_range:
+		c.draw_style_box(_bg, Rect2(28.0, 114.0, 430.0, 36.0))
+		c.draw_string(font, Vector2(42.0, 139.0), "柴刀命中：半径 1.70m · 扇形 ±60°（贴身 <0.42m）", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0, 0.86, 0.48))
+
 	# —— 顶部中央：击杀数 ——
 	if kills > 0:
 		_draw_outlined(c, Vector2(0.0, 52.0), "击杀  %d" % kills, 24, Color(0.97, 0.93, 0.84), HORIZONTAL_ALIGNMENT_CENTER, _w, 6)

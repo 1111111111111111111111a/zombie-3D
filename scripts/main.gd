@@ -53,6 +53,14 @@ var gunpose_mode := false
 var topgun_mode := false
 var mobgun_mode := false   # v0.37 手机触屏 UI：换弹 + 切换武器正式俯视角演示（--mobgun）
 var mobgun_close := false  # 近景看弹匣/拉栓细节（--mobgunclose）
+var slashrange_mode := false  # 柴刀去刀光与命中扇形范围验收（--slashrange）
+var _sr_t := 0.0
+var _sr_stage := 0
+var _sr_mask := 0
+var _sr_dummies: Array = []
+var _sr_gizmo: Node3D
+var _sr_fill_mat: StandardMaterial3D
+var _sr_edge_mat: StandardMaterial3D
 var _mobgun_t := 0.0
 var _gunpose_t := 0.0
 var _topgun_t := 0.0
@@ -118,6 +126,7 @@ func _ready() -> void:
 	gunpose_mode = "--gunpose" in OS.get_cmdline_user_args()
 	topgun_mode = "--topgun" in OS.get_cmdline_user_args()
 	mobgun_mode = "--mobgun" in OS.get_cmdline_user_args() or "--mobgunclose" in OS.get_cmdline_user_args()
+	slashrange_mode = "--slashrange" in OS.get_cmdline_user_args()
 	mobgun_close = "--mobgunclose" in OS.get_cmdline_user_args()
 	topwalk_mode = "--topwalk" in OS.get_cmdline_user_args()
 	_build_env()
@@ -230,6 +239,8 @@ func _ready() -> void:
 		_zom_w.model.run_ratio = 0.40
 	_build_camera()
 	_build_hud()
+	if slashrange_mode:
+		_setup_slashrange()
 	if mobgun_close:
 		hud.visible = false
 	if zomdemo_mode or mapdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode or gunpose_mode:
@@ -1820,6 +1831,9 @@ func _process(delta: float) -> void:
 		_run_mobgun(delta)
 		if mobgun_close:
 			return
+	if slashrange_mode and cam != null and player != null:
+		_run_slashrange(delta)
+		return
 	if hud != null and player != null and not showcase_mode:
 		hud.prompt = player.gather_prompt
 	if hud != null and player != null and not player.demo_control:
@@ -1840,3 +1854,187 @@ func _process(delta: float) -> void:
 		else:
 			cam.h_offset = 0.0
 			cam.v_offset = 0.0
+# —— 柴刀去刀光与命中范围验收（--slashrange）——
+func _setup_slashrange() -> void:
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	for z in get_tree().get_nodes_in_group("zombies"):
+		z.queue_free()
+	for r in get_tree().get_nodes_in_group("resources"):
+		if (r as Node3D).global_position.distance_to(Vector3(0.0, 0.0, 1.0)) < 6.5:
+			r.queue_free()
+	player.global_position = Vector3(0.0, 0.0, 1.0)
+	player.velocity = Vector3.ZERO
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.facing = Vector3(0.0, 0.0, -1.0)
+	player.model.equip_weapon("machete")
+	player.model.set_gun_aim(false)
+	player.auto_face_assist = false   # 固定朝北，精确验证扇形边界不被自动转身干扰
+	player.show_hit_range = true
+	if hud != null:
+		hud.show_toast("琥珀扇形 = 柴刀命中范围（去刀光）")
+
+	# 测试靶：前 3 只在范围内（应出伤害数字），后 5 只在距离外/扇形角度外/正后方（不应出伤害）
+	var specs := [
+		["A", 1.15, 0.0],
+		["B", 1.50, -42.0],
+		["C", 1.50, 42.0],
+		["D", 1.95, 18.0],
+		["E", 2.35, -16.0],
+		["F", 1.35, 85.0],
+		["G", 1.35, -85.0],
+		["H", 0.85, 180.0],
+	]
+	for sp in specs:
+		var d: float = sp[1]
+		var rad := deg_to_rad(float(sp[2]))
+		var home: Vector3 = player.global_position + Vector3(sin(rad), 0.0, -cos(rad)) * d
+		var z := spawn_zombie("walker", home, false)
+		if z != null:
+			z.player = null
+			z.aggro_range = 0.0
+			z.max_hp = 100000.0
+			z.hp = 100000.0
+			z.yaw = PI
+			z.rotation.y = PI
+			z.facing = Vector3(0.0, 0.0, 1.0)
+			if z._bar != null:
+				z._bar.visible = false
+			z.set_meta("sr_home", home)
+			_sr_dummies.append(z)
+	_build_slash_range_gizmo()
+	cam.global_position = Vector3(0.0, 8.8, 8.8)
+	cam.look_at(Vector3(0.0, 0.3, 0.55), Vector3.UP)
+
+
+func _build_slash_range_gizmo() -> void:
+	_sr_gizmo = Node3D.new()
+	_sr_gizmo.name = "SlashRangeGizmo"
+	_sr_gizmo.position = Vector3(0.0, 0.035, 0.0)
+	player.add_child(_sr_gizmo)
+
+	# 扇形填充面（角色本地 -Z 为正前方，半角 ATTACK_HALF_ARC，半径 ATTACK_RANGE）
+	var fan_pts := PackedVector3Array()
+	var r: float = player.ATTACK_RANGE
+	var ha: float = player.ATTACK_HALF_ARC
+	var seg := 48
+	for i in range(seg):
+		var t0 := -ha + (2.0 * ha) * float(i) / float(seg)
+		var t1 := -ha + (2.0 * ha) * float(i + 1) / float(seg)
+		fan_pts.append(Vector3.ZERO)
+		fan_pts.append(Vector3(sin(t0) * r, 0.0, -cos(t0) * r))
+		fan_pts.append(Vector3(sin(t1) * r, 0.0, -cos(t1) * r))
+	_sr_fill_mat = StandardMaterial3D.new()
+	_sr_fill_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_sr_fill_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_sr_fill_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_sr_fill_mat.albedo_color = Color(1.0, 0.76, 0.22, 0.18)
+	_sr_fill_mat.disable_receive_shadows = true
+	var fan_mi := MeshInstance3D.new()
+	var am := ArrayMesh.new()
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = fan_pts
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	fan_mi.mesh = am
+	fan_mi.material_override = _sr_fill_mat
+	_sr_gizmo.add_child(fan_mi)
+
+	# 亮描边：外圆弧带 + 两侧半径线 + 内贴身圆环
+	var edge_pts := PackedVector3Array()
+	var bw := 0.022
+	# 外圆弧带
+	for i in range(seg):
+		var t0 := -ha + (2.0 * ha) * float(i) / float(seg)
+		var t1 := -ha + (2.0 * ha) * float(i + 1) / float(seg)
+		var a0 := Vector3(sin(t0), 0.0, -cos(t0))
+		var a1 := Vector3(sin(t1), 0.0, -cos(t1))
+		_quad_strip(edge_pts, a0 * (r - bw), a0 * (r + bw), a1 * (r - bw), a1 * (r + bw))
+	# 两条侧边（从圆心到外弧）
+	for th in [-ha, ha]:
+		var dir_v := Vector3(sin(th), 0.0, -cos(th))
+		var perp := Vector3(cos(th), 0.0, sin(th)) * bw
+		_quad_strip(edge_pts, perp, -perp, dir_v * r + perp, dir_v * r - perp)
+	# 内圆环（0.42m 贴身保护圈）
+	var ir: float = player.ATTACK_INNER_RADIUS
+	for i in range(32):
+		var p0 := TAU * float(i) / 32.0
+		var p1 := TAU * float(i + 1) / 32.0
+		var v0 := Vector3(sin(p0), 0.0, -cos(p0))
+		var v1 := Vector3(sin(p1), 0.0, -cos(p1))
+		_quad_strip(edge_pts, v0 * (ir - bw * 0.6), v0 * (ir + bw * 0.6), v1 * (ir - bw * 0.6), v1 * (ir + bw * 0.6))
+	_sr_edge_mat = StandardMaterial3D.new()
+	_sr_edge_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_sr_edge_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_sr_edge_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_sr_edge_mat.albedo_color = Color(1.0, 0.84, 0.34, 0.85)
+	_sr_edge_mat.disable_receive_shadows = true
+	var edge_mi := MeshInstance3D.new()
+	var am2 := ArrayMesh.new()
+	var arr2 := []
+	arr2.resize(Mesh.ARRAY_MAX)
+	arr2[Mesh.ARRAY_VERTEX] = edge_pts
+	am2.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr2)
+	edge_mi.mesh = am2
+	edge_mi.material_override = _sr_edge_mat
+	_sr_gizmo.add_child(edge_mi)
+
+
+
+func _quad_strip(out: PackedVector3Array, p0: Vector3, p1: Vector3, q0: Vector3, q1: Vector3) -> void:
+	out.append(p0)
+	out.append(q0)
+	out.append(p1)
+	out.append(p1)
+	out.append(q0)
+	out.append(q1)
+
+
+func _run_slashrange(delta: float) -> void:
+	_sr_t += delta
+	var t := _sr_t
+	# 测试靶钉在原地（不吃击退位移、不掉血死亡，只跳伤害数字便于核对命中次数）
+	for z in _sr_dummies:
+		if is_instance_valid(z):
+			z.global_position = z.get_meta("sr_home")
+			z._knock = Vector3.ZERO
+			z.velocity = Vector3.ZERO
+			z.yaw = PI
+			z.rotation.y = PI
+			z.facing = Vector3(0.0, 0.0, 1.0)
+
+	# 扇形网格跟随开关与每次挥砍判定瞬间高亮闪烁
+	if _sr_gizmo != null:
+		_sr_gizmo.visible = player.show_hit_range
+		var fl := clampf(player._hit_flash / 0.20, 0.0, 1.0)
+		_sr_fill_mat.albedo_color = Color(1.0, lerpf(0.78, 0.52, fl), lerpf(0.24, 0.16, fl), 0.23 + 0.20 * fl)
+		_sr_edge_mat.albedo_color = Color(1.0, lerpf(0.84, 0.62, fl), 0.34, 0.85)
+
+	# 7.0–7.8s 角色往前走一步：原本在范围外的 D（1.95m）进入扇形后，下一刀即被命中
+	if t >= 7.0 and t < 7.8:
+		var k := smoothstep(7.0, 7.8, t)
+		player.global_position = Vector3(0.0, 0.0, 1.0).lerp(Vector3(0.10, 0.0, 0.55), k)
+		player.velocity = Vector3.ZERO
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.facing = Vector3(0.0, 0.0, -1.0)
+
+	# 固定节奏挥砍（每次 0.46s 间隔，大于 ATTACK_DUR 0.46 不卡冷却）
+	var swing_times := [2.0, 3.6, 5.2, 8.4, 9.8]
+	for i in range(swing_times.size()):
+		if t >= float(swing_times[i]) and (_sr_mask & (1 << i)) == 0:
+			_sr_mask |= (1 << i)
+			player.try_attack()
+
+	if t >= 0.3 and _sr_stage == 0:
+		_sr_stage = 1
+		hud.show_toast("前 3 刀：扇形内 3 只出伤害，其余 5 只不动")
+	elif t >= 7.0 and _sr_stage == 1:
+		_sr_stage = 2
+		hud.show_toast("角色往前走一步：外侧靶进入范围")
+
+	# 相机略高于默认，完整看清地面扇形和周围 8 个测试靶
+	cam.global_position = cam.global_position.lerp(player.global_position + Vector3(0.0, 8.6, 7.5), clampf(delta * 6.0, 0.0, 1.0))
+	cam.look_at(player.global_position + Vector3(0.0, 0.3, -0.35), Vector3.UP)
