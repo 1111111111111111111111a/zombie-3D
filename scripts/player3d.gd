@@ -15,8 +15,8 @@ const MAX_HP := 100.0
 const ATTACK_RANGE := 1.70
 const ATTACK_HALF_ARC := 1.05
 const ATTACK_INNER_RADIUS := 0.42  # 仅完全贴身重叠时的极小保护半径（去掉原 1.15m 背后 360° 命中）
-const ATTACK_DUR := 0.46      # v0.17：挥砍恢复段多留 0.04s（命中延迟不变 0.16s）
-const ATTACK_HIT_DELAY := 0.16
+const ATTACK_DUR := 0.88      # v0.38b：柴刀挥砍放慢（原 0.46s 抡得太急），单次完整挥砍+收势 0.88s
+const ATTACK_HIT_DELAY := 0.31 # 对齐动画 p=0.348 刀刃劈中帧（0.88×0.348≈0.306s），蓄力约 0.22s → 劈中 0.31s → 咬住/收势
 const ATTACK_RECOVER := 0.10
 # 采集节奏（v0.15）：砍树 每 0.8s 挥一次（重、慢，0.40s 命中）；挖矿 每 0.6s 挥一次（脆、快，0.30s 命中）
 const CHOP_DUR := 0.80

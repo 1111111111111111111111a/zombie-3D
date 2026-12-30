@@ -1259,7 +1259,7 @@ func _run_topslash(delta: float) -> void:
 	# 面向屏幕左前下方（3/4 正面朝镜头，右臂拉弓/劈出的轮廓最清楚）
 	player.face_pos(player.global_position + Vector3(-0.62, 0.0, 0.78))
 	var t := _topslash_t
-	if _topslash_swung < 6 and t >= 0.8 + _topslash_swung * 0.70:
+	if _topslash_swung < 6 and t >= 0.8 + _topslash_swung * (player.ATTACK_DUR + 0.06):
 		player.try_attack()
 		_topslash_swung += 1
 
