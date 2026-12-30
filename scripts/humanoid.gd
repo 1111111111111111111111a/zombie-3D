@@ -1618,6 +1618,34 @@ const MINE_KEYS := [
 	[1.000, MINE_READY, "s"]
 ]
 
+# 工兵铲「挖掘」关键帧（v0.48 对齐 LDoE 单手宽V站：前插压柄→p=0.56入土/入矿→撬抬铲面→收回戒备；tip=手→铲头(+Y)，edge=铲面法线(+X)）
+const DIG_READY := {
+		"grip": Vector3(0.280, 0.240, -0.280), "tip": Vector3(-0.060, 0.322, -0.945), "edge": Vector3(0.000, 0.947, 0.322), "lgrip": Vector3(-0.250, 0.150, -0.260), "twist": -0.140, "lean": -0.280, "roll": 0.020, "ll": 0.280, "sl": -0.340, "lr": -0.180, "sr": -0.260, "rx": 0.000, "ftl": 0.000, "ftr": -0.040, "hx": -0.120,
+	}
+const DIG_KEYS := [
+	[0.000, DIG_READY, "s"],
+	[0.200, {
+		"grip": Vector3(0.300, 0.280, -0.200), "tip": Vector3(-0.040, 0.622, -0.782), "edge": Vector3(-0.000, 0.783, 0.622), "lgrip": Vector3(-0.270, 0.200, -0.280), "twist": -0.260, "lean": -0.160, "roll": 0.040, "ll": 0.300, "sl": -0.380, "lr": -0.200, "sr": -0.280, "rx": 0.000, "ftl": 0.000, "ftr": -0.050, "hx": -0.080,
+	}, "out"],
+	[0.330, {
+		"grip": Vector3(0.290, 0.330, -0.240), "tip": Vector3(-0.040, 0.681, -0.731), "edge": Vector3(0.000, 0.732, 0.682), "lgrip": Vector3(-0.260, 0.240, -0.300), "twist": -0.280, "lean": -0.140, "roll": 0.040, "ll": 0.300, "sl": -0.360, "lr": -0.200, "sr": -0.280, "rx": 0.000, "ftl": 0.000, "ftr": -0.050, "hx": -0.080,
+	}, "out"],
+	[0.420, {
+		"grip": Vector3(0.290, 0.335, -0.245), "tip": Vector3(-0.040, 0.681, -0.731), "edge": Vector3(0.000, 0.732, 0.682), "lgrip": Vector3(-0.260, 0.240, -0.300), "twist": -0.280, "lean": -0.140, "roll": 0.040, "ll": 0.300, "sl": -0.360, "lr": -0.200, "sr": -0.280, "rx": 0.000, "ftl": 0.000, "ftr": -0.050, "hx": -0.080,
+	}, "l"],
+	[0.495, {
+		"grip": Vector3(0.210, 0.250, -0.370), "tip": Vector3(-0.040, 0.381, -0.924), "edge": Vector3(0.000, 0.924, 0.382), "lgrip": Vector3(-0.250, 0.180, -0.280), "twist": -0.060, "lean": -0.380, "roll": 0.010, "ll": 0.340, "sl": -0.400, "lr": -0.200, "sr": -0.260, "rx": 0.000, "ftl": 0.000, "ftr": -0.040, "hx": -0.120,
+	}, "l"],
+	[0.560, {
+		"grip": Vector3(0.160, 0.200, -0.425), "tip": Vector3(-0.040, 0.200, -0.979), "edge": Vector3(0.000, 0.980, 0.200), "lgrip": Vector3(-0.220, 0.150, -0.240), "twist": 0.220, "lean": -0.580, "roll": -0.020, "ll": 0.400, "sl": -0.480, "lr": -0.220, "sr": -0.240, "rx": 0.000, "ftl": 0.000, "ftr": -0.060, "hx": -0.140,
+	}, "out"],
+	[0.660, {
+		"grip": Vector3(0.150, 0.230, -0.415), "tip": Vector3(-0.040, 0.380, -0.924), "edge": Vector3(0.000, 0.925, 0.380), "lgrip": Vector3(-0.220, 0.150, -0.240), "twist": 0.200, "lean": -0.550, "roll": -0.020, "ll": 0.400, "sl": -0.480, "lr": -0.220, "sr": -0.240, "rx": 0.000, "ftl": 0.000, "ftr": -0.060, "hx": -0.140,
+	}, "s"],
+	[0.860, DIG_READY, "s"],
+	[1.000, DIG_READY, "s"]
+]
+
 # 战斗挥砍（v0.17 重做，右手单手柴刀，与砍树同一套「后拉/蓄 → 急劈 → 咬住 → 收势」节奏，但走横向斜劈）：
 # 旧版是右手笔直举过头顶再直直落下，斧/刀从头顶劈到身前一条竖线，俯视角下只看见刀立起来一次、落下就没了；
 # 刀光还是脚边一块半径 2.8m 的巨大白色扇形铺在地上，和人物完全不成比例。
@@ -2290,7 +2318,8 @@ func _apply_gather_ik(ps: Dictionary, w: float) -> void:
 	if weapon == null:
 		return
 	# 先构造躯干局部系下的 weapon 目标基向量
-	var by := tip if weapon_kind == "torch" else -tip
+	# 工兵铲模型铲头在 weapon 局部 +Y（柄尾 -Y），火把火焰端也在 +Y，因此这两类 by 取 +tip；斧/镐开刃端在 -Y 取 -tip
+	var by := tip if (weapon_kind == "shovel" or weapon_kind == "torch") else -tip
 	var wb_t: Basis
 	if weapon_kind == "shovel":
 		var bx_s := (edge - by * edge.dot(by)).normalized()
@@ -4853,7 +4882,10 @@ func _process(delta: float) -> void:
 		elif attack_mode == "mine":
 			var wm := 1.0 if chop_loop else _twohand_weight(p)
 			_act_w = move_toward(_act_w, wm, delta / 0.12)
-			_apply_action_pose(_sample_keys(MINE_KEYS, p), _act_w)
+			if weapon_kind == "shovel":
+				_apply_action_pose(_sample_keys(DIG_KEYS, p), _act_w)
+			else:
+				_apply_action_pose(_sample_keys(MINE_KEYS, p), _act_w)
 			posed = true
 		else:
 			_act_w = move_toward(_act_w, 0.0, delta / 0.10)
@@ -4897,9 +4929,9 @@ func _process(delta: float) -> void:
 				_apply_action_pose(_sample_keys(SLASH_SETS[clampi(slash_v, 0, SLASH_SETS.size() - 1)], p), wsl)
 				posed = true
 	elif chop_loop and attack_mode == "mine":
-		# 挖矿两镐之间同样停在屈膝俯身准备姿，不回笔直待机
+		# 挖矿/挖掘两击之间保持屈膝俯身准备姿，不回笔直待机
 		_act_w = move_toward(_act_w, 1.0, delta / 0.12)
-		_apply_action_pose(MINE_READY, _act_w)
+		_apply_action_pose(DIG_READY if weapon_kind == "shovel" else MINE_READY, _act_w)
 		posed = true
 	elif chop_loop and attack_mode == "chop":
 		# 采集中两刀之间的空帧：保持屈膝前倾的准备站姿，绝不停回笔直待机
