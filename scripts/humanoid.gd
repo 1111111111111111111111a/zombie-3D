@@ -518,8 +518,12 @@ func _build_zombie_head(parent: Node3D, p: Dictionary, s: float, brute: bool) ->
 		# 右眼：眼裂深处一点暗红余烬（缩小、压低亮度，不是亮黄灯泡）
 		_sglow(parent, ModelKit.ellipsoid(0.009 * s, 0.006 * s, 0.007 * s, Vector3.ZERO, 5, 8), eye, Vector3(0.047 * s, 0.137 * s, -0.109 * s), eye_em)
 		var eg := parent.get_child(parent.get_child_count() - 1)
-		if eg is MeshInstance3D and eg.material_override is StandardMaterial3D:
-			(eg.material_override as StandardMaterial3D).emission_energy_multiplier = 0.55
+		if eg is MeshInstance3D:
+			var egm = eg.material_override
+			if egm is StandardMaterial3D:
+				(egm as StandardMaterial3D).emission_energy_multiplier = 0.55
+			elif egm is ShaderMaterial:
+				(egm as ShaderMaterial).set_shader_parameter("emission_energy", 0.55)
 	# 鼻梁 + 塌鼻头 + 两个鼻孔
 	_smooth(parent, ModelKit.ellipsoid(0.017 * s, 0.038 * s, 0.020 * s, Vector3(0.0, 0.114 * s, -0.106 * s), 5, 10), skin_dk)
 	_smooth(parent, ModelKit.ellipsoid(0.020 * s, 0.016 * s, 0.018 * s, Vector3(0.0, 0.094 * s, -0.116 * s), 5, 10), skin_dk)
@@ -2027,12 +2031,39 @@ func _fseg(parent: Node3D, p0: Vector3, p1: Vector3, r0: float, r1: float, col: 
 	n.basis = Basis(Quaternion(Vector3(0, 1, 0), d / ln))
 
 
-func _mat(col: Color, rough: float = 0.92, metallic: float = 0.0, emission: Color = Color(0, 0, 0)) -> StandardMaterial3D:
+const DECAY_SHADER_PATH := "res://shaders/decay_mottle.gdshader"
+var _decay_shader: Shader
+var _decay_idx := 0
+
+func _mat(col: Color, rough: float = 0.92, metallic: float = 0.0, emission: Color = Color(0, 0, 0)) -> Material:
+	var has_em := emission.r + emission.g + emission.b > 0.001
+	# v0.29：丧尸（走尸/冲撞者）材质换成「腐烂斑驳」空间着色器；主角保持原 StandardMaterial3D
+	if kind != "player":
+		if _decay_shader == null:
+			_decay_shader = load(DECAY_SHADER_PATH)
+		var sm := ShaderMaterial.new()
+		sm.shader = _decay_shader
+		sm.set_shader_parameter("base_color", col)
+		sm.set_shader_parameter("roughness", rough)
+		sm.set_shader_parameter("metallic", metallic)
+		sm.set_shader_parameter("alpha", 1.0)
+		if has_em:
+			sm.set_shader_parameter("emission", emission)
+			sm.set_shader_parameter("emission_energy", 1.8)
+			sm.set_shader_parameter("mottling", 0.0)   # 眼睛等自发光件保持干净，不叠腐斑
+		else:
+			_decay_idx += 1
+			var is_brute := kind == "brute"
+			sm.set_shader_parameter("mottling", 0.55 if is_brute else 0.62)
+			sm.set_shader_parameter("scale", 4.8 if is_brute else 6.8)
+			sm.set_shader_parameter("seed", Vector3(fmod(_decay_idx * 3.17, 31.0), fmod(_decay_idx * 5.31, 23.0), fmod(_decay_idx * 1.73, 29.0)))
+		mats.append(sm)
+		return sm
 	var m := StandardMaterial3D.new()
 	m.albedo_color = col
 	m.roughness = rough
 	m.metallic = metallic
-	if emission.r + emission.g + emission.b > 0.001:
+	if has_em:
 		m.emission_enabled = true
 		m.emission = emission
 		m.emission_energy_multiplier = 1.8
@@ -2116,11 +2147,14 @@ func die() -> void:
 
 func set_alpha(a: float) -> void:
 	for m in mats:
-		var mm: StandardMaterial3D = m
-		mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		var c := mm.albedo_color
-		c.a = a
-		mm.albedo_color = c
+		if m is ShaderMaterial:
+			(m as ShaderMaterial).set_shader_parameter("alpha", a)
+		elif m is StandardMaterial3D:
+			var mm := m as StandardMaterial3D
+			mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			var c := mm.albedo_color
+			c.a = a
+			mm.albedo_color = c
 
 
 func _process(delta: float) -> void:
