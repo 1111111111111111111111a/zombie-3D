@@ -18,11 +18,11 @@ const ATTACK_INNER_RADIUS := 0.42  # 仅完全贴身重叠时的极小保护半�
 const ATTACK_DUR := 0.88      # v0.38b：柴刀挥砍放慢（原 0.46s 抡得太急），单次完整挥砍+收势 0.88s
 const ATTACK_HIT_DELAY := 0.31 # 对齐动画 p=0.348 刀刃劈中帧（0.88×0.348≈0.306s），蓄力约 0.22s → 劈中 0.31s → 咬住/收势
 const ATTACK_RECOVER := 0.10
-# 采集节奏（v0.15）：砍树 每 0.8s 挥一次（重、慢，0.40s 命中）；挖矿 每 0.6s 挥一次（脆、快，0.30s 命中）
-const CHOP_DUR := 0.80
-const CHOP_HIT_DELAY := 0.40
-const MINE_DUR := 0.60
-const MINE_HIT_DELAY := 0.30
+# 采集节奏（v0.45）：砍树每 0.96s 一挥（后拉蓄力→急劈咬木，52% 进度处命中）；挖矿每 0.92s 一镐（双手高举凿进矿面）
+const CHOP_DUR := 0.96
+const CHOP_HIT_DELAY := 0.50
+const MINE_DUR := 0.92
+const MINE_HIT_DELAY := 0.48
 const GATHER_RANGE := 2.45
 const DMG := 34.0
 # —— 方案 B：近战/工具数值与耐久（wood/stone/hemp 为对资源的采集效率系数；max_dur=0 为徒手无耐久）——
@@ -283,7 +283,20 @@ func _physics_process(delta: float) -> void:
 		if gather_target == null or not is_instance_valid(gather_target) or gather_target.dead:
 			_end_gather(false)
 		elif attack_cd <= 0.0 and _swing_t <= 0.0:
-			_start_swing(gather_kind)
+			# 出手前先自动贴近到「刃口能真实咬进树皮/矿面」的理想站距（避免站 1.8~2.4m 外砍空气）
+			var to_r := gather_target.global_position - global_position
+			to_r.y = 0.0
+			var ideal_d := 1.10 if gather_kind == "chop" else 1.42
+			if gather_target.kind == "hemp":
+				ideal_d = 1.02
+			var dist_r := to_r.length()
+			if dist_r > ideal_d + 0.12:
+				face_pos(gather_target.global_position)
+				rotation.y = yaw
+				facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
+				move_and_collide(to_r.normalized() * minf(dist_r - ideal_d, 4.5 * delta))
+			else:
+				_start_swing(gather_kind)
 
 	# 目标速度：无输入 0（进减速），蹲=蹲速，Shift=跑速，否则走速；挥砍中压到 35%
 	var vt := 0.0
@@ -295,7 +308,7 @@ func _physics_process(delta: float) -> void:
 			vt *= 0.35
 	_update_speed(vt, delta)
 	model.move_speed = speed
-	model.chop_loop = gathering and gather_kind == "chop"
+	model.chop_loop = gathering and (gather_kind == "chop" or gather_kind == "mine")
 	model.heal_anim_kind = heal_kind
 	model.heal_anim_progress = heal_progress()
 	if has_input:
@@ -605,13 +618,12 @@ func _start_swing(mode: String) -> void:
 	var delay := ATTACK_HIT_DELAY
 	if mode == "chop":
 		dur = CHOP_DUR
-		delay = CHOP_HIT_DELAY
 		if gather_target != null and is_instance_valid(gather_target) and gather_target.kind == "hemp":
-			dur = 0.68
-			delay = 0.30
+			dur = 0.80
+		delay = dur * 0.52
 	elif mode == "mine":
 		dur = MINE_DUR
-		delay = MINE_HIT_DELAY
+		delay = dur * 0.52
 	elif model != null and MELEE_DEFS.has(model.weapon_kind):
 		dur = float(MELEE_DEFS[model.weapon_kind]["dur"])
 		delay = float(MELEE_DEFS[model.weapon_kind]["delay"])

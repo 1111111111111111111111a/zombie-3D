@@ -1533,100 +1533,118 @@ const POSE_IDLE_2H := {
 }
 # 砍树准备站姿（v0.17 改）：两脚前后错开、双膝屈、重心压低、上身前倾；
 # 双手把斧子斜握在身前右侧（斧头朝上、斧刃竖直）——每一刀都从这个低位准备姿抬起来，不回到笔直待机
+# 砍树/挖矿准备站姿：两脚前后错开、双膝弯曲、重心压低、上身前倾，双手在右身前斜握柄（柄头露在身体外侧不被背包挡住）
+# 每刀首尾都停在这个低位准备姿，采集循环中权重恒为 1，绝不回笔直待机
 const CHOP_READY := {
-	"grip": Vector3(0.30, 0.36, -0.12), "tip": Vector3(0.70, 0.64, -0.32), "flat": Vector3(0.85, -0.25, 0.45),
-	"twist": -0.10, "lean": -0.16, "roll": 0.0,
-	"ll": 0.58, "sl": -0.74, "lr": -0.30, "sr": -0.44,
-	"rx": 0.02, "ftl": 0.0, "ftr": -0.26, "hx": 0.0,
+	"grip": Vector3(0.080, 0.240, -0.220), "tip": Vector3(0.45, 0.55, -0.70), "edge": Vector3(0.20, -0.78, -0.59),
+	"twist": -0.16, "lean": -0.22, "roll": 0.02,
+	"ll": 0.56, "sl": -0.78, "lr": -0.24, "sr": -0.52,
+	"rx": 0.02, "ftl": 0.0, "ftr": -0.24, "hx": -0.08,
 }
-# 砍树（v0.17 改四：「后拉 → 举斧 → 顶部蓄住 → 急劈」）：
-# 俯视角相机在后上方（俯角约 47°）：世界竖直方向在屏幕上只有约 0.68 的投影，而"朝镜头方向(+z)"会透视缩短——斧子举到"脑后正上方"会缩成一小截、
-# 被头和背包挡住。所以抬斧时让斧刃朝「上+右+前」走，投影到屏幕上是一条又长又斜的斧刃剪影；"往后抬的那一下"用「后拉低垂 + 上身后仰 + 重心压后腿 + 顶部停顿」来演。
-#   p=0.16 后拉：斧子甩到右腰后侧、斧刃朝右后下方（俯视角能看到它垂在身侧后方）；
-#   p=0.31 举斧：双手举到右肩上方，斧刃朝右上前方伸出（屏幕上是一道斜向右上的长斧刃），身子右拧后仰；
-#   p=0.43 蓄住：再多抬一点、再多仰一点，停住攒劲（顶部停顿约 0.11s + 缓动收平 ≈ 0.16s）；
-#   p=0.47 中段 → p=0.50 命中（= CHOP_HIT_DELAY 0.40s）：0.08s 急加速劈下，斧刃劈进身前树干（胸高），腰前折、双膝下沉；
-#   p=0.575 咬住：顺势再沉一点停住 → 1.00 收回准备站姿。
+# 砍树关键帧（grip=右手在躯干局部系握点，tip=手到斧头的柄轴方向，edge=开刃侧刃口朝向；三者全部满足双臂 IK 可达，左手稳在柄上不悬空）：
+# 俯视角镜头下用「斧刃朝右上长斜伸出 + 右肩高左肩低 + 后仰拧身」保证高举时斧头与头/背包完全分离、剪影清晰不被透视缩短。
+#   0.00 低位准备 → 0.15 后拉（斧甩到右腰后外侧、斧刃朝下外，膝再沉）→ 0.32 举斧到右肩外上方（斧刃朝右上长斜线）→
+#   0.43 顶部蓄住（再仰一点停住攒劲）→ 0.48 急劈中段 → 0.52 命中（刃口竖直朝下砍进树皮、腰深折前膝弓步沉、手柄前送）→
+#   0.63 咬住停一拍（刃口继续往木里压）→ 0.85 拔斧回低位准备 → 1.00 准备姿
 const CHOP_KEYS := [
 	[0.00, CHOP_READY, "s"],
-	[0.16, {
-		# 后拉：斧子甩到右腰后侧、斧刃朝右后下方，双膝微沉、身子开始右拧
-		"grip": Vector3(0.33, 0.28, 0.06), "tip": Vector3(0.82, 0.02, 0.57), "flat": Vector3(0.57, 0.05, -0.82),
-		"twist": -0.20, "lean": 0.0, "roll": 0.02,
-		"ll": 0.50, "sl": -0.64, "lr": -0.35, "sr": -0.49,
-		"rx": 0.03, "ftl": 0.0, "ftr": -0.30, "hx": -0.06,
+	[0.15, {
+		"grip": Vector3(0.141, 0.199, 0.024), "tip": Vector3(0.76, -0.12, 0.64), "edge": Vector3(-0.15, -0.90, 0.40),
+		"twist": -0.34, "lean": -0.16, "roll": 0.04,
+		"ll": 0.52, "sl": -0.72, "lr": -0.30, "sr": -0.58,
+		"rx": 0.035, "ftl": 0.0, "ftr": -0.28, "hx": -0.06,
 	}, "s"],
-	[0.31, {
-		# 举斧：双手举到右肩上方，斧刃朝右上前方斜伸出去（俯视角下是一道长斜斧刃立在右肩上方）；身子右拧后仰、头低下去盯树干
-		"grip": Vector3(0.30, 0.66, 0.02), "tip": Vector3(0.28, 0.60, -0.75), "flat": Vector3(1.0, 0.02, 0.0),
-		"twist": -0.40, "lean": 0.24, "roll": 0.04,
-		"ll": 0.40, "sl": -0.48, "lr": -0.38, "sr": -0.52,
-		"rx": 0.04, "ftl": 0.0, "ftr": -0.32, "hx": -0.16,
+	[0.32, {
+		"grip": Vector3(0.163, 0.681, -0.110), "tip": Vector3(0.44, 0.82, -0.36), "edge": Vector3(-0.78, 0.18, -0.60),
+		"twist": -0.48, "lean": 0.22, "roll": 0.09,
+		"ll": 0.38, "sl": -0.50, "lr": -0.38, "sr": -0.62,
+		"rx": 0.05, "ftl": 0.0, "ftr": -0.30, "hx": -0.14,
 	}, "out"],
 	[0.43, {
-		# 蓄住：再抬高一点、上身后仰再多一点，停在这里攒劲
-		"grip": Vector3(0.31, 0.70, 0.04), "tip": Vector3(0.24, 0.56, -0.79), "flat": Vector3(1.0, 0.02, 0.0),
-		"twist": -0.44, "lean": 0.28, "roll": 0.045,
-		"ll": 0.38, "sl": -0.45, "lr": -0.39, "sr": -0.53,
-		"rx": 0.045, "ftl": 0.0, "ftr": -0.32, "hx": -0.16,
-	}, "s"],
-	[0.47, {
-		# 下劈中段（急加速）：斧子从头顶抡到身前上方，斧刃朝前去切，身子开始前压
-		"grip": Vector3(0.22, 0.68, -0.26), "tip": Vector3(0.10, 0.14, -0.98), "flat": Vector3(1.0, 0.02, 0.0),
-		"twist": -0.12, "lean": -0.06, "roll": 0.0,
-		"ll": 0.54, "sl": -0.70, "lr": -0.30, "sr": -0.44,
-		"rx": 0.01, "ftl": 0.0, "ftr": -0.30, "hx": -0.08,
+		"grip": Vector3(0.164, 0.698, -0.079), "tip": Vector3(0.40, 0.84, -0.36), "edge": Vector3(-0.80, 0.12, -0.58),
+		"twist": -0.53, "lean": 0.25, "roll": 0.11,
+		"ll": 0.36, "sl": -0.48, "lr": -0.40, "sr": -0.64,
+		"rx": 0.055, "ftl": 0.0, "ftr": -0.32, "hx": -0.14,
 	}, "in"],
-	[0.50, {
-		# 命中（p=0.50 = CHOP_HIT_DELAY 0.40s）：斧刃劈进身前树干（胸高，俯视角能看到斧头咬在树干上）——双手压到胸前、腰往前折、双膝下沉
-		"grip": Vector3(0.14, 0.52, -0.33), "tip": Vector3(0.05, -0.16, -0.985), "flat": Vector3(1.0, 0.02, 0.0),
-		"twist": 0.08, "lean": -0.24, "roll": 0.0,
-		"ll": 0.64, "sl": -0.80, "lr": -0.28, "sr": -0.42,
-		"rx": -0.02, "ftl": 0.0, "ftr": -0.34, "hx": -0.16,
+	[0.48, {
+		"grip": Vector3(0.060, 0.460, -0.220), "tip": Vector3(0.08, 0.26, -0.96), "edge": Vector3(-0.05, -0.95, -0.28),
+		"twist": -0.14, "lean": -0.12, "roll": 0.02,
+		"ll": 0.62, "sl": -0.86, "lr": -0.28, "sr": -0.54,
+		"rx": 0.01, "ftl": 0.0, "ftr": -0.28, "hx": -0.10,
 	}, "in"],
-	[0.575, {
-		# 咬住（顺势再沉一点）：腰再压、膝盖再弯，斧头多咬进木头一点，停在这里等下一刀
-		"grip": Vector3(0.14, 0.46, -0.33), "tip": Vector3(0.05, -0.26, -0.96), "flat": Vector3(1.0, 0.02, 0.0),
-		"twist": 0.10, "lean": -0.32, "roll": 0.0,
-		"ll": 0.68, "sl": -0.86, "lr": -0.26, "sr": -0.40,
-		"rx": -0.025, "ftl": 0.0, "ftr": -0.36, "hx": -0.16,
+	[0.52, {
+		"grip": Vector3(-0.020, 0.280, -0.360), "tip": Vector3(0.02, 0.30, -0.95), "edge": Vector3(0.0, -0.95, -0.30),
+		"twist": 0.20, "lean": -0.42, "roll": -0.02,
+		"ll": 0.76, "sl": -1.02, "lr": -0.32, "sr": -0.58,
+		"rx": -0.02, "ftl": 0.0, "ftr": -0.32, "hx": -0.14,
 	}, "out"],
+	[0.63, {
+		"grip": Vector3(-0.020, 0.250, -0.370), "tip": Vector3(0.02, 0.26, -0.96), "edge": Vector3(0.0, -0.96, -0.26),
+		"twist": 0.22, "lean": -0.46, "roll": -0.02,
+		"ll": 0.80, "sl": -1.06, "lr": -0.34, "sr": -0.60,
+		"rx": -0.025, "ftl": 0.0, "ftr": -0.34, "hx": -0.16,
+	}, "s"],
+	[0.85, {
+		"grip": Vector3(0.040, 0.255, -0.230), "tip": Vector3(0.38, 0.50, -0.78), "edge": Vector3(0.12, -0.82, -0.56),
+		"twist": -0.10, "lean": -0.24, "roll": 0.02,
+		"ll": 0.58, "sl": -0.80, "lr": -0.25, "sr": -0.54,
+		"rx": 0.02, "ftl": 0.0, "ftr": -0.26, "hx": -0.08,
+	}, "s"],
 	[1.00, CHOP_READY, "s"],
 ]
-# 挖矿（双手竖挖）：正对石头双手把柴刀举过头顶（略靠后）→ 上身前俯、屈膝、双臂向下劈到石头上（p=0.50）→ 顿一下 → 回位
-const CHOP_DUR := 0.80
-const MINE_DUR := 0.60
+# 挖矿低位准备站姿（比砍树更正对矿面、重心同样压低，手离矿柄近一些方便竖劈）：
+const MINE_READY := {
+	"grip": Vector3(0.060, 0.240, -0.220), "tip": Vector3(0.32, 0.56, -0.77), "edge": Vector3(-0.15, -0.80, -0.58),
+	"twist": -0.10, "lean": -0.22, "roll": 0.02,
+	"ll": 0.56, "sl": -0.78, "lr": -0.24, "sr": -0.52,
+	"rx": 0.01, "ftl": 0.0, "ftr": -0.24, "hx": -0.08,
+}
+# 挖矿关键帧（双手镐/铲竖挖：屈膝前俯蓄力高举 → 顶部微停 → 0.52 镐尖朝前下凿进矿面、弓步深屈膝、上身压下去 → 凿住停住 → 拔镐回准备姿）
 const MINE_KEYS := [
-	[0.00, POSE_IDLE_2H, "s"],
-	[0.32, {
-		# 高举：双手把刀举到头顶偏后，身子略后仰
-		"grip": Vector3(0.09, 0.80, -0.09), "tip": Vector3(0.17, 0.84, 0.51), "flat": Vector3(0.99, -0.14, -0.09),
-		"twist": -0.18, "lean": 0.16, "roll": 0.0,
-		"ll": 0.20, "sl": -0.14, "lr": -0.08, "sr": -0.10,
-		"rx": 0.02, "ftl": 0.0, "ftr": -0.12, "hx": -0.10,
-	}, "s"],
-	[0.42, {
-		# 下劈中段
-		"grip": Vector3(0.08, 0.62, -0.23), "tip": Vector3(0.00, 0.53, -0.85), "flat": Vector3(1.0, 0.0, 0.0),
-		"twist": -0.05, "lean": -0.20, "roll": 0.0,
-		"ll": 0.28, "sl": -0.26, "lr": -0.07, "sr": -0.18,
-		"rx": 0.0, "ftl": 0.0, "ftr": -0.22, "hx": -0.12,
-	}, "in"],
-	[0.50, {
-		# 命中：腰往前折、双膝下压，双臂往下劈到石面
-		"grip": Vector3(0.09, 0.36, -0.38), "tip": Vector3(0.02, -0.12, -0.99), "flat": Vector3(1.0, 0.0, 0.0),
-		"twist": -0.05, "lean": -0.52, "roll": 0.0,
-		"ll": 0.36, "sl": -0.40, "lr": -0.06, "sr": -0.26,
-		"rx": -0.02, "ftl": 0.0, "ftr": -0.32, "hx": -0.12,
-	}, "in"],
-	[0.60, {
-		# 砸实后的下沉：再压一点、双手随惯性压低一点
-		"grip": Vector3(0.10, 0.33, -0.36), "tip": Vector3(0.02, -0.15, -0.99), "flat": Vector3(1.0, 0.0, 0.0),
-		"twist": -0.05, "lean": -0.60, "roll": 0.0,
-		"ll": 0.40, "sl": -0.48, "lr": -0.04, "sr": -0.30,
-		"rx": -0.02, "ftl": 0.0, "ftr": -0.36, "hx": -0.14,
+	[0.00, MINE_READY, "s"],
+	[0.16, {
+		"grip": Vector3(0.14, 0.46, -0.06), "tip": Vector3(0.22, 0.88, 0.42), "edge": Vector3(-0.15, -0.32, -0.93),
+		"twist": -0.22, "lean": -0.02, "roll": 0.03,
+		"ll": 0.44, "sl": -0.60, "lr": -0.32, "sr": -0.60,
+		"rx": 0.02, "ftl": 0.0, "ftr": -0.26, "hx": -0.06,
 	}, "out"],
-	[1.00, POSE_IDLE_2H, "s"],
+	[0.33, {
+		"grip": Vector3(0.146, 0.669, -0.115), "tip": Vector3(0.18, 0.93, -0.32), "edge": Vector3(-0.12, 0.22, -0.97),
+		"twist": -0.34, "lean": 0.20, "roll": 0.05,
+		"ll": 0.40, "sl": -0.54, "lr": -0.38, "sr": -0.62,
+		"rx": 0.03, "ftl": 0.0, "ftr": -0.28, "hx": -0.12,
+	}, "out"],
+	[0.44, {
+		"grip": Vector3(0.155, 0.692, -0.084), "tip": Vector3(0.16, 0.94, -0.30), "edge": Vector3(-0.10, 0.26, -0.96),
+		"twist": -0.37, "lean": 0.22, "roll": 0.06,
+		"ll": 0.38, "sl": -0.52, "lr": -0.40, "sr": -0.64,
+		"rx": 0.035, "ftl": 0.0, "ftr": -0.28, "hx": -0.12,
+	}, "in"],
+	[0.49, {
+		"grip": Vector3(0.050, 0.500, -0.240), "tip": Vector3(0.05, 0.50, -0.86), "edge": Vector3(-0.04, -0.84, -0.54),
+		"twist": -0.08, "lean": -0.22, "roll": 0.0,
+		"ll": 0.62, "sl": -0.88, "lr": -0.28, "sr": -0.56,
+		"rx": 0.0, "ftl": 0.0, "ftr": -0.26, "hx": -0.12,
+	}, "in"],
+	[0.52, {
+		"grip": Vector3(-0.020, 0.280, -0.350), "tip": Vector3(0.02, 0.38, -0.92), "edge": Vector3(0.0, -0.92, -0.39),
+		"twist": 0.12, "lean": -0.46, "roll": -0.01,
+		"ll": 0.78, "sl": -1.06, "lr": -0.32, "sr": -0.58,
+		"rx": -0.015, "ftl": 0.0, "ftr": -0.30, "hx": -0.18,
+	}, "out"],
+	[0.63, {
+		"grip": Vector3(-0.020, 0.250, -0.360), "tip": Vector3(0.02, 0.34, -0.94), "edge": Vector3(0.0, -0.93, -0.37),
+		"twist": 0.14, "lean": -0.50, "roll": -0.01,
+		"ll": 0.82, "sl": -1.10, "lr": -0.34, "sr": -0.60,
+		"rx": -0.02, "ftl": 0.0, "ftr": -0.32, "hx": -0.20,
+	}, "s"],
+	[0.85, {
+		"grip": Vector3(0.040, 0.260, -0.230), "tip": Vector3(0.28, 0.52, -0.81), "edge": Vector3(-0.12, -0.82, -0.56),
+		"twist": -0.06, "lean": -0.24, "roll": 0.01,
+		"ll": 0.58, "sl": -0.80, "lr": -0.25, "sr": -0.54,
+		"rx": 0.01, "ftl": 0.0, "ftr": -0.25, "hx": -0.09,
+	}, "s"],
+	[1.00, MINE_READY, "s"],
 ]
 
 # 战斗挥砍（v0.17 重做，右手单手柴刀，与砍树同一套「后拉/蓄 → 急劈 → 咬住 → 收势」节奏，但走横向斜劈）：
@@ -1983,7 +2001,9 @@ func _apply_action_pose(ps: Dictionary, two_w: float = 0.0) -> void:
 	var sl: float = lerpf(-IDLE_KNEE_L, float(ps["sl"]), bw)
 	var lr: float = lerpf(IDLE_HIP_R, float(ps["lr"]), bw)
 	var sr: float = lerpf(-IDLE_KNEE_R, float(ps["sr"]), bw)
-	if ps.has("grip"):
+	if ps.has("edge"):
+		_apply_gather_twohand(ps, two_w)
+	elif ps.has("grip"):
 		_apply_twohand(ps, two_w)
 	elif ps.has("rgrip"):
 		# 右手单手 IK（战斗挥砍）：只给右手握点 + 刀尖朝向 + 刀面法线，左臂仍按欧拉角摆
@@ -2243,6 +2263,79 @@ func _apply_right_hand_ik(ps: Dictionary, w: float, gkey: String = "grip", tkey:
 	if weapon != null:
 		weapon.basis = Basis(Quaternion(Basis.from_euler(Vector3(hold_theta, 0.0, 0.0), EULER_ORDER_ZYX)).slerp(Quaternion(wb), w))
 
+
+# 工具专用双手采集 IK：按「手到柄头方向 tip + 刃口/镐尖朝向 edge」在躯干局部系构造目标基向量，再折算回 weapon 父节点局部系（防二次旋转）
+# 石斧刃口/石镐主尖/撬棍弯钩均在 weapon 局部 +Z、柄头在局部 -Y；工兵铲宽面法线沿局部 +X；火把火焰端在局部 +Y
+func _arm_ik_exact(shoulder: Vector3, wrist_target: Vector3, side: float) -> Array:
+	# 与 _twohand_ik 同构，但第二段用真实腕点长度 0.262（而非含手长的 0.312），保证 weapon 原点精确落在目标握点
+	var l1 := 0.27
+	var l2 := 0.262
+	var to := wrist_target - shoulder
+	var dc := clampf(to.length(), absf(l1 - l2) + 0.02, l1 + l2 - 0.003)
+	var cf := clampf((dc * dc - l1 * l1 - l2 * l2) / (2.0 * l1 * l2), -1.0, 1.0)
+	var fr := acos(cf)
+	var v := Vector3(0.0, -(l1 + l2 * cos(fr)), -l2 * sin(fr))
+	var vn := v.normalized()
+	var w := to.normalized()
+	var q0 := Quaternion.IDENTITY
+	var axis := vn.cross(w)
+	if axis.length() > 1e-6:
+		q0 = Quaternion(axis.normalized(), atan2(axis.length(), vn.dot(w)))
+	var e0 := q0 * Vector3(0.0, -l1, 0.0)
+	var e0p := e0 - w * e0.dot(w)
+	var des := Vector3(0.55 * side, -0.75, 0.20)
+	var dp := des - w * des.dot(w)
+	if dp.length() < 1e-4:
+		dp = Vector3(0.0, 0.0, 1.0)
+	var psi := atan2(e0p.cross(dp).dot(w), e0p.dot(dp))
+	return [Basis(Quaternion(w, psi) * q0), fr]
+
+func _apply_gather_ik(ps: Dictionary, w: float) -> void:
+	var g: Vector3 = ps["grip"]
+	var tip: Vector3 = (ps["tip"] as Vector3).normalized()
+	var edge: Vector3 = (ps["edge"] as Vector3).normalized()
+	var rr := _arm_ik_exact(arm_r.position, g, 1.0)
+	var br: Basis = rr[0]
+	var frr: float = rr[1]
+	var q_idle := Quaternion.from_euler(POSE_IDLE["ar"])
+	arm_r.basis = Basis(q_idle.slerp(Quaternion(br), w))
+	fore_r.rotation.x = lerpf(float(POSE_IDLE["fr"]), frr, w)
+	if weapon == null:
+		return
+	# 先构造躯干局部系下的 weapon 目标基向量
+	var by := tip if weapon_kind == "torch" else -tip
+	var wb_t: Basis
+	if weapon_kind == "shovel":
+		var bx_s := (edge - by * edge.dot(by)).normalized()
+		wb_t = Basis(bx_s, by, bx_s.cross(by))
+	else:
+		var bz := edge if weapon_kind != "torch" else -edge
+		bz = (bz - by * bz.dot(by)).normalized()
+		wb_t = Basis(by.cross(bz), by, bz)
+	# 折算成 weapon 父节点局部矩阵：weapon 在躯干系朝向 = B_parent_torso * weapon.basis
+	var par := weapon.get_parent() as Node3D
+	var b_par_t: Basis = (torso.global_transform.basis.inverse() * par.global_transform.basis).orthonormalized()
+	var q_target_local: Quaternion = (b_par_t.inverse() * wb_t).get_rotation_quaternion()
+	var q_cur_local: Quaternion = weapon.basis.get_rotation_quaternion()
+	weapon.basis = Basis(q_cur_local.slerp(q_target_local, w).normalized())
+
+func _apply_gather_twohand(ps: Dictionary, w: float) -> void:
+	_apply_gather_ik(ps, w)
+	if weapon == null:
+		return
+	# 用真实更新后的 weapon 世界矩阵取柄上左手点，左手腕点长度同样按 0.262 精确解算，保证左手严丝合缝贴在柄上不悬空
+	fore_r.force_update_transform()
+	weapon.force_update_transform()
+	var xf_w_in_t: Transform3D = torso.global_transform.affine_inverse() * weapon.global_transform
+	var off_y := -0.08 if weapon_kind != "machete" else GRIP_L
+	var grip_l_t: Vector3 = (xf_w_in_t * Vector3(0.0, off_y, 0.0))
+	var rl := _arm_ik_exact(arm_l.position, grip_l_t, -1.0)
+	var bl: Basis = rl[0]
+	var frl: float = rl[1]
+	var wl := 0.0 if weapon_kind == "torch" else w
+	var ql_idle := Quaternion.from_euler(POSE_IDLE["al"])
+	arm_l.basis = Basis(ql_idle.slerp(Quaternion(bl), wl))
+	fore_l.rotation.x = lerpf(float(POSE_IDLE["fl"]), frl, wl)
 
 func _apply_twohand(ps: Dictionary, w: float) -> void:
 	_apply_right_hand_ik(ps, w)
@@ -4725,8 +4818,9 @@ func _process(delta: float) -> void:
 			_apply_action_pose(_sample_keys(CHOP_KEYS, p), _act_w)
 			posed = true
 		elif attack_mode == "mine":
-			_act_w = move_toward(_act_w, 0.0, delta / 0.10)
-			_apply_action_pose(_sample_keys(MINE_KEYS, p), _twohand_weight(p))
+			var wm := 1.0 if chop_loop else _twohand_weight(p)
+			_act_w = move_toward(_act_w, wm, delta / 0.12)
+			_apply_action_pose(_sample_keys(MINE_KEYS, p), _act_w)
 			posed = true
 		else:
 			_act_w = move_toward(_act_w, 0.0, delta / 0.10)
@@ -4769,9 +4863,14 @@ func _process(delta: float) -> void:
 				var wsl := smoothstep(0.0, 0.10, p) * (1.0 - smoothstep(0.72, 0.995, p))
 				_apply_action_pose(_sample_keys(SLASH_SETS[clampi(slash_v, 0, SLASH_SETS.size() - 1)], p), wsl)
 				posed = true
+	elif chop_loop and attack_mode == "mine":
+		# 挖矿两镐之间同样停在屈膝俯身准备姿，不回笔直待机
+		_act_w = move_toward(_act_w, 1.0, delta / 0.12)
+		_apply_action_pose(MINE_READY, _act_w)
+		posed = true
 	elif chop_loop and attack_mode == "chop":
 		# 采集中两刀之间的空帧：保持屈膝前倾的准备站姿，绝不停回笔直待机
-		_act_w = move_toward(_act_w, 1.0, delta / 0.14)
+		_act_w = move_toward(_act_w, 1.0, delta / 0.12)
 		_apply_action_pose(CHOP_READY, _act_w)
 		posed = true
 	else:

@@ -2053,6 +2053,13 @@ func _process(delta: float) -> void:
 			_run_toolclose_cam(delta)
 			cam.h_offset = 0.0
 			cam.v_offset = 0.0
+		elif "--gcam" in OS.get_cmdline_user_args():
+			var gf: Vector3 = player.facing.normalized()
+			var gr := Vector3(-gf.z, 0.0, gf.x)
+			cam.global_position = player.global_position + gr * 3.0 - gf * 1.1 + Vector3(0.0, 2.4, 0.0)
+			cam.look_at(player.global_position + Vector3(0.0, 0.80, 0.0) + gf * 0.30, Vector3.UP)
+			cam.h_offset = 0.0
+			cam.v_offset = 0.0
 		else:
 			cam.h_offset = 0.0
 			cam.v_offset = 0.0
@@ -2813,17 +2820,17 @@ func _setup_toolb() -> void:
 	for z in get_tree().get_nodes_in_group("zombies"):
 		z.queue_free()
 
-	_spawn_tree(Vector3(0.0, 0.0, -11.4), 9101, 1.0)         # 石斧演示树（3HP，石斧 eff 1.6 → 2 刀倒）
+	_spawn_tree(Vector3(2.2, 0.0, -11.6), 9101, 1.0)         # 石斧演示树（侧右 48° 站位，俯视角下斧刃弧线不被后背遮挡；3HP 石斧 2 刀倒）
 	_spawn_rock(Vector3(4.8, 0.0, -11.6), 9201, 1.0)         # 石镐演示矿（4HP，石镐 eff 1.5 → 3 镐碎）
 	_spawn_rock(Vector3(7.2, 0.0, -8.8), 9202, 1.0)          # 工兵铲「挖掘」演示矿
 	_spawn_hemp(Vector3(1.4, 0.0, -4.6), 9301, 1.0)          # 采麻演示麻丛 1
 	_spawn_hemp(Vector3(2.6, 0.0, -4.0), 9302, 1.0)          # 采麻演示麻丛 2
 
-	var p_tree := Vector3(0.0, 0.0, -9.5)
+	var p_tree := Vector3(1.36, 0.0, -10.86)
 	var p_far := Vector3(0.0, 0.0, -7.0)
-	var p_rock := Vector3(3.5, 0.0, -10.0)
-	var p_shov := Vector3(6.0, 0.0, -7.5)
-	var p_hemp := Vector3(1.3, 0.0, -2.9)
+	var p_rock := Vector3(3.78, 0.0, -10.58)
+	var p_shov := Vector3(6.18, 0.0, -7.78)
+	var p_hemp := Vector3(1.4, 0.0, -3.58)
 	var p_cb := Vector3(0.5, 0.0, -0.5)
 
 	# 每段：d=时长，pos=走向目标（null 原地），slot=入场触屏点按的槽位（-1 不切），fire=按住右下主键，ev=入场特殊事件
@@ -2838,7 +2845,7 @@ func _setup_toolb() -> void:
 
 		{"d": 1.5, "pos": p_rock, "slot": 6, "fire": false, "ev": ""},             # 7 切石镐走向矿 1
 		{"d": 1.0, "pos": p_rock, "slot": -1, "fire": false, "ev": ""},            # 8 展示「挖矿」标签与石镐图标
-		{"d": 2.8, "pos": p_rock, "slot": -1, "fire": true, "ev": ""},             # 9 3 镐碎矿得石头
+		{"d": 3.0, "pos": p_rock, "slot": -1, "fire": true, "ev": ""},             # 9 3 镐碎矿得石头
 
 		{"d": 1.5, "pos": p_shov, "slot": 8, "fire": false, "ev": ""},             # 10 切工兵铲走向矿 2
 		{"d": 1.1, "pos": p_shov, "slot": -1, "fire": false, "ev": ""},            # 11 展示「挖掘」标签（与挖矿区分）
@@ -2911,6 +2918,8 @@ func _run_toolb(delta: float) -> void:
 					acc += float(st0["d"])
 					if _tb_t <= acc:
 						player.model.equip_weapon(Player3D.TOOLBAR_KINDS[last_slot])
+						var jp: Vector3 = st0.get("pos", player.global_position)
+						player.global_position = Vector3(jp.x, 0.0, jp.z)
 						break
 	_tb_t += delta
 	var total_t := 0.0
@@ -2989,7 +2998,7 @@ func _run_toolb(delta: float) -> void:
 	var goal: Vector3 = st.get("pos", player.global_position)
 	var d := goal - player.global_position
 	d.y = 0.0
-	if d.length() < 0.14 or hud.bag_open:
+	if d.length() < 0.14 or hud.bag_open or player.gathering:
 		hud.move_vec = Vector2.ZERO
 	else:
 		var mag := clampf(d.length() * 0.85, 0.24, 0.62)
