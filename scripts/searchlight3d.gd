@@ -34,7 +34,7 @@ var cone: MeshInstance3D
 var lens_glow: MeshInstance3D
 var pool: MeshInstance3D
 var pool_light: OmniLight3D   # 光斑地面反照（不投影）：光打在亮地上再反上来，把光斑里的人和物照亮
-var pool_light_energy := 3.4
+var pool_light_energy := 3.0
 var spill_light: OmniLight3D  # v0.64 灯头溢光（不投影）：镜片漏出来的暖光把灯筒下沿和塔顶木架照出轮廓
 var spill_energy := 1.15
 var motes: CPUParticles3D
@@ -415,8 +415,8 @@ func _build_lamp() -> void:
 	pool_light.name = "PoolBounce"
 	pool_light.light_color = beam_color.lerp(Color(1.0, 0.95, 0.86), 0.30)
 	pool_light.light_energy = pool_light_energy
-	pool_light.omni_range = 4.0
-	pool_light.omni_attenuation = 1.4
+	pool_light.omni_range = 4.2
+	pool_light.omni_attenuation = 1.15
 	pool_light.shadow_enabled = false
 	pool_light.top_level = true
 	add_child(pool_light)
@@ -522,7 +522,8 @@ func _update_aim(_delta: float) -> void:
 		pool.global_position = Vector3(gp.x, 0.045, gp.z)
 		pool.rotation = Vector3(-PI * 0.5, 0.0, deg_to_rad(yaw))
 	if pool_light != null:
-		pool_light.global_position = Vector3(gp.x, 0.70, gp.z)
+		# 摆在光斑靠镜头一侧(+z)、约胸高：光斑前的亮地反光正打在人朝镜头这一面，站着的人从胸到腿都吃得到暖光
+		pool_light.global_position = Vector3(gp.x, 1.35, gp.z + 0.95)
 		pool_light.light_energy = pool_light_energy * fl
 	if spill_light != null:
 		spill_light.light_energy = spill_energy * fl

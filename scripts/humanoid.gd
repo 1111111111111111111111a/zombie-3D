@@ -1481,11 +1481,11 @@ func _palette(k: String) -> Dictionary:
 		}
 	return {
 		# v0.27：走尸配色压暗压脏（原来偏粉绿的干净塑料色，像玩具木偶）
-		"skin": Color(0.40, 0.46, 0.33), "hair": Color(0.150, 0.128, 0.105),
-		"shirt": Color(0.25, 0.28, 0.33), "sleeve": Color(0.23, 0.26, 0.31),
-		"shirt_dark": Color(0.17, 0.19, 0.23),
-		"belt": Color(0.12, 0.10, 0.085), "pants": Color(0.23, 0.21, 0.19),
-		"pants_dark": Color(0.17, 0.155, 0.14), "boots": Color(0.12, 0.10, 0.085),
+		"skin": Color(0.46, 0.50, 0.38), "hair": Color(0.150, 0.128, 0.105),
+		"shirt": Color(0.33, 0.32, 0.31), "sleeve": Color(0.30, 0.29, 0.285),
+		"shirt_dark": Color(0.22, 0.215, 0.21),
+		"belt": Color(0.14, 0.12, 0.10), "pants": Color(0.29, 0.26, 0.22),
+		"pants_dark": Color(0.21, 0.19, 0.165), "boots": Color(0.15, 0.13, 0.11),
 		"eye": Color(1.0, 0.32, 0.14), "eye_glow": Color(1.0, 0.28, 0.10),
 		"mouth": Color(0.18, 0.035, 0.035), "blood": Color(0.28, 0.045, 0.035),
 	}
