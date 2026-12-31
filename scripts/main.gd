@@ -20,6 +20,12 @@ const ROAD_PTS := [
 
 const LootCrateScript = preload("res://scripts/loot_crate3d.gd")
 const WreckCarScript = preload("res://scripts/car_wreck3d.gd")
+const SearchLightScript = preload("res://scripts/searchlight3d.gd")
+# v0.62 探照灯瞭望塔：位置 / 摆动中心朝向(180=朝南) / 左右各摆多少度 / 来回周期秒
+const SEARCHLIGHT_POS := Vector3(7.6, 0.0, -13.6)
+const SEARCHLIGHT_YAW := 180.0
+const SEARCHLIGHT_SWEEP := 46.0
+const SEARCHLIGHT_PERIOD := 9.6
 # v0.61 废弃车布置点：[x, z, 样式(0轿车/1两厢/2皮卡/3厢货/4烧毁), 朝向角度(999=沿路方向), seed, 缩放]
 const WRECK_SPOTS := [
 	[-10.6, 2.30, 0, 999.0, 101, 1.0],
@@ -33,7 +39,7 @@ const WRECK_SPOTS := [
 	[-14.8, 6.9, 1, 130.0, 109, 1.0],
 	[19.5, 2.6, 4, 55.0, 110, 1.0],
 	[-4.3, -17.4, 2, -40.0, 111, 1.0],
-	[6.4, -16.8, 3, 30.0, 112, 1.0],
+	[3.2, -18.6, 3, 30.0, 112, 1.0],
 	[-24.6, -6.6, 1, 110.0, 113, 1.0],
 	[11.8, 13.6, 0, -70.0, 114, 1.0],
 ]
@@ -111,6 +117,9 @@ var atmoshot_mode := false   # v0.58 氛围验收演示（--atmoshot）：正式
 var cratedemo_mode := false  # v0.60 物资箱验收演示（--cratedemo）：去高亮 + 4 种样式，正式俯视角 + 手机 HUD
 var cardemo_mode := false    # v0.61 废弃车验收演示（--cardemo）：5 种废弃车一排过镜，俯视角 + 手机 HUD
 var _car_t := 0.0
+var lightdemo_mode := false  # v0.62 探照灯验收演示（--lightdemo）：正式俯视角 + 手机 HUD
+var _light_t := 0.0
+var searchlight: Node3D
 var _cd_t := 0.0
 var _atm_t := 0.0
 var _atm_z := {}
@@ -241,6 +250,7 @@ func _ready() -> void:
 	atmoshot_mode = "--atmoshot" in OS.get_cmdline_user_args()
 	cratedemo_mode = "--cratedemo" in OS.get_cmdline_user_args()
 	cardemo_mode = "--cardemo" in OS.get_cmdline_user_args()
+	lightdemo_mode = "--lightdemo" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
 	_build_grass()
@@ -250,6 +260,7 @@ func _ready() -> void:
 			gm.visible = false
 	_build_props()
 	_build_wrecks()
+	_build_searchlight()
 	_build_scatter()
 	_spawn_player()
 	var _has_uf := false
@@ -388,7 +399,7 @@ func _ready() -> void:
 		player.demo_control = true
 		player.demo_move = Vector3.ZERO
 		player.demo_run = false
-	if atmoshot_mode or cratedemo_mode or cardemo_mode:
+	if atmoshot_mode or cratedemo_mode or cardemo_mode or lightdemo_mode:
 		player.demo_control = true
 		player.demo_move = Vector3.ZERO
 		player.demo_run = false
@@ -437,42 +448,42 @@ func _ready() -> void:
 # —————————————————— 环境 ——————————————————
 
 func _build_env() -> void:
-	# v0.58 氛围：黄昏逆光 + 冷灰环境光 + 尘霾雾，压掉“正午平光塑料感”
+	# v0.62 光线：黄昏入夜（蓝调时刻）——太阳只剩地平线上一线余烬，冷蓝环境光，厚尘霾，给探照灯留出明暗对比
 	var we := WorldEnvironment.new()
 	var env := Environment.new()
 	var sky := Sky.new()
 	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = Color(0.17, 0.22, 0.33)
-	sm.sky_horizon_color = Color(0.78, 0.50, 0.30)
-	sm.sky_curve = 0.09
-	sm.ground_bottom_color = Color(0.09, 0.08, 0.07)
-	sm.ground_horizon_color = Color(0.42, 0.31, 0.22)
+	sm.sky_top_color = Color(0.055, 0.075, 0.145)
+	sm.sky_horizon_color = Color(0.74, 0.35, 0.17)
+	sm.sky_curve = 0.075
+	sm.ground_bottom_color = Color(0.03, 0.03, 0.035)
+	sm.ground_horizon_color = Color(0.22, 0.14, 0.10)
 	sm.sun_angle_max = 6.0
 	sm.sun_curve = 0.08
 	sky.sky_material = sm
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
-	# 环境光改成冷灰蓝常量（不再吃天空亮度）：暗部变冷变深，和暖色主光形成冷暖对比
+	# 环境光：冷蓝常量（不吃天空亮度），暗部压冷压深，和余烬暖光 + 冷白探照灯拉开冷暖三层
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.47, 0.58, 0.78)
-	env.ambient_light_energy = 0.56
+	env.ambient_light_color = Color(0.40, 0.50, 0.78)
+	env.ambient_light_energy = 0.80
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.10
+	env.tonemap_exposure = 1.14
 	env.tonemap_white = 4.0
-	# 尘霾：远处（屏幕上方）泛黄褐雾，拉开纵深
+	# 尘霾：远处泛暗黄褐雾，压住远景、拉开纵深
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.70, 0.60, 0.45)
+	env.fog_light_color = Color(0.34, 0.27, 0.22)
 	env.fog_light_energy = 1.0
-	env.fog_density = 0.011
-	env.fog_sky_affect = 0.35
+	env.fog_density = 0.013
+	env.fog_sky_affect = 0.55
 	we.environment = env
 	add_child(we)
 
 	var sun := DirectionalLight3D.new()
 	sun.name = "Sun"
-	sun.light_color = Color(1.0, 0.86, 0.68)
-	sun.light_energy = 1.85
-	sun.rotation_degrees = Vector3(-33.0, -58.0, 0.0)   # 压低压角：影子拉长
+	sun.light_color = Color(1.0, 0.60, 0.36)
+	sun.light_energy = 1.15
+	sun.rotation_degrees = Vector3(-23.0, -58.0, 0.0)   # 近乎贴地：余烬斜阳 + 很长的影子
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 50.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
@@ -485,9 +496,9 @@ func _build_env() -> void:
 	# 冷色逆光补灯（不投影）：暗面有冷边光，轮廓不再被均匀环境光糊平
 	var fill := DirectionalLight3D.new()
 	fill.name = "ColdFill"
-	fill.light_color = Color(0.38, 0.55, 0.92)
-	fill.light_energy = 0.40
-	fill.rotation_degrees = Vector3(-42.0, 128.0, 0.0)
+	fill.light_color = Color(0.36, 0.52, 0.95)
+	fill.light_energy = 0.34
+	fill.rotation_degrees = Vector3(-46.0, 128.0, 0.0)
 	fill.shadow_enabled = false
 	add_child(fill)
 
@@ -619,7 +630,7 @@ func _build_grass() -> void:
 		var z := rng.randf_range(-44.0, 36.0)
 		if _dist_to_road(Vector2(x, z)) < 2.6:
 			continue
-		if _near_wreck(x, z, 3.0):
+		if _near_wreck(x, z, 3.0) or _near_searchlight(x, z, 2.4):
 			continue
 		if x > -16.5 and x < -7.5 and z > -14.0 and z < -8.0:
 			continue
@@ -1071,6 +1082,21 @@ func _build_wrecks() -> void:
 		_spawn_wreck(Vector3(float(w[0]), 0.0, float(w[1])), int(w[2]), float(w[3]), int(w[4]), float(w[5]))
 
 
+# —————————————————— v0.62 探照灯 ——————————————————
+
+func _build_searchlight() -> void:
+	searchlight = SearchLightScript.new()
+	searchlight.name = "SearchLight"
+	add_child(searchlight)
+	searchlight.setup(SEARCHLIGHT_POS, SEARCHLIGHT_YAW, 7, SEARCHLIGHT_SWEEP, SEARCHLIGHT_PERIOD)
+	# 塔脚碰撞（玩家/丧尸走不过去）
+	_psolid(SEARCHLIGHT_POS + Vector3(0.0, 1.35, 0.0), Vector3(1.55, 2.7, 1.55))
+
+
+func _near_searchlight(x: float, z: float, rad: float) -> bool:
+	return Vector2(x - SEARCHLIGHT_POS.x, z - SEARCHLIGHT_POS.z).length() < rad
+
+
 func _build_scatter() -> void:
 	# 树丛
 	var clusters := [
@@ -1096,7 +1122,7 @@ func _build_scatter() -> void:
 			var rr := sqrt(rng.randf()) * radius
 			var x := center.x + cos(ang) * rr
 			var z := center.z + sin(ang) * rr
-			if absf(x) > 44.0 or absf(z) > 44.0 or _in_clearing(x, z) or _in_shack_zone(x, z) or _near_wreck(x, z, 3.7):
+			if absf(x) > 44.0 or absf(z) > 44.0 or _in_clearing(x, z) or _in_shack_zone(x, z) or _near_wreck(x, z, 3.7) or _near_searchlight(x, z, 3.2):
 				continue
 			var p := Vector3(x, 0.0, z)
 			if not _far_from(_tree_positions, p, 2.7):
@@ -1112,7 +1138,7 @@ func _build_scatter() -> void:
 		tries2 += 1
 		var x2 := rng.randf_range(-40.0, 40.0)
 		var z2 := rng.randf_range(-40.0, 30.0)
-		if _in_clearing(x2, z2) or _in_shack_zone(x2, z2) or _near_wreck(x2, z2, 3.5):
+		if _in_clearing(x2, z2) or _in_shack_zone(x2, z2) or _near_wreck(x2, z2, 3.5) or _near_searchlight(x2, z2, 3.2):
 			continue
 		var dr := _dist_to_road(Vector2(x2, z2))
 		if dr < 3.2 or dr > 9.0:
@@ -1131,7 +1157,7 @@ func _build_scatter() -> void:
 		tries3 += 1
 		var x3 := rng.randf_range(-38.0, 38.0)
 		var z3 := rng.randf_range(-38.0, 30.0)
-		if _in_clearing(x3, z3) or _in_shack_zone(x3, z3) or _near_wreck(x3, z3, 3.0):
+		if _in_clearing(x3, z3) or _in_shack_zone(x3, z3) or _near_wreck(x3, z3, 3.0) or _near_searchlight(x3, z3, 3.0):
 			continue
 		var p3 := Vector3(x3, 0.0, z3)
 		if not _far_from(_tree_positions, p3, 2.2) or not _far_from(_rock_positions, p3, 3.0):
@@ -1152,7 +1178,7 @@ func _build_scatter() -> void:
 		Vector2(-16.4, 3.4), Vector2(18.2, -9.4),
 	]
 	for i in hemp_pts.size():
-		if _near_wreck(hemp_pts[i].x, hemp_pts[i].y, 1.6):
+		if _near_wreck(hemp_pts[i].x, hemp_pts[i].y, 1.6) or _near_searchlight(hemp_pts[i].x, hemp_pts[i].y, 2.2):
 			continue
 		_spawn_hemp(Vector3(hemp_pts[i].x, 0.0, hemp_pts[i].y), 810 + i, 1.0)
 
@@ -2507,6 +2533,8 @@ func _process(delta: float) -> void:
 		_run_cratedemo(delta)
 	if cardemo_mode and cam != null and player != null:
 		_run_cardemo(delta)
+	if lightdemo_mode and cam != null and player != null:
+		_run_lightdemo(delta)
 	if toolclose_mode and cam != null and player != null:
 		_run_toolclose_step(delta)
 	if hud != null and player != null and not showcase_mode:
@@ -2914,7 +2942,7 @@ func _setup_survival() -> void:
 		demo_mode or lootclose_mode or slashrange_mode or mlock_mode or mobgun_mode or sgdemo_mode
 		or mapdemo_mode or zomdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode
 		or gunpose_mode or topgun_mode or topwalk_mode or topdown_mode or toolclose_mode
-		or builddemo_mode or buildtest_mode or goredemo_mode or goretest_mode or atmoshot_mode or cratedemo_mode or cardemo_mode
+		or builddemo_mode or buildtest_mode or goredemo_mode or goretest_mode or atmoshot_mode or cratedemo_mode or cardemo_mode or lightdemo_mode
 	)
 	if not _survival_core_on:
 		return
@@ -4494,3 +4522,47 @@ func _run_cardemo_cam(delta: float) -> void:
 		off = Vector3(0.0, lerpf(7.8, 11.4, v), lerpf(5.8, 8.4, v))
 	cam.global_position = focus + off
 	cam.look_at(focus, Vector3.UP)
+
+
+# v0.62 探照灯验收（--lightdemo）：正式俯视角 + 手机 HUD，15s
+# 站在空地上看瞭望塔探照灯左右来回扫（光锥/浮尘/地面光斑扫过丧尸、补给箱、废车）→ 走到塔脚近看灯头回转
+func _run_lightdemo(delta: float) -> void:
+	_light_t += delta
+	var t := _light_t
+	if _bd_once(9600, t >= 0.02):
+		_bd_clear_area(Vector3(6.0, 0.0, -8.0), 18.0)
+		_gd_spawn("walker", Vector3(9.3, 0.0, -8.3), PI + 0.25)
+		_gd_spawn("walker", Vector3(10.6, 0.0, -9.4), PI - 0.30)
+		_gd_spawn("walker", Vector3(3.7, 0.0, -9.7), PI + 0.50)
+		_spawn_crate_at(Vector3(8.1, 0.0, -8.7), 41)   # 光斑会扫过这只补给箱
+		player.global_position = Vector3(6.6, 0.0, -5.6)
+		player.reset_motion()
+		player.yaw = 0.0
+		player.rotation.y = 0.0
+		player.facing = Vector3(0.0, 0.0, -1.0)
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+		player.demo_crouch = false
+		player.model.equip_weapon("machete")
+		player.model.set_gun_aim(false)
+		_cam_pos = player.global_position + CAM_OFFSET
+		hud.title_alpha = 0.0
+		hud.show_toast("v0.62 光线：黄昏入夜 · 瞭望塔探照灯左右来回扫")
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.demo_crouch = false
+	# 1) 0–5.2s 站定看光束扫过空地；2) 5.2–8.6s 走到塔脚看灯头
+	if t >= 5.20 and t < 8.60:
+		var tgt := Vector3(6.9, 0.0, -11.35)
+		var dir := tgt - player.global_position
+		dir.y = 0.0
+		player.demo_move = dir.normalized() if dir.length() > 0.12 else Vector3.ZERO
+	if _bd_once(9601, t >= 8.60):
+		player.global_position = Vector3(6.9, 0.0, -11.35)
+		player.reset_motion()
+		player.yaw = 0.0
+		player.rotation.y = 0.0
+		player.facing = Vector3(0.0, 0.0, -1.0)
+		_cam_pos = player.global_position + CAM_OFFSET
+		hud.show_toast("灯头回转 · 体积光锥 · 光束里的浮尘 · 地面光斑左右扫")

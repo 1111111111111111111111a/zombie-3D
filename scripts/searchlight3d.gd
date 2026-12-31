@@ -1,0 +1,442 @@
+extends Node3D
+## v0.62 探照灯（废土孤影）
+## 木架瞭望塔 + 可回转灯头：SpotLight3D 实光 + 加色体积光锥 + 镜片光晕 + 地面光斑 + 光束里飘的浮尘
+## 用法：SearchLight3D.new() → add_child → setup(pos, 朝向中心角度, seed)
+## 朝向角同 Node3D.rotation.y：0 = 灯头朝 -Z，180 = 朝 +Z（南）。
+
+const BEAM_SHADER := preload("res://shaders/beam_cone.gdshader")
+const GLOW_SHADER := preload("res://shaders/light_glow.gdshader")
+
+# —— 可调参数 ——
+var tower_scale := 0.90       # 塔身整体缩放（0.9 后灯头离地约 3.92m，俯视角下灯头刚好整只在画面里）
+var lamp_h := 4.36            # 灯头离塔底高度（缩放前的建模高度）
+var pitch_deg := 46.0         # 灯光俯角（往下压多少）
+var sweep_center_deg := 180.0 # 摆动中心朝向
+var sweep_half_deg := 40.0    # 左右各摆多少度
+var sweep_period := 9.6       # 一个来回多少秒
+var sweep_phase := 0.0
+var beam_angle_deg := 13.0    # 聚光锥半角（SpotLight3D.spot_angle）
+var beam_range := 26.0
+var beam_energy := 34.0
+var beam_color := Color(0.74, 0.87, 1.0)
+var beam_intensity := 0.46    # 体积光锥亮度
+var pool_intensity := 0.34    # 地面光斑亮度
+var lens_intensity := 0.95    # 镜片光晕亮度
+var flicker_on := true
+var cast_shadow := false
+
+var pivot: Node3D
+var beam: SpotLight3D
+var cone: MeshInstance3D
+var lens_glow: MeshInstance3D
+var pool: MeshInstance3D
+var motes: CPUParticles3D
+var beam_mat: ShaderMaterial
+var lens_mat: ShaderMaterial
+var pool_mat: ShaderMaterial
+
+var _t := 0.0
+var _beam_len := 8.0
+var _built := false
+var _mats := {}
+var _troot: Node3D
+
+
+func setup(pos: Vector3, yaw_center_deg: float = 180.0, seed_v: int = 1, sweep_half: float = 40.0, period: float = 9.6) -> void:
+	position = pos
+	sweep_center_deg = yaw_center_deg
+	sweep_half_deg = sweep_half
+	sweep_period = period
+	sweep_phase = float(abs(seed_v) % 13) * 0.61
+	if not _built:
+		_built = true
+		_build_tower()
+		_build_lamp()
+		_beam_len = (lamp_h - 0.06) / sin(deg_to_rad(pitch_deg))
+	pivot.rotation = Vector3(deg_to_rad(-pitch_deg), deg_to_rad(sweep_center_deg), 0.0)
+	_update_aim(0.0)
+
+
+func _mat(col: Color, rough: float = 0.95, metal: float = 0.0) -> StandardMaterial3D:
+	var key := "%s|%s|%s" % [col.to_html(false), rough, metal]
+	if not _mats.has(key):
+		var m := StandardMaterial3D.new()
+		m.albedo_color = col
+		m.roughness = rough
+		m.metallic = metal
+		_mats[key] = m
+	return _mats[key]
+
+
+func _box(parent: Node3D, size: Vector3, col: Color, pos: Vector3, rot: Vector3 = Vector3.ZERO, rough: float = 0.95) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	mi.mesh = bm
+	mi.material_override = _mat(col, rough)
+	mi.position = pos
+	mi.rotation = rot
+	parent.add_child(mi)
+	return mi
+
+
+func _cyl(parent: Node3D, r_top: float, r_bot: float, h: float, col: Color, pos: Vector3, rot: Vector3 = Vector3.ZERO, rough: float = 0.8, metal: float = 0.15, segs: int = 16) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = r_top
+	cm.bottom_radius = r_bot
+	cm.height = h
+	cm.radial_segments = segs
+	cm.rings = 1
+	mi.mesh = cm
+	mi.material_override = _mat(col, rough, metal)
+	mi.position = pos
+	mi.rotation = rot
+	parent.add_child(mi)
+	return mi
+
+
+func _beam_between(parent: Node3D, a: Vector3, b: Vector3, thick: float, col: Color, rough: float = 0.95) -> MeshInstance3D:
+	var d := b - a
+	var length := d.length()
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(thick, length, thick)
+	mi.mesh = bm
+	mi.material_override = _mat(col, rough)
+	mi.position = (a + b) * 0.5
+	mi.quaternion = Quaternion(Vector3.UP, d.normalized())
+	parent.add_child(mi)
+	return mi
+
+
+# 四条塔腿在高度 y 处的角点
+func _leg_pt(sx: float, sz: float, y: float) -> Vector3:
+	var k := clampf(y / 3.42, 0.0, 1.0)
+	var sp := lerpf(0.82, 0.56, k)
+	return Vector3(sx * sp, y, sz * sp)
+
+
+# —————————————————— 木架瞭望塔 ——————————————————
+func _build_tower() -> void:
+	var wood := Color(0.36, 0.27, 0.19)
+	var wood_dk := Color(0.25, 0.19, 0.135)
+	var wood_lt := Color(0.45, 0.35, 0.24)
+	var wood_gy := Color(0.33, 0.30, 0.25)
+	var rust := Color(0.34, 0.20, 0.14)
+	var steel_dk := Color(0.17, 0.18, 0.17)
+	var sand_c := Color(0.40, 0.35, 0.25)
+	_troot = Node3D.new()
+	_troot.name = "Tower"
+	_troot.scale = Vector3.ONE * tower_scale
+	add_child(_troot)
+
+	# 四条腿（略微收分）+ 底脚垫石
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			_beam_between(_troot, _leg_pt(sx, sz, 0.0), _leg_pt(sx, sz, 3.50), 0.15, wood_dk)
+			_box(_troot, Vector3(0.42, 0.13, 0.42), Color(0.36, 0.35, 0.33), Vector3(sx * 0.84, 0.055, sz * 0.84), Vector3(0.0, 0.2 * sx * sz, 0.0), 1.0)
+
+	# 四面交叉斜撑：下段满 X，上段随机断一根（旧塔）
+	var sides := [[-1.0, -1.0, -1.0, 1.0], [-1.0, -1.0, 1.0, -1.0], [1.0, -1.0, 1.0, 1.0], [-1.0, 1.0, 1.0, 1.0]]
+	var sd := 0
+	for s in sides:
+		var ax := float(s[0]); var az := float(s[1]); var bx := float(s[2]); var bz := float(s[3])
+		# 下段 X（0.30 → 1.92）
+		_beam_between(_troot, _leg_pt(ax, az, 0.30), _leg_pt(bx, bz, 1.92), 0.06, wood)
+		_beam_between(_troot, _leg_pt(bx, bz, 0.30), _leg_pt(ax, az, 1.92), 0.06, wood_dk)
+		# 上段 X（1.92 → 3.30）：每面缺一根/歪一根
+		if sd != 2:
+			_beam_between(_troot, _leg_pt(ax, az, 1.92), _leg_pt(bx, bz, 3.30), 0.06, wood_dk)
+		else:
+			# 断掉垂挂的半截
+			var p0 := _leg_pt(ax, az, 1.92)
+			var p1 := _leg_pt(bx, bz, 2.55)
+			_beam_between(_troot, p0, p1, 0.06, wood)
+		if sd != 0:
+			_beam_between(_troot, _leg_pt(bx, bz, 1.92), _leg_pt(ax, az, 3.30), 0.06, wood_gy)
+		# 横档：中段 + 平台下
+		_beam_between(_troot, _leg_pt(ax, az, 1.92), _leg_pt(bx, bz, 1.92), 0.065, wood)
+		_beam_between(_troot, _leg_pt(ax, az, 3.34), _leg_pt(bx, bz, 3.34), 0.085, wood_dk)
+		sd += 1
+
+	# 平台：框梁 + 5 块木板。前缘（灯头一侧 local -Z）收短到 -0.60，让灯头的光锥从平台前沿以外射出去（不照亮自家甲板）
+	_box(_troot, Vector3(1.72, 0.10, 0.10), wood_dk, Vector3(0.0, 3.35, -0.62))
+	_box(_troot, Vector3(1.72, 0.10, 0.10), wood_dk, Vector3(0.0, 3.35, 0.81))
+	_box(_troot, Vector3(0.10, 0.10, 1.52), wood_dk, Vector3(-0.81, 3.35, 0.095))
+	_box(_troot, Vector3(0.10, 0.10, 1.52), wood_dk, Vector3(0.81, 3.35, 0.095))
+	var plank_cols := [wood_lt, wood, wood_gy, wood, wood_lt]
+	for i in 5:
+		var pz := -0.45 + float(i) * 0.30
+		_box(_troot, Vector3(1.66, 0.06, 0.295), plank_cols[i], Vector3(0.0, 3.42 + 0.006 * float(i % 2), pz), Vector3(0.0, 0.0, 0.012 * float(i - 2)))
+
+	# 护栏：4 根角柱 + 左右/后排横杆；正面（灯头这面）护栏早就没了，只剩左前角一根断桩
+	for sx in [-1.0, 1.0]:
+		for sz in [-1.0, 1.0]:
+			_box(_troot, Vector3(0.075, 0.92, 0.075), wood_dk, Vector3(sx * 0.78, 3.88, sz * 0.78), Vector3(0.03 * sx, 0.0, -0.03 * sz))
+	_point_rail(false, 0.78, 0.0, 0.86, 0.0, wood, wood_dk)    # 右（沿 Z）
+	_point_rail(false, -0.78, 0.0, 0.86, 0.0, wood_lt, wood)   # 左（沿 Z）
+	_point_rail(true, 0.0, 0.78, 0.86, -0.06, wood, wood_dk)   # 后（沿 X）
+	# 左前角残留的一小截断杆
+	_beam_between(_troot, Vector3(-0.78, 4.30, -0.78), Vector3(-0.30, 4.16, -0.74), 0.07, wood)
+	_beam_between(_troot, Vector3(-0.78, 3.92, -0.78), Vector3(-0.44, 3.86, -0.76), 0.06, wood_dk)
+	# 前沿两侧码着的沙袋（让开中间的光锥通道）+ 弹药箱
+	for i in 3:
+		_box(_troot, Vector3(0.30, 0.17, 0.26), sand_c, Vector3(-0.63 + float(i % 2) * 0.0, 3.55 + float(i) * 0.165, -0.44 + float(i % 2) * 0.04), Vector3(0.02 * float(i - 1), 0.12 * float(i), 0.04 * float(i - 1)))
+	for i in 2:
+		_box(_troot, Vector3(0.30, 0.16, 0.25), sand_c.darkened(0.08), Vector3(0.62, 3.55 + float(i) * 0.16, -0.42 - float(i % 2) * 0.04), Vector3(0.0, 0.18 * float(i), -0.03 + 0.05 * float(i)))
+	_box(_troot, Vector3(0.44, 0.24, 0.28), Color(0.24, 0.26, 0.18), Vector3(0.50, 3.57, 0.40), Vector3(0.0, 0.35, 0.0), 0.85)
+	_box(_troot, Vector3(0.46, 0.03, 0.30), Color(0.20, 0.22, 0.16), Vector3(0.50, 3.70, 0.40), Vector3(0.0, 0.35, 0.0), 0.85)
+
+	# 木梯（背面 local +Z，靠在平台边）
+	var l0 := Vector3(0.0, 0.06, 1.16)
+	var l1 := Vector3(0.0, 3.52, 0.80)
+	for sx in [-1.0, 1.0]:
+		_beam_between(_troot, l0 + Vector3(sx * 0.24, 0.0, 0.0), l1 + Vector3(sx * 0.24, 0.0, 0.0), 0.065, wood_dk)
+	for r in 9:
+		var u := (float(r) + 0.55) / 9.6
+		var p := l0.lerp(l1, u)
+		_beam_between(_troot, p + Vector3(-0.24, 0.0, 0.0), p + Vector3(0.24, 0.0, 0.0), 0.05, wood)
+
+	# 灯座：平台板 + 立柱 + 加强斜撑（铁件生锈）—— 靠平台前沿 0.32 立着，灯头探出栏板，光锥不扫自家甲板
+	_cyl(_troot, 0.14, 0.17, 0.06, rust, Vector3(0.0, 3.48, -0.32), Vector3.ZERO, 0.85, 0.2)
+	_cyl(_troot, 0.085, 0.095, 0.40, steel_dk, Vector3(0.0, 3.70, -0.32), Vector3.ZERO, 0.6, 0.35)
+	for i in 3:
+		var a := TAU * float(i) / 3.0 + 0.5
+		_beam_between(_troot, Vector3(cos(a) * 0.26, 3.44, -0.32 + minf(sin(a), 0.25) * 0.28), Vector3(cos(a) * 0.05, 3.74, -0.32 + sin(a) * 0.05), 0.04, rust, 0.8)
+
+
+func _point_rail(along_x: bool, x: float, z: float, half: float, y_off: float, col_top: Color, col_mid: Color) -> void:
+	# 护栏顶杆 + 中杆：along_x = true 时沿 X 走向（前后两侧），否则沿 Z 走向（左右两侧）
+	if along_x:
+		_box(_troot, Vector3(half * 2.0, 0.075, 0.065), col_top, Vector3(x, 4.30 + y_off, z))
+		_box(_troot, Vector3(half * 2.0, 0.065, 0.06), col_mid, Vector3(x, 3.90 + y_off, z))
+	else:
+		_box(_troot, Vector3(0.065, 0.075, half * 2.0), col_top, Vector3(x, 4.30 + y_off, z))
+		_box(_troot, Vector3(0.06, 0.065, half * 2.0), col_mid, Vector3(x, 3.90 + y_off, z))
+
+
+# —————————————————— 灯头 / 灯光 / 光锥 ——————————————————
+func _build_lamp() -> void:
+	var steel := Color(0.37, 0.38, 0.36)
+	var steel_dk := Color(0.25, 0.26, 0.24)
+	var rust := Color(0.40, 0.24, 0.16)
+
+	pivot = Node3D.new()
+	pivot.name = "LampPivot"
+	pivot.position = Vector3(0.0, lamp_h, -0.32)
+	_troot.add_child(pivot)
+
+	# 支架：竖轴 + U 形叉臂
+	_box(pivot, Vector3(0.075, 0.34, 0.075), steel_dk, Vector3(0.0, -0.46, 0.0), Vector3.ZERO, 0.7)
+	_box(pivot, Vector3(0.50, 0.045, 0.085), steel_dk, Vector3(0.0, -0.29, 0.0), Vector3.ZERO, 0.7)
+	for sx in [-1.0, 1.0]:
+		_box(pivot, Vector3(0.04, 0.30, 0.07), steel, Vector3(sx * 0.235, -0.16, 0.0), Vector3.ZERO, 0.7)
+		_cyl(pivot, 0.035, 0.035, 0.05, rust, Vector3(sx * 0.26, 0.0, 0.0), Vector3(0.0, 0.0, PI * 0.5), 0.75, 0.3, 10)
+
+	# 灯筒：轴沿 Z（-Z 是出光口）
+	var drum := _cyl(pivot, 0.205, 0.205, 0.40, steel, Vector3(0.0, 0.0, 0.02), Vector3(PI * 0.5, 0.0, 0.0), 0.62, 0.3, 20)
+	drum.name = "Drum"
+	_cyl(pivot, 0.10, 0.075, 0.10, steel_dk, Vector3(0.0, 0.0, 0.27), Vector3(PI * 0.5, 0.0, 0.0), 0.6, 0.3, 14)   # 后盖
+	_cyl(pivot, 0.10, 0.08, 0.05, steel_dk, Vector3(0.0, 0.0, 0.33), Vector3(PI * 0.5, 0.0, 0.0), 0.6, 0.3, 12)    # 尾座
+	# 前口：锈边框 + 灯筒散热圈
+	_cyl(pivot, 0.232, 0.232, 0.075, rust, Vector3(0.0, 0.0, -0.185), Vector3(PI * 0.5, 0.0, 0.0), 0.8, 0.25, 20)
+	_cyl(pivot, 0.215, 0.215, 0.03, steel_dk, Vector3(0.0, 0.0, -0.06), Vector3(PI * 0.5, 0.0, 0.0), 0.65, 0.3, 20)
+	_cyl(pivot, 0.215, 0.215, 0.03, steel_dk, Vector3(0.0, 0.0, 0.10), Vector3(PI * 0.5, 0.0, 0.0), 0.65, 0.3, 20)
+	# 遮光罩（上沿）+ 两侧小挡板
+	_box(pivot, Vector3(0.46, 0.035, 0.26), steel_dk, Vector3(0.0, 0.225, -0.20), Vector3(-0.20, 0.0, 0.0), 0.7)
+	_box(pivot, Vector3(0.035, 0.12, 0.20), steel_dk, Vector3(-0.245, 0.14, -0.22), Vector3(-0.15, 0.0, 0.0), 0.7)
+	_box(pivot, Vector3(0.035, 0.12, 0.20), steel_dk, Vector3(0.245, 0.14, -0.22), Vector3(-0.15, 0.0, 0.0), 0.7)
+	# 顶部散热鳍片 + 侧边提手 + 电线
+	for i in 3:
+		_box(pivot, Vector3(0.26, 0.035, 0.035), steel_dk, Vector3(0.0, 0.212, -0.02 + float(i) * 0.095), Vector3.ZERO, 0.7)
+	_box(pivot, Vector3(0.03, 0.10, 0.035), steel, Vector3(0.16, 0.10, 0.26), Vector3(0.3, 0.0, 0.0), 0.7)
+	_box(pivot, Vector3(0.025, 0.42, 0.025), Color(0.06, 0.06, 0.06), Vector3(0.13, -0.30, 0.30), Vector3(0.25, 0.0, 0.12), 0.9)
+
+	# 镜片：不受光的亮面（配合外层光晕片）
+	var lens := MeshInstance3D.new()
+	var lm := CylinderMesh.new()
+	lm.top_radius = 0.175
+	lm.bottom_radius = 0.185
+	lm.height = 0.03
+	lm.radial_segments = 20
+	lm.rings = 1
+	lens.mesh = lm
+	var lens_m := StandardMaterial3D.new()
+	lens_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	lens_m.albedo_color = Color(1.0, 0.97, 0.90)
+	lens_m.disable_receive_shadows = true
+	lens.material_override = lens_m
+	lens.position = Vector3(0.0, 0.0, -0.228)
+	lens.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+	lens.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pivot.add_child(lens)
+
+	# 镜片光晕（朝向镜头）
+	lens_mat = ShaderMaterial.new()
+	lens_mat.shader = GLOW_SHADER
+	lens_mat.set_shader_parameter("glow_color", beam_color)
+	lens_mat.set_shader_parameter("intensity", lens_intensity)
+	lens_mat.set_shader_parameter("core_power", 18.0)
+	lens_mat.set_shader_parameter("halo_mix", 0.24)
+	lens_mat.set_shader_parameter("halo_power", 3.2)
+	lens_mat.set_shader_parameter("aspect", 1.0)
+	lens_mat.set_shader_parameter("ground_mode", 0.0)
+	lens_glow = MeshInstance3D.new()
+	var gq := QuadMesh.new()
+	gq.size = Vector2(1.20, 1.20)
+	lens_glow.mesh = gq
+	lens_glow.material_override = lens_mat
+	lens_glow.position = Vector3(0.0, 0.0, -0.36)
+	lens_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pivot.add_child(lens_glow)
+
+	# 体积光锥
+	cone = MeshInstance3D.new()
+	cone.mesh = _make_cone_mesh(_beam_len, _beam_len * tan(deg_to_rad(beam_angle_deg)) * 0.94, 26, 12)
+	beam_mat = ShaderMaterial.new()
+	beam_mat.shader = BEAM_SHADER
+	beam_mat.set_shader_parameter("beam_color", beam_color)
+	beam_mat.set_shader_parameter("intensity", beam_intensity)
+	beam_mat.set_shader_parameter("wisp_scale", 1.0)
+	cone.material_override = beam_mat
+	cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cone.position = Vector3(0.0, 0.0, -0.26)
+	pivot.add_child(cone)
+
+	# 实光
+	beam = SpotLight3D.new()
+	beam.name = "Spot"
+	beam.position = Vector3(0.0, 0.0, -0.26)
+	beam.spot_range = beam_range
+	beam.spot_angle = beam_angle_deg
+	beam.spot_angle_attenuation = 1.25
+	beam.spot_attenuation = 1.0
+	beam.light_energy = beam_energy
+	beam.light_color = beam_color
+	beam.light_specular = 0.55
+	beam.shadow_enabled = cast_shadow
+	beam.shadow_bias = 0.06
+	beam.shadow_normal_bias = 1.5
+	beam.shadow_blur = 1.4
+	pivot.add_child(beam)
+
+	# 地面光斑（独立于塔，平铺在光束落点上）
+	pool_mat = ShaderMaterial.new()
+	pool_mat.shader = GLOW_SHADER
+	pool_mat.set_shader_parameter("glow_color", beam_color.lerp(Color(1.0, 0.95, 0.86), 0.18))
+	pool_mat.set_shader_parameter("intensity", pool_intensity)
+	pool_mat.set_shader_parameter("ground_mode", 1.0)
+	pool = MeshInstance3D.new()
+	var pq := QuadMesh.new()
+	var pr := _beam_len * tower_scale * tan(deg_to_rad(beam_angle_deg)) * 1.72
+	pq.size = Vector2(pr * 2.0, pr * 2.0)
+	pool.mesh = pq
+	pool.material_override = pool_mat
+	pool.top_level = true
+	pool.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(pool)
+
+	# 光束里被照亮的浮尘（跟着落点走）
+	motes = CPUParticles3D.new()
+	motes.name = "BeamMotes"
+	motes.top_level = true
+	motes.amount = 26
+	motes.lifetime = 2.4
+	motes.preprocess = 2.4
+	motes.randomness = 0.7
+	motes.local_coords = false
+	motes.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	motes.emission_sphere_radius = 1.35
+	motes.direction = Vector3(0.0, 1.0, 0.0)
+	motes.spread = 180.0
+	motes.gravity = Vector3(0.02, 0.09, 0.03)
+	motes.initial_velocity_min = 0.03
+	motes.initial_velocity_max = 0.16
+	motes.scale_amount_min = 0.5
+	motes.scale_amount_max = 1.3
+	var mq := QuadMesh.new()
+	mq.size = Vector2(0.055, 0.055)
+	motes.mesh = mq
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.22, 0.72, 1.0])
+	grad.colors = PackedColorArray([
+		Color(0.85, 0.92, 1.0, 0.0),
+		Color(0.88, 0.94, 1.0, 0.75),
+		Color(0.88, 0.94, 1.0, 0.55),
+		Color(0.85, 0.92, 1.0, 0.0),
+	])
+	motes.color_ramp = grad
+	var mm := StandardMaterial3D.new()
+	mm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mm.vertex_color_use_as_albedo = true
+	mm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mm.billboard_keep_scale = true
+	mm.disable_receive_shadows = true
+	motes.material_override = mm
+	motes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(motes)
+
+
+func _make_cone_mesh(length: float, r_end: float, segs: int, rings: int) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var r0 := 0.09
+	var z0 := -0.10
+	for i in range(rings + 1):
+		var t := float(i) / float(rings)
+		var r := lerpf(r0, r_end, t)
+		var z := z0 - t * length
+		for j in range(segs + 1):
+			var a := TAU * float(j) / float(segs)
+			var dir := Vector3(cos(a), sin(a), 0.0)
+			st.set_normal((dir * length + Vector3(0.0, 0.0, r_end - r0)).normalized())
+			st.set_uv(Vector2(float(j) / float(segs), t))
+			st.add_vertex(dir * r + Vector3(0.0, 0.0, z))
+	for i in range(rings):
+		for j in range(segs):
+			var a0 := i * (segs + 1) + j
+			var a1 := a0 + 1
+			var b0 := a0 + (segs + 1)
+			var b1 := b0 + 1
+			st.add_index(a0); st.add_index(b0); st.add_index(a1)
+			st.add_index(a1); st.add_index(b0); st.add_index(b1)
+	return st.commit()
+
+
+func _process(delta: float) -> void:
+	if not _built or pivot == null:
+		return
+	_t += delta
+	_update_aim(delta)
+
+
+func _update_aim(_delta: float) -> void:
+	var ph := _t * TAU / sweep_period + sweep_phase
+	var s := sin(ph)
+	s = signf(s) * pow(absf(s), 0.72)   # 两端略停、中段快扫：像老机械回转
+	var yaw := sweep_center_deg + sweep_half_deg * s + 0.35 * sin(_t * 2.3)
+	var pitch := pitch_deg + 0.55 * sin(_t * 1.31 + 0.6)
+	pivot.rotation = Vector3(deg_to_rad(-pitch), deg_to_rad(yaw), 0.0)
+	# 亮度：老灯电流微颤 + 每隔 7 秒多一次瞬间压暗
+	var fl := 1.0
+	if flicker_on:
+		fl = 1.0 + 0.035 * sin(_t * 19.0) + 0.028 * sin(_t * 7.1 + 1.3) + 0.02 * sin(_t * 41.0)
+		var c := fposmod(_t + sweep_phase, 7.4)
+		fl *= 1.0 - 0.42 * exp(-pow(c - 4.6, 2.0) * 30.0)
+	if beam != null:
+		beam.light_energy = beam_energy * fl
+	if beam_mat != null:
+		beam_mat.set_shader_parameter("flicker", fl)
+	if lens_mat != null:
+		lens_mat.set_shader_parameter("flicker", fl)
+	if pool_mat != null:
+		pool_mat.set_shader_parameter("flicker", fl)
+	var gp: Vector3 = pivot.global_transform * Vector3(0.0, 0.0, -_beam_len)
+	if pool != null:
+		pool.global_position = Vector3(gp.x, 0.045, gp.z)
+		pool.rotation = Vector3(-PI * 0.5, 0.0, deg_to_rad(yaw))
+	if motes != null:
+		motes.global_position = Vector3(gp.x, 0.30, gp.z)
