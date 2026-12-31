@@ -4,6 +4,9 @@ extends Node3D
 
 var body: Humanoid = null
 var _chest_local := Vector3(0.0, 0.20, 0.30)
+var _body_base_pos := Vector3.ZERO
+var _jostle_t := -1.0
+var _jostle_dir := Vector3.ZERO
 
 
 func setup(cpos: Vector3, yaw_rad: float, seed_v: int = 0) -> void:
@@ -54,6 +57,7 @@ func setup(cpos: Vector3, yaw_rad: float, seed_v: int = 0) -> void:
 		_chest_local = to_local(cw)
 		_chest_local.y = maxf(_chest_local.y, 0.18)
 
+	_body_base_pos = body.position
 	_build_blood_and_wound()
 	_build_dropped_pack()
 
@@ -145,3 +149,26 @@ func _std_mat(col: Color) -> StandardMaterial3D:
 	m.albedo_color = col
 	m.roughness = 0.88
 	return m
+
+# 被撕咬/扯肉时尸体轻微被扯动一下（阻尼回弹 0.3s 归位，血泊留在地面不动）
+func jostle(strength: float = 1.0, from_dir: Vector3 = Vector3.ZERO) -> void:
+	if body == null:
+		return
+	_jostle_t = 0.0
+	_jostle_dir = Vector3(from_dir.x, 0.0, from_dir.z).limit_length(1.0)
+
+
+func _process(delta: float) -> void:
+	if body == null:
+		return
+	if _jostle_t >= 0.0:
+		_jostle_t += delta
+		if _jostle_t > 0.32:
+			_jostle_t = -1.0
+			body.position = _body_base_pos
+			body.rotation.y = 0.0
+			return
+		var u := _jostle_t / 0.32
+		var osc := sin(u * PI * 3.0) * exp(-u * 3.5)
+		body.position = _body_base_pos + _jostle_dir * (0.018 * osc)
+		body.rotation.y = 0.028 * osc

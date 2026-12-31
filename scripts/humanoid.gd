@@ -185,6 +185,9 @@ var z_feeding := false
 var feed_corpse: Node3D = null
 var _z_feed_w := 0.0
 var _z_feed_t := 0.0
+var _z_feed_event := false
+var _meat_chunk: Node3D = null
+const Z_FEED_PERIOD := 3.0
 var _z_rec_t := -1.0
 var _z_rec_dur := 1.08
 var _z_rec_ph := 0.0
@@ -1690,6 +1693,49 @@ const SLASH_READY := {
 	"ll": 0.46, "sl": -0.62, "lr": -0.26, "sr": -0.42,
 	"rx": 0.0, "ftl": 0.0, "ftr": -0.18, "hx": 0.0,
 }
+# 火把单手抡棒挥打关键帧（rgrip/rtip 均在 torso 局部，棒头火焰在 -Y 沿 tip 方向向外延伸约 0.62m）
+# 伤害时机：dur=0.80s、delay=0.30s → p_hit = 0.375；火焰命中点全程在胸肩高度（约 1.35–1.5m），不在腿脚边
+const TORCH_SLASH_KEYS := [
+	[0.00, {
+		"rgrip": Vector3(0.45, 0.28, -0.19), "rtip": Vector3(0.20, 0.97, -0.12), "rflat": Vector3(1.0, 0.0, 0.0),
+		"al": Vector3(0.24, 0.0, -0.16), "fl": 0.42, "twist": -0.04, "lean": -0.12, "roll": 0.01,
+		"ll": 0.28, "sl": -0.40, "lr": -0.20, "sr": -0.32, "rx": 0.0, "ftl": 0.0, "ftr": 0.0, "hx": -0.04,
+	}, "s"],
+	[0.16, {
+		# 举到右肩后上方蓄力：拳头高于肩，火团在右后上方，左手向左侧后方张开平衡
+		"rgrip": Vector3(0.48, 0.62, 0.06), "rtip": Vector3(0.34, 0.78, 0.52), "rflat": Vector3(0.94, 0.05, 0.30),
+		"al": Vector3(-0.32, 0.0, -0.48), "fl": 0.62, "twist": -0.30, "lean": 0.04, "roll": 0.04,
+		"ll": 0.36, "sl": -0.48, "lr": -0.28, "sr": -0.44, "rx": 0.03, "ftl": 0.0, "ftr": -0.22, "hx": -0.05,
+	}, "out"],
+	[0.28, {
+		# 从头顶右后方向右前下方抡下
+		"rgrip": Vector3(0.34, 0.50, -0.32), "rtip": Vector3(0.44, 0.30, -0.85), "rflat": Vector3(0.92, 0.06, 0.38),
+		"al": Vector3(-0.18, 0.0, -0.40), "fl": 0.56, "twist": -0.06, "lean": -0.14, "roll": 0.0,
+		"ll": 0.44, "sl": -0.56, "lr": -0.26, "sr": -0.38, "rx": -0.01, "ftl": 0.0, "ftr": -0.20, "hx": -0.06,
+	}, "in"],
+	[0.375, {
+		# 命中咬住：高举的拳头斜向下砸在前方肩高水平面，火团砸在右前约 1.0m 胸口/肩高处，绝不扫脚踝
+		"rgrip": Vector3(0.26, 0.48, -0.43), "rtip": Vector3(0.38, 0.04, -0.92), "rflat": Vector3(0.90, 0.04, 0.42),
+		"al": Vector3(-0.52, 0.0, -0.42), "fl": 0.48, "twist": 0.24, "lean": -0.18, "roll": -0.02,
+		"ll": 0.46, "sl": -0.60, "lr": -0.22, "sr": -0.34, "rx": -0.02, "ftl": 0.0, "ftr": -0.24, "hx": -0.08,
+	}, "in"],
+	[0.47, {
+		"rgrip": Vector3(0.25, 0.47, -0.44), "rtip": Vector3(0.40, 0.00, -0.91), "rflat": Vector3(0.90, 0.04, 0.42),
+		"al": Vector3(-0.56, 0.0, -0.40), "fl": 0.46, "twist": 0.28, "lean": -0.19, "roll": -0.02,
+		"ll": 0.44, "sl": -0.58, "lr": -0.22, "sr": -0.34, "rx": -0.02, "ftl": 0.0, "ftr": -0.22, "hx": -0.08,
+	}, "s"],
+	[0.72, {
+		"rgrip": Vector3(0.42, 0.32, -0.23), "rtip": Vector3(0.25, 0.94, -0.20), "rflat": Vector3(1.0, 0.0, 0.0),
+		"al": Vector3(0.22, 0.0, -0.18), "fl": 0.46, "twist": -0.06, "lean": -0.13, "roll": 0.0,
+		"ll": 0.28, "sl": -0.40, "lr": -0.20, "sr": -0.32, "rx": 0.0, "ftl": 0.0, "ftr": 0.0, "hx": -0.04,
+	}, "s"],
+	[1.00, {
+		"rgrip": Vector3(0.45, 0.28, -0.19), "rtip": Vector3(0.20, 0.97, -0.12), "rflat": Vector3(1.0, 0.0, 0.0),
+		"al": Vector3(0.24, 0.0, -0.16), "fl": 0.42, "twist": -0.04, "lean": -0.12, "roll": 0.01,
+		"ll": 0.28, "sl": -0.40, "lr": -0.20, "sr": -0.32, "rx": 0.0, "ftl": 0.0, "ftr": 0.0, "hx": -0.04,
+	}, "s"],
+]
+
 const SLASH_KEYS := [
 	[0.00, SLASH_READY, "s"],
 	[0.17, {
@@ -2785,32 +2831,25 @@ func _torch_wrap_cyl(parent: Node3D, r_top: float, r_bot: float, h: float, pos: 
 	return mi
 
 # 单根火苗锥体：圆锥尖端朝 tip_dir（默认沿 -Y 向外燃烧），使用无光照自发光亮色材质保证日光下也鲜亮
-func _torch_flame_tongue(parent: Node3D, base_pos: Vector3, tip_dir: Vector3, h: float, r_base: float, col: Color, phase: float) -> void:
+# 紧凑火团块：椭球水滴形圆润火苗（不用长锥尖刺外喷），记录基准缩放供脉动动画
+func _torch_flame_blob(parent: Node3D, center: Vector3, radii: Vector3, col: Color, phase: float) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = 0.002
-	cm.bottom_radius = r_base
-	cm.height = h
-	cm.radial_segments = 8
-	cm.rings = 1
-	mi.mesh = cm
+	var sm := SphereMesh.new()
+	sm.radius = 1.0
+	sm.height = 2.0
+	sm.radial_segments = 12
+	sm.rings = 6
+	mi.mesh = sm
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.albedo_color = col
-	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
-	var ya := tip_dir.normalized()
-	var ref := Vector3(0.0, 0.0, 1.0)
-	if absf(ya.dot(ref)) > 0.95:
-		ref = Vector3(1.0, 0.0, 0.0)
-	var xa := ref.cross(ya).normalized()
-	var za := xa.cross(ya).normalized()
-	mi.basis = Basis(xa, ya, za).orthonormalized()
-	var pos0 := base_pos + ya * (h * 0.42)
-	mi.position = pos0
-	_torch_tongues.append({"n": mi, "pos": pos0, "ya": ya, "phase": phase})
+	mi.position = center
+	mi.scale = radii
+	_torch_tongues.append({"n": mi, "pos": center, "base_s": radii, "phase": phase})
+	return mi
 
 func _build_b_melee_and_uzi() -> void:
 	# 刃口统一口径：weapon +Y 顺柄向上、weapon +Z 为劈入/刃口方向、weapon X 为刀面（斧面/铲面）法线，与柴刀一致
@@ -2839,24 +2878,22 @@ func _build_b_melee_and_uzi() -> void:
 	band_a.rotation = Vector3(0.12, 0.0, 0.08)
 	var band_b := _torch_wrap_cyl(torch_node, 0.065, 0.065, 0.026, Vector3(0.0, -0.478, 0.0), Color(0.36, 0.15, 0.09))
 	band_b.rotation = Vector3(-0.10, 0.0, -0.07)
-	# 火苗簇：明日之后那种在棒头顶端成一团向上烧的明亮火球（内芯亮黄、外圈亮橙，火舌向中心聚拢不横喷）
-	_torch_flame_node = _node(torch_node, Vector3(0.0, -0.52, 0.0))
+	# 明日之后火团：裹在红褐缠布顶端的紧凑圆润火团；分段叠层让亮黄炽热芯带露在外面（实心球嵌套会被外层挡住）
+	_torch_flame_node = _node(torch_node, Vector3(0.0, -0.53, 0.0))
 	_torch_tongues.clear()
-	_torch_flame_tongue(_torch_flame_node, Vector3(0.0, 0.03, 0.0), Vector3(0.0, -1.0, 0.0), 0.26, 0.070, Color(1.0, 0.95, 0.48), 0.0)
-	_torch_flame_tongue(_torch_flame_node, Vector3(0.022, 0.0, 0.0), Vector3(0.07, -1.0, 0.03), 0.33, 0.058, Color(1.0, 0.78, 0.16), 1.3)
-	_torch_flame_tongue(_torch_flame_node, Vector3(-0.020, 0.0, 0.014), Vector3(-0.07, -1.0, 0.05), 0.31, 0.056, Color(1.0, 0.74, 0.12), 2.7)
-	_torch_flame_tongue(_torch_flame_node, Vector3(0.0, 0.0, -0.020), Vector3(0.03, -1.0, -0.07), 0.35, 0.056, Color(1.0, 0.82, 0.22), 4.1)
-	_torch_flame_tongue(_torch_flame_node, Vector3(0.046, -0.02, 0.0), Vector3(0.14, -1.0, 0.02), 0.36, 0.050, Color(1.0, 0.46, 0.07), 0.7)
-	_torch_flame_tongue(_torch_flame_node, Vector3(-0.046, -0.02, 0.0), Vector3(-0.14, -1.0, -0.02), 0.37, 0.050, Color(1.0, 0.42, 0.06), 2.1)
-	_torch_flame_tongue(_torch_flame_node, Vector3(0.0, -0.02, 0.046), Vector3(0.02, -1.0, 0.14), 0.35, 0.048, Color(1.0, 0.50, 0.09), 3.6)
-	_torch_flame_tongue(_torch_flame_node, Vector3(0.0, -0.02, -0.046), Vector3(-0.02, -1.0, -0.14), 0.36, 0.048, Color(1.0, 0.44, 0.06), 5.0)
+	# 局部 -Y 为朝棒头外方向：外层领口橙红 → 中段亮黄炽热火芯带（外露）→ 上部鲜橙 → 圆头火苗尖收拢
+	_torch_flame_blob(_torch_flame_node, Vector3(0.0, -0.030, 0.0), Vector3(0.088, 0.042, 0.088), Color(1.0, 0.38, 0.04), 0.0)
+	_torch_flame_blob(_torch_flame_node, Vector3(0.0, -0.098, 0.0), Vector3(0.081, 0.072, 0.081), Color(1.0, 0.87, 0.30), 1.1)
+	_torch_flame_blob(_torch_flame_node, Vector3(0.0, -0.076, 0.0), Vector3(0.066, 0.030, 0.066), Color(1.0, 0.96, 0.62), 2.4)
+	_torch_flame_blob(_torch_flame_node, Vector3(0.0, -0.156, 0.0), Vector3(0.063, 0.056, 0.063), Color(1.0, 0.58, 0.09), 3.2)
+	_torch_flame_blob(_torch_flame_node, Vector3(0.0, -0.200, 0.0), Vector3(0.036, 0.040, 0.036), Color(1.0, 0.46, 0.06), 4.3)
 	_torch_light = OmniLight3D.new()
 	_torch_light.light_color = Color(1.0, 0.66, 0.28)
 	_torch_light.light_energy = 1.8
 	_torch_light.omni_range = 8.5
 	_torch_light.omni_attenuation = 1.2
 	_torch_light.shadow_enabled = false
-	_torch_light.position = Vector3(0.0, -0.64, 0.0)
+	_torch_light.position = Vector3(0.0, -0.62, 0.0)
 	torch_node.add_child(_torch_light)
 
 	# 乌兹冲锋枪：GLB 中心轴 x≈+0.017，主握把中心约在 (0.017, -0.03, -0.015)，枪口沿 -Z 在 y≈0.085
@@ -3374,14 +3411,17 @@ func _update_gun_fx(delta: float) -> void:
 			(tn as Node3D).position = Vector3(0.02 * _switch_dip, -0.07 * _switch_dip, 0.03 * _switch_dip)
 			(tn as Node3D).rotation = Vector3(0.5 * _switch_dip, 0.0, -0.2 * _switch_dip)
 	if _torch_flame_node != null:
-		_torch_flame_node.rotation = Vector3(0.06 * sin(_t * 17.0), 0.0, 0.08 * sin(_t * 13.0))
+		_torch_flame_node.rotation = Vector3(0.035 * sin(_t * 11.0), 0.0, 0.045 * sin(_t * 9.5))
 		for tg in _torch_tongues:
 			var tn: MeshInstance3D = tg["n"]
 			if is_instance_valid(tn):
 				var ph: float = tg["phase"]
-				var sy := 1.0 + 0.20 * sin(_t * 24.0 + ph) + 0.10 * sin(_t * 39.0 + ph * 1.7)
-				var sxz := 1.0 + 0.14 * sin(_t * 19.0 + ph * 2.3)
-				tn.scale = Vector3(sxz, maxf(0.55, sy), sxz)
+				var bs: Vector3 = tg["base_s"]
+				var bp: Vector3 = tg["pos"]
+				var sy := 1.0 + 0.09 * sin(_t * 18.0 + ph) + 0.05 * sin(_t * 29.0 + ph * 1.7)
+				var sxz := 1.0 + 0.06 * sin(_t * 15.0 + ph * 2.3)
+				tn.scale = Vector3(bs.x * sxz, bs.y * sy, bs.z * sxz)
+				tn.position = bp + Vector3(0.004 * sin(_t * 13.0 + ph), 0.005 * sin(_t * 17.0 + ph), 0.004 * cos(_t * 12.0 + ph))
 	if _torch_light != null:
 		_torch_light.light_energy = 1.75 + 0.28 * sin(_t * 21.0) + 0.12 * sin(_t * 33.0)
 	# 落地的弹匣：重力下落 + 触地轻弹一下 + 超时回收
@@ -5134,9 +5174,14 @@ func _process(delta: float) -> void:
 					_z_rec_t = 0.0
 					_z_rec_ph = float(z_atk_v) * 1.91 + _z_seed * 0.7
 			else:
-				# 战斗挥砍（v0.17 重做）：主角用关键帧姿势（SLASH_KEYS），首尾用权重淡入淡出回待机/走路姿态
-				var wsl := smoothstep(0.0, 0.10, p) * (1.0 - smoothstep(0.72, 0.995, p))
-				_apply_action_pose(_sample_keys(SLASH_SETS[clampi(slash_v, 0, SLASH_SETS.size() - 1)], p), wsl)
+				if weapon_kind == "torch":
+					# 火把专属单手抡棒挥打：从右肩外侧举起后拉到右耳后蓄力，往右前胸口高度斜抡，p≈0.375 命中后抬回高举（不扫脚踝不烧自己）
+					var wt_t := smoothstep(0.0, 0.09, p) * (1.0 - smoothstep(0.76, 0.99, p))
+					_apply_action_pose(_sample_keys(TORCH_SLASH_KEYS, p), wt_t)
+				else:
+					# 战斗挥砍（v0.17 重做）：主角用关键帧姿势（SLASH_KEYS），首尾用权重淡入淡出回待机/走路姿态
+					var wsl := smoothstep(0.0, 0.10, p) * (1.0 - smoothstep(0.72, 0.995, p))
+					_apply_action_pose(_sample_keys(SLASH_SETS[clampi(slash_v, 0, SLASH_SETS.size() - 1)], p), wsl)
 				posed = true
 	elif chop_loop and attack_mode == "mine":
 		# 挖矿/挖掘两击之间保持屈膝俯身准备姿，不回笔直待机
@@ -5268,13 +5313,30 @@ func _apply_z_life_anims(delta: float) -> void:
 		leg_r.rotation.x = lerpf(leg_r.rotation.x, leg_r.rotation.x - 0.07 * ws, rw)
 		root_visual.position.x += 0.035 * ws * rw
 
+	_z_feed_event = false
+	if z_feeding and _z_feed_w > 0.85:
+		var prev_p := fposmod(_z_feed_t / Z_FEED_PERIOD, 1.0)
+		var next_p := fposmod(( _z_feed_t + delta ) / Z_FEED_PERIOD, 1.0)
+		for ev_ph in [0.075, 0.24, 0.365]:
+			var crossed := (prev_p <= float(ev_ph) and next_p >= float(ev_ph)) or (prev_p > next_p and (next_p >= float(ev_ph) or prev_p <= float(ev_ph)))
+			if crossed:
+				_z_feed_event = true
+				break
 	if _z_feed_w > 0.0005:
 		_z_feed_t += delta
 		if weapon != null:
 			weapon.rotation = Vector3.ZERO
+		_ensure_meat_chunk()
+		var params_f := _z_feed_params()
 		var before_f := _snap_pose()
-		_pose_z_feed()
+		_pose_z_feed(params_f)
 		_blend_snap(before_f, _snap_pose(), _z_feed_w)
+		if _meat_chunk != null:
+			var ma := float(params_f.get("meat", 0.0)) * smoothstep(0.5, 0.95, _z_feed_w)
+			_meat_chunk.visible = ma > 0.03
+			_meat_chunk.scale = Vector3.ONE * maxf(ma, 0.01)
+	elif _meat_chunk != null:
+		_meat_chunk.visible = false
 
 func _z_stag_ok() -> bool:
 	return _z_rec_t >= 0.0
@@ -5284,13 +5346,116 @@ func twist_scan(t: float) -> float:
 
 
 # 蹲地吃尸体：双脚站在尸体两侧踩实，身体深蹲前倾，双手按尸体胸腹撕扯 → 抬头仰脖咀嚼送肉 → 左右张望喘气
-func _pose_z_feed() -> void:
+# 闭合周期 Catmull-Rom 关键帧表：[ph, lean, hip_y, hip_z, head_wp, head_yaw, head_roll, twist, roll, w_mouth, pull]
+# 12 个控制点均匀分布在一个 3.0s 周期上，首尾闭合连续（一阶导也连续），彻底消除循环边界单帧瞬移
+const Z_FEED_KEYS := [
+	[0.00, -1.28, 0.31, 0.13, -1.54, 0.00, 0.08, 0.00, 0.00, 0.00, 0.03],    # 0 埋头撕咬基准（嘴贴胸口肉）
+	[1.0/12.0, -1.33, 0.29, 0.12, -1.62, -0.08, 0.22, 0.04, 0.03, 0.00, 0.00], # 1 深低头咬进肉里
+	[2.0/12.0, -1.19, 0.32, 0.16, -1.40, 0.12, -0.14, -0.06, -0.04, 0.00, 0.16],# 2 第1次往后往上拽肉扯开
+	[3.0/12.0, -1.34, 0.29, 0.12, -1.63, -0.10, 0.20, 0.05, 0.03, 0.00, 0.01], # 3 再低头咬紧
+	[4.0/12.0, -1.17, 0.32, 0.16, -1.37, 0.14, -0.18, -0.07, -0.05, 0.00, 0.18],# 4 用力撕扯拽下肉块（后接撕下）
+	[5.0/12.0, -0.98, 0.35, 0.10, -0.80, 0.06, -0.10, -0.04, 0.00, 0.55, 0.12],# 5 肉块已撕下离胸，头手一起抬离
+	[6.0/12.0, -0.74, 0.38, 0.10, -0.34, 0.00, -0.06, 0.00, 0.00, 1.00, 0.05], # 6 肉送到嘴唇
+	[7.0/12.0, -0.64, 0.38, 0.10, -0.10, 0.05, -0.08, 0.02, 0.00, 0.96, 0.02], # 7 手停在嘴边送食咀嚼咽下
+	[8.0/12.0, -0.62, 0.38, 0.10, -0.02, 0.28, 0.04, 0.06, 0.02, 0.15, 0.02],  # 8 咽下后手才放下、视线抬起
+	[9.0/12.0, -0.60, 0.38, 0.10, 0.02, 0.44, 0.10, 0.09, 0.03, 0.00, 0.02],   # 9 向左张望喘气
+	[10.0/12.0, -0.62, 0.38, 0.10, -0.04, -0.36, -0.08, -0.06, -0.02, 0.00, 0.02],# 10 向右张望喘气
+	[11.0/12.0, -1.05, 0.34, 0.12, -1.15, -0.12, 0.04, -0.04, 0.00, 0.00, 0.02],# 11 低头回探双手伸回伤口，平滑接回 key0
+]
+
+
+static func _cr_val(a: float, b: float, c: float, d: float, u: float) -> float:
+	var u2 := u * u
+	var u3 := u2 * u
+	return 0.5 * ((2.0 * b) + (-a + c) * u + (2.0 * a - 5.0 * b + 4.0 * c - d) * u2 + (-a + 3.0 * b - 3.0 * c + d) * u3)
+
+
+func _z_feed_params() -> Dictionary:
+	var n := Z_FEED_KEYS.size()
+	var ph := fposmod(_z_feed_t / Z_FEED_PERIOD, 1.0) * float(n)
+	var idx := clampi(int(floor(ph)), 0, n - 1)
+	var u := clampf(ph - float(idx), 0.0, 1.0)
+	var k0: Array = Z_FEED_KEYS[(idx - 1 + n) % n]
+	var k1: Array = Z_FEED_KEYS[idx]
+	var k2: Array = Z_FEED_KEYS[(idx + 1) % n]
+	var k3: Array = Z_FEED_KEYS[(idx + 2) % n]
+	var out := {}
+	var names := ["lean", "hip_y", "hip_z", "head_wp", "head_yaw", "head_roll", "twist", "roll", "w_mouth", "pull"]
+	for j in names.size():
+		out[names[j]] = _cr_val(float(k0[j + 1]), float(k1[j + 1]), float(k2[j + 1]), float(k3[j + 1]), u)
+
+	# 平滑窗内叠加：咀嚼下颚小动作、张望呼吸起伏（窗口边缘权重为 0，保证不破坏周期连续性）
+	var p0 := fposmod(_z_feed_t / Z_FEED_PERIOD, 1.0)
+	var w_chew := smoothstep(0.48, 0.53, p0) * (1.0 - smoothstep(0.64, 0.69, p0))
+	out["head_wp"] = float(out["head_wp"]) + 0.055 * sin(p0 * TAU * 14.0) * w_chew
+	var w_scanb := smoothstep(0.64, 0.69, p0) * (1.0 - smoothstep(0.85, 0.90, p0))
+	out["lean"] = float(out["lean"]) + 0.028 * sin(p0 * TAU * 6.0) * w_scanb
+	# 肉块生命周期：ph 0.37–0.42 撕下来出现在手里 → 0.42–0.58 送到嘴边 → 0.58–0.68 吃掉消失
+	var meat := smoothstep(0.37, 0.42, p0) * (1.0 - smoothstep(0.58, 0.64, p0))
+	out["meat"] = meat
+	out["ph"] = p0
+	return out
+
+
+# 精确把掌心肉块点放到目标点：对 _arm_ik_exact 解出的前臂末端掌心偏移做 2 次残差补偿，消除送嘴位置偏差
+func _apply_z_hand_palm(is_left: bool, target_m: Vector3, tb: Basis, torso_org: Vector3) -> void:
+	var arm_n: Node3D = arm_l if is_left else arm_r
+	var fore_n: Node3D = fore_l if is_left else fore_r
+	var side := -1.0 if is_left else 1.0
+	var sh_local: Vector3 = arm_n.position
+	var palm_off := Vector3(0.0, -0.375, -0.05) if kind != "player" else Vector3(0.0, -0.30, -0.03)
+	var fore_p: Vector3 = fore_n.position
+	var desired_local := tb.inverse() * (target_m - torso_org)
+	var wrist_t := desired_local - Vector3(0.0, 0.11, 0.0)
+	var rr := []
+	for k in 4:
+		rr = _arm_ik_exact(sh_local, wrist_t, side)
+		var f_basis := Basis(Vector3(1.0, 0.0, 0.0), float(rr[1]))
+		# 局部链精确合成：torso 原点 → arm 局部原点(position/basis) → fore 局部原点(position/rotX) → 掌心偏移
+		var palm_got: Vector3 = sh_local + (rr[0] as Basis) * (fore_p + f_basis * palm_off)
+		var err := desired_local - palm_got
+		wrist_t += err
+		if err.length() < 0.003:
+			break
+	arm_n.basis = rr[0] as Basis
+	fore_n.rotation = Vector3(float(rr[1]), 0.0, 0.0)
+
+
+func _ensure_meat_chunk() -> void:
+	if _meat_chunk != null or fore_r == null:
+		return
+	_meat_chunk = Node3D.new()
+	_meat_chunk.name = "FeedMeatChunk"
+	_meat_chunk.position = Vector3(0.0, -0.375, -0.05) if kind != "player" else Vector3(0.0, -0.30, -0.03)
+	fore_r.add_child(_meat_chunk)
+	# 暗红生肉团 + 一丝浅色脂肉纹，圆润小团拿在手里
+	for sp in [
+		[Vector3(0.0, 0.0, 0.0), Vector3(0.048, 0.036, 0.042), Color(0.40, 0.035, 0.045)],
+		[Vector3(0.018, 0.018, -0.012), Vector3(0.034, 0.028, 0.030), Color(0.50, 0.05, 0.06)],
+		[Vector3(-0.012, 0.024, 0.010), Vector3(0.030, 0.016, 0.022), Color(0.76, 0.42, 0.38)],
+	]:
+		var sm := SphereMesh.new()
+		sm.radius = 1.0
+		sm.height = 2.0
+		sm.radial_segments = 8
+		sm.rings = 4
+		var mi := MeshInstance3D.new()
+		mi.mesh = sm
+		mi.scale = sp[1] as Vector3
+		mi.position = sp[0] as Vector3
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = sp[2] as Color
+		mat.roughness = 0.5
+		mi.material_override = mat
+		_meat_chunk.add_child(mi)
+	_meat_chunk.visible = false
+
+
+func _pose_z_feed(params: Dictionary) -> void:
 	root_visual.quaternion = Quaternion.IDENTITY
 	root_visual.rotation = Vector3.ZERO
-	_z_feed_t_ph()
 
-	# 先按基础相位估算躯干与骨盆位置，手部再二次贴合嘴部（保证咀嚼段手正好到嘴边）
-	var params := _z_feed_params()
 	_place_hips(Quaternion.IDENTITY, float(params["hip_y"]), float(params["hip_z"]), 0.0)
 	_ik_leg_pair(Vector3(-0.30, 0.048, -0.03), Vector3(0.30, 0.048, 0.0), Quaternion.IDENTITY)
 	pelvis.rotation = Vector3(0.0, float(params["twist"]) * 0.4, float(params["roll"]) * 0.5)
@@ -5303,104 +5468,35 @@ func _pose_z_feed() -> void:
 	head.rotation = Vector3(head_wp - torso.rotation.x, float(params["head_yaw"]), float(params["head_roll"]))
 
 	# 尸体胸腹位置（模型空间）
-	var c_m := Vector3(0.0, 0.20, -0.54)
+	var c_m := Vector3(0.0, 0.22, -0.54)
 	if feed_corpse != null and is_instance_valid(feed_corpse) and feed_corpse.has_method("chest_world"):
 		c_m = to_local(feed_corpse.chest_world())
-		c_m.y = clampf(c_m.y, 0.14, 0.28)
+		c_m.y = clampf(c_m.y, 0.14, 0.30)
 		var fl := Vector2(c_m.x, c_m.z).length()
 		if fl > 0.01:
 			var fcl := clampf(fl, 0.46, 0.64)
 			c_m.x = c_m.x / fl * fcl
 			c_m.z = c_m.z / fl * fcl
 
-	# 嘴部模型空间位置（纯父子链计算，无脏矩阵依赖）
 	var tb := Basis.from_euler(torso.rotation)
 	var torso_org := root_visual.position + Vector3(0.0, 1.0, 0.0)
-	var mouth_m := torso_org + tb * (head.position + Basis.from_euler(head.rotation) * Vector3(0.0, 0.13, -0.11))
+	var mouth_m := torso_org + tb * (head.position + Basis.from_euler(head.rotation) * Vector3(0.0, 0.01, -0.13))
 
-	var tug := sin(fposmod(_z_feed_t / 2.45, 1.0) / 0.52 * TAU * 3.0)
+	# 撕咬时双手随拉扯重量 pull 一起把肉往身体方向往回上方拽；抬头送肉时右手把掌心肉块精准送到嘴唇
+	var pull := float(params["pull"])
 	var w_mouth := float(params["w_mouth"])
-	var l_m := c_m + Vector3(-0.11, 0.04 + 0.03 * tug, 0.04)
-	var r_base := c_m + Vector3(0.11, 0.04 - 0.025 * tug, -0.03)
-	var r_to_mouth := mouth_m + Vector3(0.01, -0.015, 0.015)
+	var pull_off := Vector3(0.0, 0.22, 1.0) * pull
+	var l_m := c_m + Vector3(-0.11, 0.04, 0.03) + pull_off * 0.75
+	var r_base := c_m + Vector3(0.11, 0.04, -0.02) + pull_off
+	var r_to_mouth := mouth_m + Vector3(0.0, -0.005, -0.025)
 	var r_m := r_base.lerp(r_to_mouth, w_mouth)
-	l_m = l_m.lerp(c_m + Vector3(-0.13, 0.03, 0.06), w_mouth * 0.8)
+	# 左手始终按在尸体胸口附近撑扶（咀嚼时只略外移，不垂成僵尸木桩）
+	l_m = l_m.lerp(c_m + Vector3(-0.15, 0.035, 0.05) + pull_off * 0.3, w_mouth * 0.35)
 
 	l_m = _reach_clamp(l_m, _shoulder_model_pos(true, tb, torso_org), 0.50)
 	r_m = _reach_clamp(r_m, _shoulder_model_pos(false, tb, torso_org), 0.50)
-	var lt := tb.inverse() * (l_m - torso_org)
-	var rt := tb.inverse() * (r_m - torso_org)
-	var rl := _twohand_ik(arm_l.position, lt, -1.0)
-	arm_l.basis = rl[0] as Basis
-	fore_l.rotation = Vector3(float(rl[1]), 0.0, 0.0)
-	var rr := _twohand_ik(arm_r.position, rt, 1.0)
-	arm_r.basis = rr[0] as Basis
-	fore_r.rotation = Vector3(float(rr[1]), 0.0, 0.0)
-
-
-func _z_feed_t_ph() -> void:
-	pass
-
-
-func _z_feed_params() -> Dictionary:
-	var ph := fposmod(_z_feed_t / 2.45, 1.0)
-	# 三段 partition-of-unity 权重：0–0.44 埋头撕咬；0.44–0.56 抬头到咀嚼；0.74–0.86 抬头张望；随后低头接下一口
-	var w_lift := smoothstep(0.44, 0.56, ph)
-	var w_scan := smoothstep(0.74, 0.86, ph)
-	var w_mouth := smoothstep(0.48, 0.60, ph) * (1.0 - smoothstep(0.74, 0.84, ph))
-
-	var tear_tug := sin(ph / 0.44 * TAU * 2.5) if ph < 0.44 else 0.0
-	# 1 撕咬相：深蹲前倾约 80° 把脸埋进胸口肉里，双手抓肉往回拽 + 左右甩头扯肉
-	var lean0 := -1.43 + 0.075 * tear_tug
-	var head_wp0 := -1.52 + 0.06 * sin(ph / 0.44 * TAU * 3.0)
-	var h_yaw0 := 0.18 * sin(ph / 0.44 * TAU * 2.0)
-	var h_roll0 := 0.28 * sin(ph / 0.44 * TAU * 2.5)
-	var tw0 := 0.11 * sin(ph / 0.44 * TAU * 1.5)
-	var roll0 := 0.08 * cos(ph / 0.44 * TAU * 2.0)
-	var hip0 := 0.42 + 0.02 * absf(tear_tug)
-	var hz0 := -0.20
-
-	# 2 咀嚼/吞咽相（蹲在原地直起腰到约 39° 前倾，仰下巴往嘴里送肉嚼）
-	var lean1 := -0.68
-	var head_wp1 := -0.08 + 0.07 * sin(_z_feed_t * 18.0)
-	var h_yaw1 := 0.06 * sin(_z_feed_t * 4.0)
-	var h_roll1 := -0.10
-	var tw1 := -0.06
-	var roll1 := 0.03
-	var hip1 := 0.44
-	var hz1 := -0.16
-
-	# 3 张望相（蹲踞抬头左右环视警戒 + 胸口喘气起伏）
-	var scan_t := (ph - 0.80) / 0.20
-	var lean2 := -0.62 + 0.05 * sin(_z_feed_t * 11.0)
-	var head_wp2 := 0.05
-	var h_yaw2 := 0.46 * sin(clampf(scan_t, 0.0, 1.0) * TAU) + 0.10 * _z_asym
-	var h_roll2 := 0.12 * _z_asym
-	var tw2 := 0.09 * sin(_z_feed_t * 2.2)
-	var roll2 := -0.03
-	var hip2 := 0.45
-	var hz2 := -0.16
-
-	var lean_a := lerpf(lean0, lean1, w_lift)
-	var hwp_a := lerpf(head_wp0, head_wp1, w_lift)
-	var hy_a := lerpf(h_yaw0, h_yaw1, w_lift)
-	var hr_a := lerpf(h_roll0, h_roll1, w_lift)
-	var tw_a := lerpf(tw0, tw1, w_lift)
-	var ro_a := lerpf(roll0, roll1, w_lift)
-	var hp_a := lerpf(hip0, hip1, w_lift)
-	var hz_a := lerpf(hz0, hz1, w_lift)
-
-	return {
-		"lean": lerpf(lean_a, lean2, w_scan),
-		"head_wp": lerpf(hwp_a, head_wp2, w_scan),
-		"head_yaw": lerpf(hy_a, h_yaw2, w_scan),
-		"head_roll": lerpf(hr_a, h_roll2, w_scan),
-		"twist": lerpf(tw_a, tw2, w_scan),
-		"roll": lerpf(ro_a, roll2, w_scan),
-		"hip_y": lerpf(hp_a, hip2, w_scan),
-		"hip_z": lerpf(hz_a, hz2, w_scan),
-		"w_mouth": w_mouth,
-	}
+	_apply_z_hand_palm(true, l_m, tb, torso_org)
+	_apply_z_hand_palm(false, r_m, tb, torso_org)
 
 
 # 明日之后举火把基准 IK（torso 局部，纯局部解算无时序依赖）：
@@ -5408,8 +5504,9 @@ func _z_feed_params() -> Dictionary:
 # 棒头与火焰高高举在右前上方（火焰尖约 2.1m，离头脸水平距离 >0.5m）。走路跑步保持举着并随步伐轻晃。
 func _torch_carry_parts() -> Array:
 	var rk := clampf(run_ratio, 0.0, 1.0)
-	var g := Vector3(0.36, 0.36 + 0.04 * rk + 0.018 * sin(_t * 4.4), -0.34)   # 拳头目标（torso 局部，-Z 为前）
-	var tip := Vector3(0.15, 0.95, -0.26).normalized()
+	# 拳头举在身体右肩外侧锁骨/肩高（不推到脸正前方挡脸），肘弯约 90° 在右侧
+	var g := Vector3(0.45, 0.28 + 0.03 * rk + 0.012 * sin(_t * 4.2), -0.19)   # 拳头目标（torso 局部，-Z 为前）
+	var tip := Vector3(0.20, 0.97, -0.12).normalized()
 	tip = (tip + Vector3(0.025 * sin(_t * 3.1), 0.0, 0.02 * sin(_t * 2.7))).normalized()
 	var rr := _arm_ik_exact(arm_r.position, g, 1.0)
 	var br_c: Basis = rr[0]

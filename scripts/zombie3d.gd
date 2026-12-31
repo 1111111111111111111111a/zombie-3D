@@ -166,13 +166,14 @@ func _physics_process(delta: float) -> void:
 			model.z_feeding = true
 			if feed_target != null and is_instance_valid(feed_target):
 				model.feed_corpse = feed_target
-			_feed_burst_t -= delta
-			if _feed_burst_t <= 0.0:
-				_feed_burst_t = 1.0 + fmod(absf(_feed_yaw) * 0.37, 0.3)
-				if feed_target != null and is_instance_valid(feed_target) and feed_target.has_method("chest_world"):
-					var fp: Vector3 = feed_target.chest_world() + Vector3(0.0, 0.10, 0.0)
-					FX3D.burst(get_parent(), fp, Color(0.36, 0.04, 0.05), 6, 1.5, 0.042, 0.48, -8.0, Vector3.UP, 35.0)
-					FX3D.burst(get_parent(), fp, Color(0.56, 0.19, 0.15), 3, 1.1, 0.03, 0.40, -7.0, Vector3.UP, 35.0)
+			# 血点/肉屑与尸体被扯动的抖动严格对齐 model 的低头咬合/撕扯峰值帧（不再独立计时乱喷）
+			if model._z_feed_event and feed_target != null and is_instance_valid(feed_target) and feed_target.has_method("chest_world"):
+				var fp: Vector3 = feed_target.chest_world() + Vector3(0.0, 0.10, 0.0)
+				var pull_dir := (-facing).normalized()
+				FX3D.burst(get_parent(), fp, Color(0.36, 0.04, 0.05), 8, 1.6, 0.042, 0.50, -8.0, Vector3.UP, 38.0)
+				FX3D.burst(get_parent(), fp, Color(0.52, 0.16, 0.13), 3, 1.2, 0.032, 0.42, -7.0, Vector3.UP, 35.0)
+				if feed_target.has_method("jostle"):
+					feed_target.jostle(1.0, pull_dir)
 			return
 	elif model != null and model.z_feeding:
 		model.z_feeding = false

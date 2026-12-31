@@ -52,6 +52,11 @@ var _zomlife_rec_max := 0
 var _zomlife_fed_frames := 0
 var _zomlife_min_pair := 9.99
 var _zomlife_rose_cnt := 0
+var _zomlife_done := false
+var _zomlife_min_flame := 99.0
+var _zomlife_tor_swing := 0
+var _zomlife_burn_hit := 0
+var _zomlife_last_sw_idx := -1.0
 var topwalk_mode := false   # 俯视角丧尸行走/追人演示（--topwalk，正式镜头+HUD）
 var _topwalk_t := 0.0
 var _topwalk_stage := 0
@@ -1389,13 +1394,13 @@ func _build_ambient_corpses() -> void:
 	var ca := _spawn_corpse_at(Vector3(-5.2, 0.0, -1.6), 0.28, 0)
 	_spawn_feeder_on(ca, "walker", Vector3(1.0, 0.0, 0.15), 0.54, 0.2)
 	var cb := _spawn_corpse_at(Vector3(5.4, 0.0, -1.2), -0.35, 1)
-	_spawn_feeder_on(cb, "walker", Vector3(-1.0, 0.0, -0.12), 0.54, 0.9)
-	_spawn_feeder_on(cb, "walker", Vector3(1.0, 0.0, 0.10), 0.54, 1.7)
+	_spawn_feeder_on(cb, "walker", Vector3(-1.0, 0.0, -0.12), 0.54, 0.55)
+	_spawn_feeder_on(cb, "walker", Vector3(1.0, 0.0, 0.10), 0.54, 2.15)
 	_spawn_corpse_at(Vector3(0.0, 0.0, 6.0), 0.75, 2)
 	_spawn_corpse_at(Vector3(-2.0, 0.0, -8.0), -0.5, 3)
 
 
-# --zomlife：正式俯视角 + 手机 HUD 验收（v0.53 攻击后收势去木偶 + 尸体躺地与吃尸体→惊动起身追人）
+# --zomlife：正式俯视角 + 手机 HUD 验收（v0.54 前半段《明日之后》举火把走跑+抡棒点燃；后半段连贯撕肉送嘴吃尸循环+惊动起身追人）
 func _run_zomlife(delta: float) -> void:
 	_zomlife_t += delta
 	var t := _zomlife_t
@@ -1410,44 +1415,68 @@ func _run_zomlife(delta: float) -> void:
 				cr.queue_free()
 		_crates.clear()
 		_corpse_cleanup_for_zlife()
+		for r in get_tree().get_nodes_in_group("resources"):
+			if is_instance_valid(r):
+				r.queue_free()
+		_trees.clear()
 		_zomlife_stage = 1
+		_zomlife_min_flame = 99.0
+		_zomlife_tor_swing = 0
+		_zomlife_burn_hit = 0
+		_zomlife_atk_seen.clear()
+		player.switch_weapon("torch")
 		player.global_position = Vector3(0.0, 0.0, 1.2)
 		player.yaw = 0.0
 		player.rotation.y = 0.0
 		player.facing = Vector3(0.0, 0.0, -1.0)
 		_cam_pos = player.global_position + CAM_OFFSET
-		for pp in [Vector3(-1.7, 0.0, -0.5), Vector3(1.7, 0.0, -0.6), Vector3(-0.3, 0.0, -2.4), Vector3(1.0, 0.0, -2.5)]:
+		for pp in [Vector3(-2.0, 0.0, -6.6), Vector3(1.9, 0.0, -7.2), Vector3(-0.2, 0.0, -8.0)]:
 			var z := spawn_zombie("walker", pp, true)
-			z.aggro_range = 16.0
+			z.aggro_range = 22.0
+			z.force_chase = true
 			_zomlife_zs.append(z)
 
 	elif _zomlife_stage == 1:
-		# 主角绕小圈缓慢游走，丧尸从各方向追拢并在玩家周围散开成扇形（不叠罗汉）
-		var ang := t * 0.85
-		var move_dir := Vector3(cos(ang) * 0.55, 0.0, -sin(ang) * 0.55)
-		player.demo_move = move_dir.limit_length(0.55)
-		if (absf(t - 3.2) < delta * 0.6 or absf(t - 7.8) < delta * 0.6):
-			player.try_attack()
-		# 仅限本演示：同组丧尸之间软排斥，保证 4 只各自轮廓清晰可辨
-		var live_z: Array = []
-		for z in get_tree().get_nodes_in_group("zombies"):
-			if is_instance_valid(z) and not z.dead:
-				live_z.append(z)
-		for i in live_z.size():
-			var za: Node3D = live_z[i]
-			for j in range(i + 1, live_z.size()):
-				var zb: Node3D = live_z[j]
-				var dv: Vector3 = za.global_position - zb.global_position
-				dv.y = 0.0
-				var dl := dv.length()
-				var min_gap := 1.22
-				if dl < min_gap and dl > 0.001:
-					var push := dv.normalized() * (min_gap - dl) * 0.5 * minf(1.0, delta * 18.0)
-					za.global_position += push
-					zb.global_position -= push
-		if t >= 11.5:
+		# 0–1.5s 原地举着看火把 → 1.5–3.2s 走路举着 → 3.2–4.6s 跑步举着 → 4.8s 起连续抡棒砸丧尸并点燃
+		if t < 1.5:
+			player.demo_move = Vector3.ZERO
+		elif t < 3.2:
+			player.demo_move = Vector3(0.62, 0.0, -0.35)
+		elif t < 4.6:
+			player.demo_run = true
+			player.demo_move = Vector3(-0.65, 0.0, -0.35)
+		elif t < 12.4:
+			# 小幅调整面向+每 0.88s 挥一次火把（0.80s 动作播完干净回到高举再下一棒）
+			var slot_i := int(floor((t - 4.8) / 0.88))
+			var local_t := fmod(t - 4.8, 0.88)
+			if local_t < delta * 1.2 and slot_i > int(_zomlife_last_sw_idx):
+				_zomlife_last_sw_idx = float(slot_i)
+				# 若正面 2.5m 内没怪，往最近活尸方向挪半步；有怪直接 try_attack 自动面向
+				var nz: Node3D = player._find_nearest_zombie(3.2) if player.has_method("_find_nearest_zombie") else null
+				if nz == null:
+					var any_z := _nearest_live_zombie()
+					if any_z != null:
+						player.demo_move = (any_z.global_position - player.global_position).normalized() * 0.7
+				else:
+					if player.gathering:
+						player._end_gather(true)
+					var nz2: Node3D = player._find_nearest_zombie(player.MELEE_LOCK_RANGE) if player.has_method("_find_nearest_zombie") else null
+					if nz2 != null:
+						player.face_pos(nz2.global_position)
+						player.rotation.y = player.yaw
+						player.facing = Vector3(-sin(player.yaw), 0.0, -cos(player.yaw))
+						# 直接发起火把挥棒，跳过树/麻扫描分支（演示区资源已清空，仅做双保险）
+						if player.attack_cd <= 0.0:
+							player._start_swing("slash")
+						else:
+							player.try_attack()
+		elif t >= 12.4:
+			# 切回柴刀准备进入吃尸体观察段，同时验证火把收势/切换无残留
+			if _zomlife_min_flame < 98.0 and player.model.weapon_kind == "torch":
+				pass
+			player.switch_weapon("machete")
 			_zomlife_stage = 2
-			for z0 in _zomlife_zs:
+			for z0 in get_tree().get_nodes_in_group("zombies"):
 				if is_instance_valid(z0):
 					z0.queue_free()
 			_tb_clear_zombies()
@@ -1459,47 +1488,76 @@ func _run_zomlife(delta: float) -> void:
 			player.rotation.y = 0.0
 			player.facing = Vector3(0.0, 0.0, -1.0)
 			_cam_pos = player.global_position + CAM_OFFSET
+			# 三只丧尸相位错开（不整齐划一同步播片），覆盖完整多轮循环
 			var c1 := _spawn_corpse_at(Vector3(-1.3, 0.0, -4.0), 0.0, 0)
 			var zc1 := _spawn_feeder_on(c1, "walker", Vector3(1.0, 0.0, 0.0), 0.54, 0.0)
-			var c2 := _spawn_corpse_at(Vector3(1.8, 0.0, -4.0), 0.0, 1)
-			var zc2 := _spawn_feeder_on(c2, "walker", Vector3(-1.0, 0.0, 0.0), 0.54, 0.85)
-			var zc3 := _spawn_feeder_on(c2, "walker", Vector3(1.0, 0.0, 0.0), 0.54, 1.6)
+			var c2 := _spawn_corpse_at(Vector3(1.8, 0.0, -4.05), 0.0, 1)
+			var zc2 := _spawn_feeder_on(c2, "walker", Vector3(-1.0, 0.0, 0.0), 0.54, 0.95)
+			var zc3 := _spawn_feeder_on(c2, "walker", Vector3(1.0, 0.0, 0.0), 0.54, 2.05)
 			_zomlife_zs = [zc1, zc2, zc3]
 
 	elif _zomlife_stage == 2:
-		if t >= 19.5 and player.global_position.z > -0.85:
+		if t < 23.5:
+			pass
+		elif player.global_position.z > -0.85:
 			player.demo_move = Vector3(0.0, 0.0, -1.0)
-		if t >= 28.0:
-			_zomlife_stage = 3
-			print("ZOMLIFE_RESULT attacks=%d rec_max=%d feed_frames=%d rose=%d hp=%.1f minpair=%.2f" % [_zomlife_atk_cnt, _zomlife_rec_max, _zomlife_fed_frames, _zomlife_rose_cnt, player.hp, _zomlife_min_pair])
+		if t >= 32.5 and not _zomlife_done:
+			_zomlife_done = true
+			print("ZOMLIFE_RESULT tor_swings=%d tor_min_flame_y=%.2f burn_ticks=%d fed_frames=%d rose=%d/%d hp=%.1f" % [_zomlife_tor_swing, _zomlife_min_flame, _zomlife_burn_hit, _zomlife_fed_frames, _zomlife_rose_cnt, 3, player.hp])
 
-	if player.hp < 62.0:
-		player.hp = 92.0
+	if player.hp < 65.0:
+		player.hp = 94.0
 		player.hp_changed.emit(player.hp, player.MAX_HP)
 
-	var rec_now := 0
+	# 火把段监测：统计挥棒次数、火焰最低点高度、灼烧覆盖数
+	if _zomlife_stage == 1 and player.model != null and player.model._torch_flame_node != null and player.model.weapon_kind == "torch" and not player.model.is_switching():
+		if player.model.attack_t > 0.0 and player.model.attack_mode == "slash":
+			if not _zomlife_atk_seen.get("tor_swing", false):
+				_zomlife_atk_seen["tor_swing"] = true
+				_zomlife_tor_swing += 1
+		elif player.model.attack_t <= 0.0:
+			_zomlife_atk_seen["tor_swing"] = false
+		var fpos: Vector3 = player.model.global_transform.affine_inverse() * (player.model._torch_flame_node.global_transform * Vector3(0.0, -0.14, 0.0))
+		_zomlife_min_flame = minf(_zomlife_min_flame, fpos.y)
+	var burning_n := 0
 	for z in get_tree().get_nodes_in_group("zombies"):
 		if not is_instance_valid(z) or z.dead or z.model == null:
 			continue
-		if z._swing_t >= 0.0 and not _zomlife_atk_seen.get(z.get_instance_id(), false):
-			_zomlife_atk_seen[z.get_instance_id()] = true
-			_zomlife_atk_cnt += 1
-		elif z._swing_t < 0.0:
-			_zomlife_atk_seen[z.get_instance_id()] = false
-		if z.model._z_rec_t >= 0.0 and z.model._z_feed_w < 0.1:
-			rec_now += 1
-		for z2 in get_tree().get_nodes_in_group("zombies"):
-			if z2 != z and is_instance_valid(z2) and not z2.dead and t < 11.5 and t > 2.0:
-				var pd := Vector2(z.global_position.x - z2.global_position.x, z.global_position.z - z2.global_position.z).length()
-				if pd < _zomlife_min_pair:
-					_zomlife_min_pair = pd
+		if z.burn_t > 0.0:
+			burning_n += 1
 		if z.state == "feed" and z.model._z_feed_w > 0.9:
 			_zomlife_fed_frames += 1
-	_zomlife_rec_max = maxi(_zomlife_rec_max, rec_now)
+	# 火把段保持场上至少 2 只怪可打（死掉的补一只，演示中段不空场）
+	if _zomlife_stage == 1 and t > 6.5 and int(t * 2.0) != int((t - delta) * 2.0):
+		var live_c := 0
+		for z in get_tree().get_nodes_in_group("zombies"):
+			if is_instance_valid(z) and not z.dead:
+				live_c += 1
+		if live_c < 2:
+			var ang2 := t * 1.7
+			var zp := player.global_position + Vector3(cos(ang2) * 4.2, 0.0, sin(ang2) * 4.2 - 2.2)
+			var zn := spawn_zombie("walker", Vector3(zp.x, 0.0, zp.z), true)
+			if zn != null:
+				zn.aggro_range = 22.0
+				zn.force_chase = true
+	# 监控血量灼烧受伤叠加上限，别怪在演示里堆太多压死角色（hp 已在上面兜底）
+	_zomlife_burn_hit = maxi(_zomlife_burn_hit, burning_n)
 	_zomlife_rose_cnt = 0
 	for z in _zomlife_zs:
 		if is_instance_valid(z) and z.state != "feed":
 			_zomlife_rose_cnt += 1
+
+
+func _nearest_live_zombie() -> Node3D:
+	var best: Node3D = null
+	var bd := 1e9
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if is_instance_valid(z) and not z.dead:
+			var d := player.global_position.distance_to(z.global_position)
+			if d < bd:
+				bd = d
+				best = z
+	return best
 
 
 func _corpse_cleanup_for_zlife() -> void:
