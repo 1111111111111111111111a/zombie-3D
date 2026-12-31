@@ -5,6 +5,8 @@ extends Node3D
 const WORLD_SIZE := 96.0
 const CAM_OFFSET := Vector3(0.0, 9.8, 8.0)
 const CorpseScript := preload("res://scripts/corpse3d.gd")
+const BuildSysScript := preload("res://scripts/build_system3d.gd")
+const BuildPieceScript := preload("res://scripts/build_piece3d.gd")
 const CAM_LOOK_Y := 1.1
 # 移动时镜头滞后缓动（v0.14）：镜头目标点往速度反方向拖 CAM_LAG_TIME 秒·移速（跑满速约拖后 0.17m ≈ 镜头距离的 1.4%）
 # 觉得影响操作把它改成 false 就完全关闭
@@ -76,6 +78,12 @@ var sgdemo_close := false   # 左前上方近景看左手拉栓/抛壳细节（-
 var _sg_t := 0.0
 var slashrange_mode := false  # 柴刀去刀光与命中扇形范围验收（--slashrange）
 var mlock_mode := false       # 近战锁定最近的怪验收（--mlock，真实玩法按住开火路径）
+var build_sys: Node = null
+var builddemo_mode := false   # v0.56 建造系统正式俯视角演示（--builddemo）
+var buildtest_mode := false   # v0.56 建造系统无头测试（--build）
+var _bd_t := 0.0
+var _bd_done := {}
+var _bkey_prev := {}
 var survival_mode := false   # 搜刮+回血+背包制作闭环验收（--survival）
 var lootclose_mode := false
 var toolb_mode := false          # 方案 B 正式俯视角验收：新武器+耐久+UZI+LDoE 采集键+背包重做（--toolb）
@@ -194,6 +202,8 @@ func _ready() -> void:
 	toolclose_mode = "--toolclose" in OS.get_cmdline_user_args()
 	topwalk_mode = "--topwalk" in OS.get_cmdline_user_args()
 	zomlife_mode = "--zomlife" in OS.get_cmdline_user_args()
+	builddemo_mode = "--builddemo" in OS.get_cmdline_user_args()
+	buildtest_mode = "--build" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
 	_build_grass()
@@ -322,6 +332,18 @@ func _ready() -> void:
 		_zom_w.model.run_ratio = 0.40
 	_build_camera()
 	_build_hud()
+	build_sys = BuildSysScript.new()
+	build_sys.name = "BuildSystem"
+	add_child(build_sys)
+	build_sys.setup(player, cam, hud, self)
+	hud.build_costs = BuildPieceScript.STATS
+	if builddemo_mode:
+		build_sys.demo_control_build = true
+		player.demo_control = true
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+	if buildtest_mode:
+		call_deferred("_run_build_test")
 	if slashrange_mode:
 		_setup_slashrange()
 	if mlock_mode:
@@ -1998,7 +2020,43 @@ func _on_hud_action(action: String) -> void:
 		return
 	if action.begins_with("slot_"):
 		var sk := action.substr(5)
-		player.switch_weapon(sk)
+		if not hud.build_open:
+			player.switch_weapon(sk)
+		return
+	if action == "toggle_build":
+		if hud.bag_open:
+			hud.close_bag()
+		if build_sys != null:
+			build_sys.toggle_build()
+		hud.flash_button("toggle_build", 0.32)
+		return
+	if action == "door_toggle":
+		if build_sys != null:
+			build_sys.toggle_door_near(player.global_position)
+		return
+	if action.begins_with("build_mode:"):
+		if build_sys != null:
+			build_sys.set_mode(action.substr(11))
+		return
+	if action.begins_with("build_piece:"):
+		if build_sys != null:
+			build_sys.select_piece(action.substr(12))
+		return
+	if action == "build_rotate":
+		if build_sys != null:
+			build_sys.rotate_piece()
+		return
+	if action == "build_confirm":
+		if build_sys != null:
+			build_sys.confirm_current()
+		return
+	if action == "build_ground":
+		if build_sys != null and hud != null:
+			var wp: Vector3 = build_sys.screen_to_ground(hud.ground_tap)
+			if wp != Vector3.INF:
+				build_sys.set_preview_at(wp)
+				build_sys.manual_timer = 1.2
+				build_sys.confirm_current()
 		return
 	if action.begins_with("craft:"):
 		var rid := action.substr(6)
@@ -2250,14 +2308,16 @@ func _process(delta: float) -> void:
 		_run_toolb(delta)
 	if zomlife_mode and cam != null and player != null:
 		_run_zomlife(delta)
+	if builddemo_mode and cam != null and player != null:
+		_run_builddemo(delta)
 	if toolclose_mode and cam != null and player != null:
 		_run_toolclose_step(delta)
 	if hud != null and player != null and not showcase_mode:
-		hud.prompt = player.gather_prompt
+		hud.prompt = "" if hud.build_open else player.gather_prompt
 	if hud != null and player != null and not player.demo_control:
 		player.touch_move = hud.move_vec
-		player.touch_fire = hud.fire_held
-		player.ui_block_mouse = hud._mouse_ui or hud._joy_id == -2 or hud._fire_id == -2
+		player.touch_fire = hud.fire_held and not hud.build_open
+		player.ui_block_mouse = hud._mouse_ui or hud._joy_id == -2 or hud._fire_id == -2 or hud.build_open
 	if _survival_core_on and cam != null and player != null:
 		_update_survival(delta)
 	if cam != null and player != null:
@@ -2653,6 +2713,7 @@ func _setup_survival() -> void:
 		demo_mode or lootclose_mode or slashrange_mode or mlock_mode or mobgun_mode or sgdemo_mode
 		or mapdemo_mode or zomdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode
 		or gunpose_mode or topgun_mode or topwalk_mode or topdown_mode or toolclose_mode
+		or builddemo_mode or buildtest_mode
 	)
 	if not _survival_core_on:
 		return
@@ -2774,6 +2835,24 @@ func _open_loot_crate(c: Node3D) -> void:
 
 func _update_survival(delta: float) -> void:
 	player.ui_menu_open = hud.bag_open
+	if hud.bag_open and build_sys != null and build_sys.active:
+		build_sys.close_build()
+	# 建造系统快捷键：U 开关建造模式，F 开关附近门；建造模式下 Tab/Q 旋转边、1–5 选件、空格/Enter 确认
+	if not player.demo_control and build_sys != null:
+		if _bkey_just(KEY_U, "u"):
+			_on_hud_action("toggle_build")
+		if _bkey_just(KEY_F, "f"):
+			build_sys.toggle_door_near(player.global_position)
+			hud.flash_button("door_toggle", 0.28)
+		if build_sys.active and not hud.bag_open:
+			if _bkey_just(KEY_TAB, "tab") or _bkey_just(KEY_Q, "q"):
+				_on_hud_action("build_rotate")
+			if build_sys.mode == "build":
+				for bki in 5:
+					if _bkey_just(KEY_1 + bki, "bk" + str(bki)):
+						_on_hud_action("build_piece:" + String(BuildSysScript.PIECE_ORDER[bki]))
+			if _bkey_just(KEY_SPACE, "space") or _bkey_just(KEY_ENTER, "enter"):
+				_on_hud_action("build_confirm")
 	if hud.bag_open:
 		player.touch_fire = false
 		player.touch_move = Vector2.ZERO
@@ -2792,7 +2871,7 @@ func _update_survival(delta: float) -> void:
 	# 补给箱自动搜刮：距箱 2.15m 内停稳 → 蹲下翻找 1.3s 开盖；走动/离开/背包/治疗时停翻并回退进度
 	var near_c: Node3D = null
 	var best_d := 2.15
-	var can_search := player.hp > 0.0 and not hud.bag_open and not player.is_healing()
+	var can_search := player.hp > 0.0 and not hud.bag_open and not hud.build_open and not player.is_healing()
 	if can_search:
 		for cr in _crates:
 			if cr == null or not is_instance_valid(cr) or cr.looted:
@@ -3326,3 +3405,400 @@ func _run_toolclose_cam(_delta: float) -> void:
 		cam.look_at(wpos.lerp(c + Vector3(0.0, 1.12, -0.2), 0.30), Vector3.UP)
 	cam.h_offset = 0.0
 	cam.v_offset = 0.0
+
+
+# —————————————————— v0.56 建造系统：键盘辅助 / 正式俯视角演示 / 无头测试 ——————————————————
+
+func _bkey_just(code: int, tag: String) -> bool:
+	var now := Input.is_key_pressed(code)
+	var was := bool(_bkey_prev.get(tag, false))
+	_bkey_prev[tag] = now
+	return now and not was
+
+
+func _bd_once(id: int, cond: bool) -> bool:
+	if cond and not _bd_done.has(id):
+		_bd_done[id] = true
+		return true
+	return false
+
+
+func _bd_clear_area(center: Vector3, rad: float) -> void:
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if z != null and is_instance_valid(z):
+			z.dead = true
+			z.player = null
+			z.queue_free()
+	for r in get_tree().get_nodes_in_group("resources"):
+		if r != null and is_instance_valid(r):
+			var d := Vector2(r.global_position.x - center.x, r.global_position.z - center.z).length()
+			if d < rad:
+				var rb = r.get("_body")
+				if rb != null and is_instance_valid(rb):
+					rb.collision_layer = 0
+					for ch in rb.get_children():
+						if ch is CollisionShape3D:
+							(ch as CollisionShape3D).disabled = true
+				r.queue_free()
+	_trees.clear()
+	for cr in _crates.duplicate():
+		if cr != null and is_instance_valid(cr):
+			var dc := Vector2(cr.global_position.x - center.x, cr.global_position.z - center.z).length()
+			if dc < rad + 4.0:
+				_crates.erase(cr)
+				cr.queue_free()
+
+
+func _bd_most_damaged() -> Node:
+	var best: Node = null
+	var worst := 0.999
+	if build_sys == null:
+		return null
+	for k in build_sys.pieces.keys():
+		var p: Node = build_sys.pieces[k]
+		if p == null or not is_instance_valid(p) or p.destroyed or p.piece_kind == "floor":
+			continue
+		var r: float = p.hp / maxf(p.max_hp, 1.0)
+		if r < worst:
+			worst = r
+			best = p
+	return best
+
+
+func _bd_walk_to(target: Vector3) -> bool:
+	var p: Vector3 = player.global_position
+	var d := Vector3(target.x - p.x, 0.0, target.z - p.z)
+	player.demo_run = false
+	if d.length() < 0.12:
+		player.demo_move = Vector3.ZERO
+		return true
+	player.demo_move = d.normalized() * clampf(d.length() / 0.35, 0.30, 1.0)
+	return false
+
+
+func _bd_build(kind: String, pt: Vector3) -> void:
+	_on_hud_action("build_piece:" + kind)
+	build_sys.set_preview_at(pt)
+	_on_hud_action("build_confirm")
+
+
+func _run_builddemo(delta: float) -> void:
+	_bd_t += delta
+	var t := _bd_t
+	var base_c := Vector3(13.0, 0.0, 14.0)
+	if _bd_once(0, t >= 0.02):
+		_bd_clear_area(base_c, 16.0)
+		player.global_position = Vector3(13.0, 0.0, 14.4)
+		player.velocity = Vector3.ZERO
+		player.yaw = PI
+		player.rotation.y = PI
+		player.demo_move = Vector3.ZERO
+		player.add_item("wood", 260 - int(player.inv.get("wood", 0)))
+		player.add_item("stone", 90 - int(player.inv.get("stone", 0)))
+		player.add_item("parts", 45 - int(player.inv.get("parts", 0)))
+		player.add_item("cloth", 20 - int(player.inv.get("cloth", 0)))
+		player.model.equip_weapon("machete")
+		hud.title_alpha = 0.0
+
+	# 1) 打开建造模式（锤子图标圆钮 → 底部四模式面板出现）
+	if _bd_once(1, t >= 0.6):
+		_on_hud_action("toggle_build")
+		hud.show_toast("建造模式（LDoE 锤子四模式 × 明日之后网格吸附）")
+
+	# 2) 铺木地板：屋内 6 格 + 前院 1 格
+	var floors := [Vector3(11, 0, 13), Vector3(13, 0, 13), Vector3(15, 0, 13), Vector3(11, 0, 15), Vector3(13, 0, 15), Vector3(15, 0, 15), Vector3(15, 0, 17)]
+	for i in floors.size():
+		if _bd_once(100 + i, t >= 1.1 + float(i) * 0.42):
+			_bd_build("floor", floors[i])
+			if i + 1 < floors.size():
+				build_sys.set_preview_at(floors[i + 1])
+			elif i + 1 == floors.size():
+				build_sys.set_preview_at(Vector3(11, 0, 12))
+
+	# 3) 围木墙、装木门与窗墙、门口西侧布地刺陷阱
+	var builds := [
+		[4.4, "wall", Vector3(11, 0, 12)],
+		[4.85, "wall", Vector3(13, 0, 12)],
+		[5.3, "wall", Vector3(15, 0, 12)],
+		[5.75, "wall", Vector3(10, 0, 13)],
+		[6.2, "wall", Vector3(10, 0, 15)],
+		[6.65, "wall", Vector3(11, 0, 16)],
+		[7.1, "door", Vector3(13, 0, 16)],
+		[7.55, "wall", Vector3(15, 0, 16)],
+		[8.0, "wall", Vector3(16, 0, 13)],
+		[8.45, "window", Vector3(16, 0, 15)],
+		[8.95, "spike", Vector3(9, 0, 13)],
+		[9.45, "spike", Vector3(9, 0, 15)],
+	]
+	for i in builds.size():
+		if _bd_once(200 + i, t >= float(builds[i][0])):
+			_bd_build(String(builds[i][1]), builds[i][2])
+			if i + 1 < builds.size():
+				build_sys.set_preview_at(builds[i + 1][2])
+
+	# 幽灵重叠变红提示演示一下，再退回正常
+	if _bd_once(3, t >= 9.9):
+		_on_hud_action("build_piece:wall")
+		build_sys.set_preview_at(Vector3(11, 0, 12))
+
+	# 4) 开关门演示：切出建造模式 → 点「开门」→ 真人穿过门洞走出 → 走回屋内 → 关门
+	if _bd_once(4, t >= 10.6):
+		_on_hud_action("toggle_build")
+	if _bd_once(5, t >= 11.0):
+		_on_hud_action("door_toggle")
+		hud.flash_button("door_toggle", 0.4)
+	if t >= 11.4 and t < 12.9:
+		_bd_walk_to(Vector3(13.0, 0.0, 17.35))
+	elif t >= 12.9 and t < 13.1:
+		player.demo_move = Vector3.ZERO
+	if t >= 13.1 and t < 14.4:
+		_bd_walk_to(Vector3(13.0, 0.0, 14.35))
+	elif t >= 14.4 and t < 14.6:
+		player.demo_move = Vector3.ZERO
+	if _bd_once(6, t >= 14.5):
+		player.demo_move = Vector3.ZERO
+		_on_hud_action("door_toggle")
+		hud.flash_button("door_toggle", 0.4)
+		player.yaw = PI
+
+	# 5) 升级模式：北中木墙 → 石墙 → 铁墙，西侧木墙升石墙，木门升加固铁门
+	if _bd_once(7, t >= 15.0):
+		_on_hud_action("toggle_build")
+	if _bd_once(8, t >= 15.3):
+		_on_hud_action("build_mode:upgrade")
+	if _bd_once(9, t >= 16.0):
+		build_sys.set_preview_at(Vector3(13.0, 0.0, 12.0))
+	if _bd_once(10, t >= 16.5):
+		build_sys.set_preview_at(Vector3(13.0, 0.0, 12.0))
+		_on_hud_action("build_confirm")
+	if _bd_once(11, t >= 18.0):
+		build_sys.set_preview_at(Vector3(13.0, 0.0, 12.0))
+		_on_hud_action("build_confirm")
+	if _bd_once(12, t >= 19.2):
+		build_sys.set_preview_at(Vector3(10.0, 0.0, 13.0))
+		_on_hud_action("build_confirm")
+	if _bd_once(13, t >= 20.4):
+		build_sys.set_preview_at(Vector3(13.0, 0.0, 16.0))
+		_on_hud_action("build_confirm")
+
+	# 6) 丧尸冲家：西侧两只踩地刺减速掉血再啃西墙，南侧咬加固门与南墙，北侧冲撞者啃木墙
+	if _bd_once(14, t >= 21.6):
+		_on_hud_action("toggle_build")
+		player.yaw = PI
+		player.global_position = Vector3(13.0, 0.0, 14.2)
+		player.demo_move = Vector3.ZERO
+	if _bd_once(15, t >= 21.9):
+		var spawns := [
+			["walker", Vector3(7.5, 0, 13.0)],
+			["walker", Vector3(7.3, 0, 14.8)],
+			["walker", Vector3(13.4, 0, 18.2)],
+			["brute", Vector3(11.0, 0, 17.8)],
+		]
+		for s in spawns:
+			var z := spawn_zombie(String(s[0]), s[1], true)
+			if z != null:
+				z.aggro_range = 30.0
+	if t >= 22.2 and t < 26.0:
+		# 主角在屋内持柴刀戒备转向威胁方向（不出屋）
+		player.demo_move = Vector3.ZERO
+
+	# 7) 修理模式：修理被冲撞者啃掉的北东木墙（修理前先看一眼残血血条）
+	if _bd_once(16, t >= 26.2):
+		_on_hud_action("toggle_build")
+	if _bd_once(17, t >= 26.4):
+		_on_hud_action("build_mode:repair")
+	if _bd_once(18, t >= 26.7):
+		var dm: Node = _bd_most_damaged()
+		if dm != null:
+			build_sys.set_preview_at(dm.global_position)
+	if _bd_once(19, t >= 27.8):
+		var dm2: Node = _bd_most_damaged()
+		if dm2 != null:
+			build_sys.set_preview_at(dm2.global_position)
+		_on_hud_action("build_confirm")
+
+	# 8) 拆除模式：拆前院木地板返还 50% 材料
+	if _bd_once(20, t >= 28.8):
+		_on_hud_action("build_mode:demolish")
+	if _bd_once(21, t >= 29.0):
+		build_sys.set_preview_at(Vector3(15.0, 0.0, 17.0))
+	if _bd_once(22, t >= 30.0):
+		_on_hud_action("build_confirm")
+
+	# 9) 退出建造回到常规视角，看完好铁墙/石墙/铁门 + 门前尸群继续扑咬到片尾
+	if _bd_once(23, t >= 31.2):
+		_on_hud_action("toggle_build")
+		hud.show_toast("家园防线成型：铁墙 1800 HP · 石墙 800 HP · 铁门 700 HP")
+	if t >= 31.2 and t < 35.2:
+		player.demo_move = Vector3.ZERO
+
+
+# —————————————————— 无头自动化测试（-- --build --fixed-fps 30） ——————————————————
+
+func _run_build_test() -> void:
+	for i in 4:
+		await get_tree().physics_frame
+	var results: Array = []
+	var cnts := {"pass": 0, "fail": 0}
+	var check := func(name_s: String, ok: bool) -> void:
+		results.append("%s:%s" % [name_s, "OK" if ok else "FAIL"])
+		cnts["pass"] = int(cnts["pass"]) + (1 if ok else 0)
+		cnts["fail"] = int(cnts["fail"]) + (0 if ok else 1)
+	var bs: Node = build_sys
+	bs.demo_control_build = true
+	_bd_clear_area(Vector3(13.0, 0.0, 15.0), 24.0)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+	# 初始库存给定量便于精确核对扣料与返还
+	player.add_item("wood", 200 - int(player.inv.get("wood", 0)))
+	player.add_item("stone", 100 - int(player.inv.get("stone", 0)))
+	player.add_item("parts", 50 - int(player.inv.get("parts", 0)))
+	player.add_item("cloth", 30 - int(player.inv.get("cloth", 0)))
+
+	# 1) 打开建造模式：解锁移动只锁攻击
+	bs.open_build()
+	(check as Callable).call("open_ui", hud.build_open and player.build_mode and not player.ui_menu_open)
+	player.demo_control = false
+	player.global_position = Vector3(13.0, 0.0, 26.0)
+	player.velocity = Vector3.ZERO
+	var mx0: float = player.global_position.x
+	hud.move_vec = Vector2(0.7, 0.0)
+	for i in 25:
+		await get_tree().physics_frame
+	hud.move_vec = Vector2.ZERO
+	(check as Callable).call("move_in_build", player.global_position.x - mx0 > 0.4)
+
+	# 2) 木地板建造扣料 + 同格去重
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+	player.global_position = Vector3(13.0, 0.0, 15.2)
+	var w0 := int(player.inv.get("wood", 0))
+	var f_ok: bool = bs.do_build("floor", Vector3(13.0, 0.0, 15.0))
+	var w1 := int(player.inv.get("wood", 0))
+	var dup_ok: bool = bs.do_build("floor", Vector3(13.2, 0.0, 14.9))
+	(check as Callable).call("floor_cost6", f_ok and w1 == w0 - 6 and not dup_ok and int(player.inv.get("wood", 0)) == w1)
+
+	# 3) 触屏点击建造件卡与模式标签走真实 HUD 命中链路
+	hud.build_open = true
+	var hit_card: bool = hud._touch_down(-9, hud._build_card_rect(1).get_center())
+	(check as Callable).call("hud_card_select", hit_card and hud.build_piece == "wall" and bs.cur_piece == "wall")
+
+	# 4) 材料不足拒绝且不扣料
+	player.add_item("wood", 3 - int(player.inv.get("wood", 0)))
+	var poor_ok: bool = bs.do_build("wall", Vector3(11.0, 0.0, 12.0))
+	(check as Callable).call("no_mat_reject", not poor_ok and int(player.inv.get("wood", 0)) == 3 and not bs.pieces.has("e:h:5,12"))
+	player.add_item("wood", 200 - int(player.inv.get("wood", 0)))
+
+	# 5) 搭 1×1 封闭小屋（北墙、西墙、东窗墙、南木门）
+	bs.select_piece("wall")
+	var b_n: bool = bs.do_build("wall", Vector3(13.0, 0.0, 14.0))
+	var b_w: bool = bs.do_build("wall", Vector3(12.0, 0.0, 15.0))
+	var b_e: bool = bs.do_build("window", Vector3(14.0, 0.0, 15.0))
+	var b_d: bool = bs.do_build("door", Vector3(13.0, 0.0, 16.0))
+	(check as Callable).call("cabin_built", b_n and b_w and b_e and b_d and bs.pieces.size() == 5)
+	var door_p: Node = bs.pieces.get("e:h:6,8", null)
+	(check as Callable).call("door_found", door_p != null)
+
+	# 6) 关门挡人：非演示输入往南推 1.5s 过不去
+	player.demo_control = false
+	player.global_position = Vector3(13.0, 0.0, 14.7)
+	player.velocity = Vector3.ZERO
+	hud.move_vec = Vector2(0.0, 0.75)
+	for i in 45:
+		await get_tree().physics_frame
+	hud.move_vec = Vector2.ZERO
+	(check as Callable).call("closed_door_blocks", player.global_position.z > 15.30 and player.global_position.z < 15.78)
+
+	# 7) 点屏幕「开门」圆钮开门 → 穿门而出
+	var hit_dbtn: bool = hud._touch_down(-9, hud._door_btn_c())
+	await get_tree().physics_frame
+	for i in 12:
+		await get_tree().physics_frame
+	(check as Callable).call("door_open_btn", hit_dbtn and door_p != null and door_p.is_open)
+	player.global_position = Vector3(13.0, 0.0, 14.8)
+	player.velocity = Vector3.ZERO
+	hud.move_vec = Vector2(0.0, 0.75)
+	for i in 60:
+		await get_tree().physics_frame
+	hud.move_vec = Vector2.ZERO
+	(check as Callable).call("walk_through_open", player.global_position.z > 16.8)
+
+	# 8) 关门回屋再测关上后仍挡人
+	player.global_position = Vector3(13.0, 0.0, 14.8)
+	player.velocity = Vector3.ZERO
+	bs.toggle_door_near(player.global_position)
+	for i in 40:
+		await get_tree().physics_frame
+	(check as Callable).call("door_closed_again", door_p != null and not door_p.is_open)
+	hud.move_vec = Vector2(0.0, 0.75)
+	for i in 40:
+		await get_tree().physics_frame
+	hud.move_vec = Vector2.ZERO
+	(check as Callable).call("reclosed_blocks", player.global_position.z > 15.30 and player.global_position.z < 15.78)
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+
+	# 9) 丧尸贴门挠门不掉玩家血（玩家就站门内侧 1.2m 处）
+	player.global_position = Vector3(13.0, 0.0, 15.3)
+	player.velocity = Vector3.ZERO
+	var zd: Node = spawn_zombie("walker", Vector3(13.0, 0.0, 17.5), true)
+	zd.aggro_range = 30.0
+	var door_hp0: float = door_p.hp if door_p != null else 0.0
+	for i in 220:
+		await get_tree().physics_frame
+	var door_dmg_ok: bool = door_p != null and door_p.hp < door_hp0 - 20.0 and int(bs.stats()["wall_dmg_events"]) >= 2
+	(check as Callable).call("zombie_gnaws_door", door_dmg_ok and player.hp >= 99.5)
+	if is_instance_valid(zd):
+		zd.queue_free()
+	await get_tree().physics_frame
+
+	# 10) 地刺陷阱：丧尸贴西墙站在地刺上被扎掉血 + 减速 + 耗耐久
+	var sp_ok: bool = bs.do_build("spike", Vector3(11.0, 0.0, 15.0))
+	var sp_p: Node = bs.pieces.get("s:5,7", null)
+	var zs: Node = spawn_zombie("walker", Vector3(11.0, 0.0, 15.0), true)
+	zs.aggro_range = 30.0
+	var sp_hp0: float = sp_p.hp if sp_p != null else 0.0
+	var zs_hp0: float = zs.hp
+	var slow_seen := false
+	for i in 110:
+		await get_tree().physics_frame
+		if is_instance_valid(zs) and zs.spike_slow_t > 0.0:
+			slow_seen = true
+	var sp_lost: float = (zs_hp0 - zs.hp) if is_instance_valid(zs) else 999.0
+	(check as Callable).call("spike_damage_slow", sp_ok and sp_lost >= 30.0 and slow_seen and sp_p != null and sp_p.hp < sp_hp0)
+	if is_instance_valid(zs):
+		zs.queue_free()
+	await get_tree().physics_frame
+
+	# 11) 升级链：木墙→石墙(HP 800)→铁墙(HP 1800)→满级拒升；门升加固铁门(HP 700)
+	var wn: Node = bs.pieces.get("e:h:6,7", null)
+	var st0 := int(player.inv.get("stone", 0))
+	var up1: bool = bs.do_upgrade(wn) if wn != null else false
+	var st1 := int(player.inv.get("stone", 0))
+	var up2: bool = bs.do_upgrade(wn) if wn != null else false
+	var up3: bool = bs.do_upgrade(wn) if wn != null else false
+	(check as Callable).call("upgrade_chain", up1 and up2 and not up3 and wn != null and wn.tier == 3 and wn.max_hp == 1800.0 and st0 - st1 == 10)
+	# 12) 修理：受损门回满、满血拒修（在门升阶回满之前测）
+	var w_before_rep := int(player.inv.get("wood", 0))
+	var rep_ok: bool = bs.do_repair(door_p) if door_p != null else false
+	var rep_again: bool = bs.do_repair(door_p) if door_p != null else false
+	(check as Callable).call("repair", rep_ok and not rep_again and door_p != null and door_p.hp == door_p.max_hp and int(player.inv.get("wood", 0)) == w_before_rep - 2)
+
+	var up_d: bool = bs.do_upgrade(door_p) if door_p != null else false
+	(check as Callable).call("door_upgrade", up_d and door_p != null and door_p.tier == 2 and door_p.max_hp == 700.0)
+
+	# 13) 拆除返还 50%：窗墙基础木×7 → 还木×3
+	var cnt_before: int = bs.pieces.size()
+	var win_p: Node = bs.pieces.get("e:v:7,7", null)
+	var wb_before := int(player.inv.get("wood", 0))
+	var dem_ok: bool = bs.do_demolish(win_p) if win_p != null else false
+	(check as Callable).call("demolish_refund", dem_ok and win_p != null and win_p.is_queued_for_deletion() and bs.pieces.size() == cnt_before - 1 and int(player.inv.get("wood", 0)) == wb_before + 3)
+
+	# 14) 退出建造恢复攻击权限
+	bs.close_build()
+	(check as Callable).call("close_restore", not hud.build_open and not player.build_mode)
+
+	bs.close_build()
+	print("BUILD_RESULT pass=%d fail=%d spike_lost=%.0f stats=%s items=%s" % [int(cnts["pass"]), int(cnts["fail"]), sp_lost, JSON.stringify(bs.stats()), ",".join(results)])
+	get_tree().quit(0 if int(cnts["fail"]) == 0 else 1)

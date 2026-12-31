@@ -113,6 +113,7 @@ var heal_kind := ""
 var heal_t := 0.0
 var heal_dur := 1.5
 var ui_menu_open := false
+var build_mode := false       # 建造模式：不锁移动/摇杆，只抑制普通攻击、切枪、换弹和踢击
 
 # 演示机器人接管
 var demo_control := false
@@ -196,15 +197,15 @@ func _physics_process(delta: float) -> void:
 
 				# 快捷栏快捷键 1–9、0 对应两行共 10 格；R 换弹（背包面板打开时锁定不切）
 		var key_list := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_0]
-		if not ui_menu_open:
+		if not ui_menu_open and not build_mode:
 			for ki in key_list.size():
 				if _key_just(int(key_list[ki])):
 					switch_weapon(TOOLBAR_KINDS[ki])
-		if _key_just(KEY_R) and not ui_menu_open:
+		if _key_just(KEY_R) and not ui_menu_open and not build_mode:
 			request_reload()
 
 		var gun_mode := model != null and model.is_gun_equipped()
-		var _in_lock := ui_menu_open or is_healing()
+		var _in_lock := ui_menu_open or is_healing() or build_mode
 		var mouse_l := Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) and not ui_block_mouse and not _in_lock
 		if gun_mode:
 			# 持枪状态：左键/空格/触屏开火键射击，右键或瞄准切换键举枪瞄准

@@ -50,6 +50,11 @@ var _bar_mat: ShaderMaterial
 var _rng := RandomNumberGenerator.new()
 
 
+var spike_slow_t := 0.0
+var _wall_target: Node = null
+var _wall_swing := false
+
+
 func setup(k: String, pos: Vector3, player_ref: Node3D) -> void:
 	kind = k
 	player = player_ref
@@ -138,6 +143,7 @@ func _physics_process(delta: float) -> void:
 		return
 
 	_atk_cd = maxf(0.0, _atk_cd - delta)
+	spike_slow_t = maxf(0.0, spike_slow_t - delta)
 
 	# v0.53 蹲地吃尸体（LDoE 口径：吃东西分神，玩家靠近约 3.8m / 蹲伏 2.6m 内或被打才惊动它起身追击）
 	if state == "feed":
@@ -202,14 +208,22 @@ func _physics_process(delta: float) -> void:
 
 	if _swing_t >= 0.0:
 		_swing_t -= delta
-		_face_dir(to_p, delta, 20.0)
+		var wblk: Node = _wall_target if (_wall_swing and _wall_target != null and is_instance_valid(_wall_target) and not _wall_target.destroyed) else _wall_between_player()
+		if wblk != null:
+			_face_dir(wblk.get_closest_point(global_position) - global_position, delta, 20.0)
+		else:
+			_face_dir(to_p, delta, 20.0)
 		if not _swing_hit and _swing_t <= ATK_DUR - ATK_HIT_AT:
 			_swing_hit = true
-			if dist <= attack_range + 0.6:
+			if wblk != null and Vector2(wblk.get_closest_point(global_position).x - global_position.x, wblk.get_closest_point(global_position).z - global_position.z).length() <= attack_range + 1.25:
+				wblk.take_damage(32.0 if kind == "brute" else 18.0, global_position, self)
+			elif wblk == null and dist <= attack_range + 0.6:
 				player.take_damage(dmg)
 		if _swing_t < 0.0:
 			_swing_t = -1.0
 			_atk_cd = ATK_CD
+			_wall_swing = false
+			_wall_target = null
 	else:
 		if state == "idle":
 			# 玩家蹲着潜行时察觉半径打折（站立被追到一半不会因为蹲下就脱战）
@@ -223,31 +237,59 @@ func _physics_process(delta: float) -> void:
 		if state == "chase":
 			if dist > aggro_range * 1.9 and not force_chase:
 				state = "idle"
-			elif dist <= attack_range:
-				# 到攻击距离就站住（冷却没好也不往玩家身上叠）
-				_face_dir(to_p, delta, 16.0)
-				if _atk_cd <= 0.0:
-					_swing_t = ATK_DUR
-					_swing_hit = false
-					model.play_attack(ATK_DUR)
-					_face_dir(to_p, delta, 30.0)
 			else:
-				mv = to_p.normalized()
-				_face_dir(to_p, delta, 10.0)
+				# 有墙/关着的门挡在通往玩家的路径前 → 优先拆墙（已开着的门不算，直接走门洞）
+				var blk: Node = _wall_between_player(1.15 if dist <= attack_range else 0.85 * scale_f + 0.22)
+				if blk != null:
+					mv = Vector3.ZERO
+					_face_dir(blk.get_closest_point(global_position) - global_position, delta, 14.0)
+					if _atk_cd <= 0.0 and _swing_t < 0.0:
+						_swing_t = ATK_DUR
+						_swing_hit = false
+						_wall_swing = true
+						_wall_target = blk
+						model.play_attack(ATK_DUR)
+				elif dist <= attack_range:
+					# 到攻击距离就站住（冷却没好也不往玩家身上叠）
+					_face_dir(to_p, delta, 16.0)
+					if _atk_cd <= 0.0:
+						_swing_t = ATK_DUR
+						_swing_hit = false
+						model.play_attack(ATK_DUR)
+						_face_dir(to_p, delta, 30.0)
+				else:
+					mv = to_p.normalized()
+					_face_dir(to_p, delta, 10.0)
 
 	var want_run := 1.0 if mv.length() > 0.1 else 0.0
 	model.run_ratio = move_toward(model.run_ratio, want_run, delta * 5.0)
 	# v0.22 追击权重：闲逛拖步走（0）↔ 追人前扑（1）——只在真正追人且还在移动时为 1
 	model.chase_target = 1.0 if (state == "chase" and mv.length() > 0.1) else 0.0
 	model.ground_speed = Vector2(velocity.x, velocity.z).length()
-	velocity.x = mv.x * speed + _knock.x
-	velocity.z = mv.z * speed + _knock.z
+	var eff_sp := speed * (0.55 if spike_slow_t > 0.0 else 1.0)
+	velocity.x = mv.x * eff_sp + _knock.x
+	velocity.z = mv.z * eff_sp + _knock.z
 	velocity.y = 0.0
 	_knock = _knock.move_toward(Vector3.ZERO, 16.0 * delta)
 	move_and_slide()
 	global_position.y = 0.0
 	rotation.y = yaw
 	facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
+
+
+func _wall_between_player(radius: float = -1.0) -> Node:
+	# 只有场景里存在建造件时才查询；无建造件时立即返回 null，完全不影响既有战斗行为
+	var bs := get_tree().get_first_node_in_group("build_system")
+	if bs == null or bs.pieces.is_empty() or player == null:
+		return null
+	var to_p: Vector3 = player.global_position - global_position
+	to_p.y = 0.0
+	if to_p.length() < 0.01:
+		return null
+	var r := radius
+	if r < 0.0:
+		r = minf(attack_range * 0.85, 1.35)
+	return bs.find_blocking_wall(global_position, to_p.normalized(), r)
 
 
 func start_feeding(target: Node3D, face_yaw: float, anchor_pos: Vector3, ph_off: float = 0.0) -> void:

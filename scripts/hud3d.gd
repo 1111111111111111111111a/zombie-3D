@@ -44,6 +44,22 @@ const BAG_ITEM_ORDER := ["bandage", "food", "cloth", "parts", "wood", "stone"]
 var _sb_slot_idle: StyleBoxFlat
 var _sb_slot_act: StyleBoxFlat
 
+# —— 建造系统 UI（v0.56，对标 LDoE 锤子四模式 + 明日之后网格蓝图）——
+var build_open := false
+var build_mode := "build"
+var build_piece := "wall"
+var build_target_sub := ""
+var build_cost_hint := ""
+var door_prompt := ""
+var ground_tap := Vector2.ZERO
+var mouse_canvas_pos := Vector2(-100, -100)
+var mouse_has_pos := false
+var build_costs: Dictionary = {}
+const BUILD_PIECE_KEYS := ["floor", "wall", "door", "window", "spike"]
+const BUILD_MODE_KEYS := ["build", "upgrade", "repair", "demolish"]
+const BUILD_PIECE_NAMES := {"floor": "木地板", "wall": "木墙", "door": "木门墙", "window": "窗墙", "spike": "地刺"}
+const BUILD_MODE_NAMES := {"build": "建造", "upgrade": "升级", "repair": "修理", "demolish": "拆除"}
+
 var canvas: Control
 var _bg: StyleBoxFlat
 var _bar_bg: StyleBoxFlat
@@ -174,9 +190,35 @@ func _slot_rect(i: int) -> Rect2:
 func _to_canvas_pos(screen_pos: Vector2) -> Vector2:
 	return canvas.get_global_transform_with_canvas().affine_inverse() * screen_pos
 
+func _build_btn_c() -> Vector2:
+	return Vector2(_w - 434.0, _h - 250.0)
+
+func _door_btn_c() -> Vector2:
+	return Vector2(_w - 434.0, _h - 334.0)
+
+func _rotate_c() -> Vector2:
+	return Vector2(292.0, _h - 194.0)
+
+func _build_tab_rect(i: int) -> Rect2:
+	return Rect2(378.0 + float(i) * 118.0, _h - 190.0, 110.0, 38.0)
+
+func _build_card_rect(i: int) -> Rect2:
+	return Rect2(334.0 + float(i) * 112.0, _h - 142.0, 104.0, 128.0)
+
+func _build_close_rect() -> Rect2:
+	return Rect2(328.0, _h - 190.0, 42.0, 38.0)
+
 func _touch_down(idx: int, pos: Vector2) -> bool:
 	if bag_open:
 		return _bag_click(pos)
+	if pos.distance_to(_build_btn_c()) <= 40.0:
+		trigger_ui("toggle_build")
+		return true
+	if door_prompt != "" and pos.distance_to(_door_btn_c()) <= 40.0:
+		trigger_ui("door_toggle")
+		return true
+	if build_open:
+		return _build_click(idx, pos)
 	if pos.distance_to(_bandage_c()) <= 42.0:
 		flash_button("bandage", 0.22)
 		trigger_ui("bandage")
@@ -211,6 +253,41 @@ func _touch_down(idx: int, pos: Vector2) -> bool:
 		_update_joy_vec(pos)
 		return true
 	return false
+
+func _build_click(idx: int, pos: Vector2) -> bool:
+	if _build_close_rect().has_point(pos):
+		trigger_ui("toggle_build")
+		return true
+	for mi in 4:
+		if _build_tab_rect(mi).has_point(pos):
+			trigger_ui("build_mode:" + String(BUILD_MODE_KEYS[mi]))
+			return true
+	if build_mode == "build":
+		for pi in 5:
+			if _build_card_rect(pi).has_point(pos):
+				trigger_ui("build_piece:" + String(BUILD_PIECE_KEYS[pi]))
+				return true
+		if pos.distance_to(_rotate_c()) <= 34.0:
+			trigger_ui("build_rotate")
+			return true
+	if pos.distance_to(_fire_c()) <= 78.0:
+		trigger_ui("build_confirm")
+		return true
+	if pos.distance_to(_bandage_c()) <= 42.0:
+		trigger_ui("bandage")
+		return true
+	if pos.distance_to(_crouch_c()) <= 38.0:
+		trigger_ui("crouch")
+		return true
+	if pos.distance_to(_joy_c()) <= 135.0 or (pos.x < 250.0 and pos.y > _h - 250.0):
+		_joy_id = idx
+		_update_joy_vec(pos)
+		return true
+	# 点空白地面：在点击处直接放置/选中执行
+	ground_tap = pos
+	trigger_ui("build_ground")
+	return true
+
 
 func _touch_up(idx: int) -> void:
 	if _joy_id == idx:
@@ -247,6 +324,11 @@ func _input(event: InputEvent) -> void:
 		if event.index == _joy_id:
 			_update_joy_vec(_to_canvas_pos(event.position))
 			get_viewport().set_input_as_handled()
+	elif event is InputEventMouseMotion:
+		mouse_canvas_pos = _to_canvas_pos(event.position)
+		mouse_has_pos = true
+		if _joy_id == -2 and not build_open:
+			_update_joy_vec(mouse_canvas_pos)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		var mp := _to_canvas_pos(event.position)
 		if event.pressed:
@@ -354,9 +436,12 @@ func _on_draw() -> void:
 	if touch_ui:
 		_draw_touch_ui(c)
 		_draw_survival_buttons(c)
+		_draw_build_buttons(c)
 	if bag_open:
 		_draw_bag_panel(c)
-	c.draw_string(font, Vector2(338.0, _h - 2.0), "键盘：WASD 移动  1–9/0 切武器  R 换弹  右键瞄准  空格开火  C 蹲  B 背包  G 绷带", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.94, 0.93, 0.88, 0.46))
+	if build_open:
+		_draw_build_bar(c)
+	c.draw_string(font, Vector2(338.0, _h - 2.0), "键盘：WASD 移动  1–9/0 切武器  R 换弹  U 建造  F 开关门  空格攻击/建造确认  C 蹲  B 背包  G 绷带", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.94, 0.93, 0.88, 0.46))
 
 	# —— 开场标题 ——
 	if title_alpha > 0.002:
@@ -458,14 +543,16 @@ func _draw_touch_ui(c: Control) -> void:
 		var klbl := str(i + 1) if i < 9 else "0"
 		c.draw_string(font, Vector2(r.position.x + 6.0, r.position.y + 15.0), klbl, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 1.0, 1.0, 0.42))
 
-	# 3) 右下主键：LDoE 口径（靠近可采目标→当前工具图标+动作标签+键下耐久条；走开→普通攻击键）
+	# 3) 右下主键：LDoE 口径（建造模式下变绿底「放置/确认」，靠近可采目标换工具图标，走开变回普通攻击）
 	var fc := _fire_c()
 	var fl_on := _flash.has("fire")
 	var gi := {}
 	if player != null and player.has_method("gather_button_info"):
 		gi = player.gather_button_info()
 	var gather_active: bool = bool(gi.get("active", false)) and not is_gun
-	if not is_gun:
+	if build_open:
+		_draw_build_main_btn(c, fc)
+	elif not is_gun:
 		var gcol := Color(0.12, 0.30, 0.12, 0.64) if gather_active else Color(0.08, 0.09, 0.08, 0.58)
 		c.draw_circle(fc, 66.0, gcol)
 		c.draw_arc(fc, 66.0, 0.0, TAU, 48, Color(0.55, 1.0, 0.45, 0.9) if gather_active else Color(0.96, 0.76, 0.34, 0.55), 3.0 if gather_active else 2.5, true)
@@ -519,8 +606,8 @@ func _draw_touch_ui(c: Control) -> void:
 		if ratio > 0.01:
 			c.draw_rect(Rect2(fc.x - bw * 0.5, fc.y + 48.0, bw * clampf(ratio, 0.0, 1.0), 6.0), Color(1.0, 0.78, 0.32) if (reloading or bolting) else Color(0.92, 0.70, 0.30))
 
-	# 4) 换弹圆键（仅枪械；UZI 也可换弹）
-	if is_gun:
+	# 4) 换弹圆键（仅枪械；建造模式下隐藏不挡面板）
+	if is_gun and not build_open:
 		var rc := _reload_c()
 		var is_rl := bool(info.get("reloading", false))
 		var mag_full := int(info.get("mag", 0)) >= int(info.get("mag_max", 1))
@@ -707,6 +794,8 @@ func _bag_craft_btn_rect(i: int) -> Rect2:
 
 
 func open_bag() -> void:
+	if build_open:
+		trigger_ui("toggle_build")
 	bag_open = true
 	bag_tab = 0
 	move_vec = Vector2.ZERO
@@ -972,3 +1061,208 @@ func _draw_bag_panel(c: Control) -> void:
 		_draw_outlined(c, Vector2(br2.position.x, br2.position.y + 24.0), "保养" if bool(rec.get("repair_current", false)) else "制作", 18, Color(0.88, 1.0, 0.90) if can_c else Color(0.58, 0.58, 0.56), HORIZONTAL_ALIGNMENT_CENTER, br2.size.x, 4)
 		if _flash.has("craft_" + rid):
 			c.draw_rect(rr.grow(2.0), Color(0.45, 1.0, 0.55, 0.35), false, 3.0)
+
+
+# ———————————————— 建造系统绘制（v0.56） ————————————————
+func _b_cost(k: String) -> Dictionary:
+	if build_costs.has(k):
+		var s: Dictionary = build_costs[k]
+		return s.get("cost", {})
+	return {"floor": {"wood": 6}, "wall": {"wood": 8}, "door": {"wood": 8, "parts": 1}, "window": {"wood": 7, "cloth": 1}, "spike": {"wood": 6, "stone": 2}}.get(k, {})
+
+
+func _b_cost_str(cost: Dictionary) -> String:
+	var parts: Array = []
+	for ck in ["wood", "stone", "cloth", "parts"]:
+		if cost.has(ck) and int(cost[ck]) > 0:
+			var short: String = String({"wood": "木", "stone": "石", "cloth": "布", "parts": "件"}.get(ck, ck))
+			parts.append("%s×%d" % [String(short), int(cost[ck])])
+	return " ".join(parts)
+
+
+func _b_afford(cost: Dictionary) -> bool:
+	for ck in cost.keys():
+		if int(inv_counts.get(ck, 0)) < int(cost[ck]):
+			return false
+	return true
+
+
+func _draw_hammer(c: Control, p: Vector2, sc: float = 1.0) -> void:
+	# 斜柄锤子图标
+	var a := Vector2(-10, 11) * sc
+	var b := Vector2(8, -7) * sc
+	c.draw_line(p + a, p + b, Color(0.62, 0.44, 0.24), 4.5 * sc)
+	var r := Rect2(p.x + b.x - 11.0 * sc, p.y + b.y - 5.0 * sc, 22.0 * sc, 10.0 * sc)
+	c.draw_rect(r, Color(0.76, 0.80, 0.84))
+	c.draw_rect(Rect2(r.position, Vector2(r.size.x, 3.0 * sc)), Color(0.90, 0.93, 0.96))
+
+
+func _draw_build_main_btn(c: Control, fc: Vector2) -> void:
+	var demol := build_mode == "demolish"
+	var bgc := Color(0.36, 0.11, 0.10, 0.88) if demol else Color(0.11, 0.33, 0.15, 0.88)
+	var bdc := Color(1.0, 0.45, 0.38, 0.95) if demol else Color(0.48, 1.0, 0.58, 0.95)
+	c.draw_circle(fc, 66.0, bgc)
+	c.draw_arc(fc, 66.0, 0.0, TAU, 48, bdc, 3.5, true)
+	if _flash.has("build_confirm"):
+		c.draw_arc(fc, 72.0, 0.0, TAU, 48, Color(0.65, 1.0, 0.70, 0.9), 4.5, true)
+	var lbl: String = String({"build": "放置", "upgrade": "升级", "repair": "修理", "demolish": "拆除"}.get(build_mode, "放置"))
+	_draw_hammer(c, fc + Vector2(0.0, -25.0), 1.05)
+	_draw_outlined(c, Vector2(fc.x - 45.0, fc.y + 26.0), String(lbl), 25, Color(0.92, 1.0, 0.90) if not demol else Color(1.0, 0.88, 0.84), HORIZONTAL_ALIGNMENT_CENTER, 90.0, 5)
+	c.draw_string(font, Vector2(fc.x - 66.0, fc.y + 90.0), "点地面直接确认", HORIZONTAL_ALIGNMENT_CENTER, 132.0, 12, Color(0.88, 0.98, 0.88, 0.92))
+
+
+func _draw_build_buttons(c: Control) -> void:
+	# 建造入口圆钮（靠近背包/绷带区域上方空白处）
+	var bp := _build_btn_c()
+	_draw_round_btn(c, bp, 34.0, "", "", bp, build_open, false, false)
+	_draw_hammer(c, bp + Vector2(0.0, -10.0), 0.85)
+	_draw_outlined(c, Vector2(bp.x - 40.0, bp.y + 28.0), "建造", 14, Color(1.0, 0.90, 0.56) if build_open else Color(0.95, 0.92, 0.84), HORIZONTAL_ALIGNMENT_CENTER, 80.0, 4)
+	if _flash.has("toggle_build"):
+		c.draw_arc(bp, 40.0, 0.0, TAU, 40, Color(1.0, 0.88, 0.40, 0.9), 3.5, true)
+	# 靠近门时的开关门圆钮（建造内外都能用）
+	if door_prompt != "":
+		var dp := _door_btn_c()
+		c.draw_circle(dp, 33.0, Color(0.10, 0.28, 0.16, 0.86))
+		c.draw_arc(dp, 33.0, 0.0, TAU, 40, Color(0.50, 0.96, 0.58, 0.9), 2.5, true)
+		_draw_outlined(c, Vector2(dp.x - 32.0, dp.y + 7.0), door_prompt, 17, Color(0.86, 1.0, 0.86), HORIZONTAL_ALIGNMENT_CENTER, 64.0, 4)
+		_draw_outlined(c, Vector2(dp.x + 24.0, dp.y - 20.0), "F", 12, Color(0.85, 1.0, 0.85), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+		if _flash.has("door_toggle"):
+			c.draw_arc(dp, 38.0, 0.0, TAU, 40, Color(0.55, 1.0, 0.62, 0.9), 3.5, true)
+
+
+func _draw_build_bar(c: Control) -> void:
+	# 底部建造面板：半透明深底遮住武器栏，上行 4 模式标签，下行 5 建造件卡
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(0.05, 0.06, 0.055, 0.86)
+	bg.border_color = Color(0.90, 0.82, 0.60, 0.28)
+	bg.set_border_width_all(1)
+	bg.set_corner_radius_all(10)
+	c.draw_style_box(bg, Rect2(318.0, _h - 198.0, 574.0, 190.0))
+
+	# 面板上方：目标/当前构件状态提示条
+	var ip := Rect2(328.0, _h - 228.0, 558.0, 24.0)
+	c.draw_rect(ip, Color(0.04, 0.06, 0.06, 0.76))
+	c.draw_rect(Rect2(ip.position, Vector2(4.0, ip.size.y)), Color(0.45, 0.92, 1.0) if build_mode != "build" else Color(0.55, 1.0, 0.60))
+	var info_line := ""
+	if build_mode == "build":
+		var desc: String = String({
+			"floor": "木地板：铺地基（HP 不挡怪，可与地刺叠放）",
+			"wall": "木墙：HP 300，围家挡丧尸，可升级石墙→铁墙",
+			"door": "木门墙：HP 260，门洞 1.4m，F / 门按钮开关门",
+			"window": "窗墙：HP 280，带十字窗格实心挡怪",
+			"spike": "地刺陷阱：踩中减速 45% + 每 1.2s 受 18 伤",
+		}.get(build_piece, "木墙"))
+		info_line = desc if build_target_sub == "" else build_target_sub
+	else:
+		info_line = build_target_sub
+	_draw_outlined(c, Vector2(ip.position.x + 12.0, ip.position.y + 17.0), info_line, 14, Color(0.92, 0.98, 0.90), HORIZONTAL_ALIGNMENT_LEFT, ip.size.x - 16.0, 3)
+
+	# 退出建造按钮
+	var xr := _build_close_rect()
+	c.draw_style_box(_sb_btn_dim, xr)
+	_draw_outlined(c, Vector2(xr.position.x, xr.position.y + 25.0), "退出", 14, Color(0.92, 0.90, 0.84), HORIZONTAL_ALIGNMENT_CENTER, xr.size.x, 3)
+
+	# 4 模式标签
+	for mi in 4:
+		var mk: String = BUILD_MODE_KEYS[mi]
+		var r := _build_tab_rect(mi)
+		var act := build_mode == mk
+		if act and mk == "demolish":
+			var rsb := StyleBoxFlat.new()
+			rsb.bg_color = Color(0.40, 0.13, 0.10, 0.96)
+			rsb.border_color = Color(1.0, 0.48, 0.38, 0.95)
+			rsb.set_border_width_all(2)
+			rsb.set_corner_radius_all(6)
+			c.draw_style_box(rsb, r)
+		else:
+			c.draw_style_box(_sb_btn_ok if act else _sb_slot_idle, r)
+		_draw_outlined(c, Vector2(r.position.x, r.position.y + 25.0), String(BUILD_MODE_NAMES[mk]), 16, Color(1.0, 0.95, 0.80) if act else Color(0.84, 0.84, 0.80), HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 3)
+		if _flash.has("build_mode:" + mk):
+			c.draw_rect(r.grow(2.0), Color(1.0, 0.88, 0.4, 0.5), false, 3.0)
+
+	if build_mode == "build":
+		# 旋转钮（在面板外左侧空白处）
+		var rc := _rotate_c()
+		c.draw_circle(rc, 26.0, Color(0.08, 0.12, 0.14, 0.88))
+		c.draw_arc(rc, 26.0, 0.0, TAU, 32, Color(0.62, 0.88, 1.0, 0.85), 2.0, true)
+		c.draw_arc(rc + Vector2(0.0, -3.0), 11.0, -0.4, PI * 1.15, 24, Color(0.80, 0.95, 1.0), 2.5, true)
+		c.draw_colored_polygon(PackedVector2Array([rc + Vector2(-14.0, -2.0), rc + Vector2(-7.0, -12.0), rc + Vector2(-2.0, -1.0)]), Color(0.80, 0.95, 1.0))
+		_draw_outlined(c, Vector2(rc.x - 30.0, rc.y - 31.0), "旋转", 12, Color(0.86, 0.96, 1.0), HORIZONTAL_ALIGNMENT_CENTER, 60.0, 3)
+		if _flash.has("build_rotate"):
+			c.draw_arc(rc, 30.0, 0.0, TAU, 32, Color(0.65, 0.95, 1.0, 0.9), 3.0, true)
+		for pi in 5:
+			var pk: String = BUILD_PIECE_KEYS[pi]
+			var r2 := _build_card_rect(pi)
+			var act2 := build_piece == pk
+			c.draw_style_box(_sb_slot_act if act2 else _sb_slot_idle, r2)
+			_draw_outlined(c, Vector2(r2.position.x, r2.position.y + 23.0), String(BUILD_PIECE_NAMES[pk]), 15, Color(1.0, 0.92, 0.64) if act2 else Color(0.92, 0.89, 0.82), HORIZONTAL_ALIGNMENT_CENTER, r2.size.x, 3)
+			_draw_build_piece_icon(c, pk, Vector2(r2.position.x + r2.size.x * 0.5, r2.position.y + 61.0))
+			var cost := _b_cost(pk)
+			var aff := _b_afford(cost)
+			_draw_outlined(c, Vector2(r2.position.x, r2.position.y + 108.0), _b_cost_str(cost), 12, Color(0.62, 0.96, 0.68) if aff else Color(1.0, 0.54, 0.42), HORIZONTAL_ALIGNMENT_CENTER, r2.size.x, 3)
+			c.draw_string(font, r2.position + Vector2(6.0, 14.0), str(pi + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 1.0, 1.0, 0.38))
+			if _flash.has("build_piece:" + pk):
+				c.draw_rect(r2.grow(2.0), Color(1.0, 0.88, 0.4, 0.55), false, 3.0)
+	else:
+		var cr := Rect2(378.0, _h - 142.0, 464.0, 128.0)
+		c.draw_style_box(_sb_card, cr)
+		var lines: Array = []
+		if build_mode == "upgrade":
+			lines = [
+				"升级模式（点已有建筑或移动光标选中，再点右下「升级」）",
+				"木墙→石墙：石×10 木×2（HP 300→800）",
+				"石墙→铁墙：石×8 件×4（HP 800→1800）",
+				"木门→加固铁门：木×4 件×3（HP 260→700）",
+			]
+		elif build_mode == "repair":
+			lines = [
+				"修理模式（点受损的墙 / 门 / 地刺，再点右下「修理」）",
+				"木件与地刺：木×2 回满耐久   石墙：石×2   铁墙：件×1",
+				"受损建筑头顶会出现红绿血条，修好即回满隐藏。",
+				"",
+			]
+		else:
+			lines = [
+				"拆除模式（点要拆的建筑，再点右下「拆除」，红色描边）",
+				"返还基础材料 50%：木地板还木×3、木墙还木×4",
+				"木门还木×4、窗墙还木×3、地刺还木×3 石×1。",
+				"",
+			]
+		for li in lines.size():
+			var t: String = lines[li]
+			if t != "":
+				_draw_outlined(c, Vector2(cr.position.x + 14.0, cr.position.y + 25.0 + float(li) * 27.0), t, 13, Color(0.94, 0.92, 0.84) if li == 0 else Color(0.78, 0.90, 0.78), HORIZONTAL_ALIGNMENT_LEFT, cr.size.x - 24.0, 3)
+
+
+func _draw_build_piece_icon(c: Control, kind: String, p: Vector2) -> void:
+	var wood := Color(0.62, 0.45, 0.26)
+	var wood_dk := Color(0.38, 0.26, 0.14)
+	match kind:
+		"floor":
+			for i in 3:
+				c.draw_rect(Rect2(p.x - 23.0, p.y - 15.0 + float(i) * 11.0, 46.0, 9.0), wood if i % 2 == 0 else Color(0.56, 0.40, 0.23))
+				c.draw_rect(Rect2(p.x - 23.0, p.y - 7.5 + float(i) * 11.0, 46.0, 1.5), wood_dk)
+		"wall":
+			c.draw_rect(Rect2(p.x - 22.0, p.y - 18.0, 44.0, 36.0), wood)
+			for i in 4:
+				c.draw_line(p + Vector2(-22.0, -9.0 + float(i) * 9.0), p + Vector2(22.0, -9.0 + float(i) * 9.0), wood_dk, 2.0)
+			c.draw_rect(Rect2(p.x - 23.0, p.y - 19.0, 5.0, 38.0), wood_dk)
+			c.draw_rect(Rect2(p.x + 18.0, p.y - 19.0, 5.0, 38.0), wood_dk)
+			c.draw_line(p + Vector2(-16.0, 14.0), p + Vector2(16.0, -14.0), wood_dk, 3.0)
+		"door":
+			c.draw_rect(Rect2(p.x - 18.0, p.y - 20.0, 36.0, 40.0), wood_dk)
+			c.draw_rect(Rect2(p.x - 13.0, p.y - 15.0, 26.0, 35.0), wood)
+			c.draw_rect(Rect2(p.x - 11.0, p.y - 11.0, 22.0, 11.0), wood.darkened(0.12))
+			c.draw_circle(p + Vector2(7.0, 4.0), 2.5, Color(0.16, 0.16, 0.16))
+		"window":
+			c.draw_rect(Rect2(p.x - 21.0, p.y - 17.0, 42.0, 34.0), wood)
+			c.draw_rect(Rect2(p.x - 15.0, p.y - 11.0, 30.0, 22.0), Color(0.14, 0.20, 0.22))
+			c.draw_line(p + Vector2(0.0, -11.0), p + Vector2(0.0, 11.0), wood, 2.5)
+			c.draw_line(p + Vector2(-15.0, 0.0), p + Vector2(15.0, 0.0), wood, 2.5)
+			c.draw_rect(Rect2(p.x - 23.0, p.y + 17.0, 46.0, 4.0), wood_dk)
+		"spike":
+			c.draw_rect(Rect2(p.x - 23.0, p.y + 12.0, 46.0, 6.0), wood_dk)
+			for i in 5:
+				var bx := p.x - 18.0 + float(i) * 9.0
+				c.draw_colored_polygon(PackedVector2Array([Vector2(bx - 4.0, p.y + 12.0), Vector2(bx, p.y - 18.0 + float(i % 2) * 4.0), Vector2(bx + 4.0, p.y + 12.0)]), wood)
+				c.draw_colored_polygon(PackedVector2Array([Vector2(bx - 1.5, p.y - 10.0), Vector2(bx, p.y - 18.0 + float(i % 2) * 4.0), Vector2(bx + 1.5, p.y - 10.0)]), Color(0.88, 0.80, 0.62))
