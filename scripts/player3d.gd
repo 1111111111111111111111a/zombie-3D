@@ -729,7 +729,7 @@ func _kick_hit() -> void:
 			continue
 		var ang := facing.angle_to(to.normalized()) if d > 0.05 else 0.0
 		if ang <= KICK_HALF_ARC or d < 1.0:
-			z.take_damage(KICK_DMG, facing, self)
+			z.take_damage(KICK_DMG, facing, self, {"weapon": "kick"})
 			if not z.dead and z.has_method("kick_back"):
 				z.kick_back(facing, KICK_STAG_DIST, KICK_STAG_DUR)
 			# 踹中的尘土/闷响（落在对方胸腹高度，向后飞散）
@@ -865,7 +865,11 @@ func _do_hit() -> void:
 		target_z = pick_melee_target(cur_r)
 	last_melee_target = target_z
 	if target_z != null:
-		target_z.take_damage(cur_melee_dmg(), facing, self)
+		# v0.57：带上武器与当前挥砍变体（V 竖劈 / L 横扫 / R 反斜劈），决定断肢/飞头分支
+		var hctx: Dictionary = {"weapon": model.weapon_kind if model != null else "unarmed"}
+		if model != null and model.has_method("slash_kind"):
+			hctx["slash"] = String(model.call("slash_kind"))
+		target_z.take_damage(cur_melee_dmg(), facing, self, hctx)
 		hit_any = true
 		stats_b["melee_hits"] = int(stats_b["melee_hits"]) + 1
 		if model != null and model.weapon_kind == "torch" and target_z.has_method("apply_burn"):

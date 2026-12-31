@@ -785,5 +785,5 @@ func _physics_process(delta: float) -> void:
 				p.take_silent_wear(2.0)
 				if is_instance_valid(p) and not p.destroyed:
 					FX3D.burst(get_parent(), p.global_position + Vector3(0.0, 0.35, 0.0), Color(0.65, 0.16, 0.12), 6, 2.6, 0.04, 0.32, -12.0, Vector3.UP, 55.0)
-				z.take_damage(SPIKE_DMG, Vector3.ZERO, null)
+				z.take_damage(SPIKE_DMG, Vector3.ZERO, null, {"weapon": "spike"})
 				_stats["spike_hits"] = int(_stats["spike_hits"]) + 1

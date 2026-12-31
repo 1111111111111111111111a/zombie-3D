@@ -3151,6 +3151,7 @@ func fire_gun() -> bool:
 	var end_p := mw + mdir * 22.0
 	if kind == "player":
 		var best_d := 999.0
+		var best_proj := 0.0
 		var best_z: Node3D = null
 		for z in get_tree().get_nodes_in_group("zombies"):
 			if z.get("dead") == true:
@@ -3166,12 +3167,19 @@ func fire_gun() -> bool:
 			var perp := (to - mdir * proj).length()
 			if perp < (0.60 if is_u else 0.55) and dist < best_d:
 				best_d = dist
+				best_proj = proj
 				best_z = z
 		if best_z != null:
 			var hit_pos := mw + mdir * best_d
 			end_p = hit_pos
 			if best_z.has_method("take_damage"):
-				best_z.take_damage(17.0 if is_u else (28.0 if is_r else 20.0), Vector3(mdir.x, 0.0, mdir.z).normalized(), get_parent())
+				var flat := Vector3(mdir.x, 0.0, mdir.z).normalized()
+				# v0.57：把弹道信息交给丧尸做命中分区（爆头/贯穿躯干）
+				var gctx: Dictionary = {"weapon": weapon_kind, "origin": mw, "ray_dir": mdir}
+				var zg: Dictionary = Gore3D.classify_gun_hit(best_z, mw, mdir, best_proj)
+				gctx["zone"] = String(zg["zone"])
+				gctx["point"] = zg["point"]
+				best_z.take_damage(17.0 if is_u else (28.0 if is_r else 20.0), flat, get_parent(), gctx)
 			var scene_h := get_tree().current_scene
 			if scene_h is Node3D:
 				FX3D.burst(scene_h as Node3D, hit_pos, Color(0.62, 0.14, 0.11), 12, 3.5, 0.055, 0.4, -10.0, mdir, 55.0)
@@ -3231,9 +3239,12 @@ func _fire_shotgun() -> bool:
 	]
 	var dmg_by_id := {}
 	var node_by_id := {}
+	var zone_by_id := {}
+	var point_by_id := {}
 	for off in offsets:
 		var pd := (mdir + wb.x * float(off.x) + wb.y * float(off.y)).normalized()
 		var best_d := 18.0
+		var best_proj := 0.0
 		var best_z: Node3D = null
 		if kind == "player":
 			for z in get_tree().get_nodes_in_group("zombies"):
@@ -3250,17 +3261,26 @@ func _fire_shotgun() -> bool:
 				var perp := (to - pd * proj).length()
 				if perp < 0.42:
 					best_d = proj
+					best_proj = proj
 					best_z = z
 		if best_z != null:
 			var zid := best_z.get_instance_id()
 			dmg_by_id[zid] = float(dmg_by_id.get(zid, 0.0)) + 15.0
 			node_by_id[zid] = best_z
+			if not zone_by_id.has(zid):
+				# 霰弹锥形散布会罩住头脸，爆头判定半径按 1.4 倍放宽（近距一枪轰碎头颅）
+				var zc: Dictionary = Gore3D.classify_gun_hit(best_z, mw, pd, best_proj, 1.4)
+				zone_by_id[zid] = String(zc["zone"])
+				point_by_id[zid] = zc["point"]
 		_spawn_pellet_tracer(mw, pd, best_d)
 	for zid in dmg_by_id:
 		var z: Node3D = node_by_id[zid]
 		if is_instance_valid(z) and z.has_method("take_damage"):
 			var flat := Vector3(mdir.x, 0.0, mdir.z).normalized()
-			z.take_damage(float(dmg_by_id[zid]), flat, get_parent())
+			var sctx: Dictionary = {"weapon": "shotgun", "origin": mw, "ray_dir": mdir}
+			sctx["zone"] = String(zone_by_id.get(zid, "torso"))
+			sctx["point"] = point_by_id.get(zid, z.global_position + Vector3(0.0, 1.05, 0.0))
+			z.take_damage(float(dmg_by_id[zid]), flat, get_parent(), sctx)
 			var scene_h := get_tree().current_scene
 			if scene_h is Node3D:
 				FX3D.burst(scene_h as Node3D, z.global_position + Vector3(0.0, 1.1, 0.0), Color(0.62, 0.14, 0.11), 16, 4.2, 0.06, 0.45, -10.0, flat, 55.0)

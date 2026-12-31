@@ -83,6 +83,12 @@ var builddemo_mode := false   # v0.56 建造系统正式俯视角演示（--buil
 var buildtest_mode := false   # v0.56 建造系统无头测试（--build）
 var _bd_t := 0.0
 var _bd_done := {}
+var goredemo_mode := false   # v0.57 命中爆浆/断肢/飞头正式俯视角演示（--goredemo）
+var goretest_mode := false   # v0.57 命中爆浆/断肢/飞头无头测试（--gore）
+var _gd_t := 0.0
+var _gd_z := {}
+var _gd_fired := {}
+var _gd_last_fire_t := -9.0
 var _bkey_prev := {}
 var survival_mode := false   # 搜刮+回血+背包制作闭环验收（--survival）
 var lootclose_mode := false
@@ -204,6 +210,8 @@ func _ready() -> void:
 	zomlife_mode = "--zomlife" in OS.get_cmdline_user_args()
 	builddemo_mode = "--builddemo" in OS.get_cmdline_user_args()
 	buildtest_mode = "--build" in OS.get_cmdline_user_args()
+	goredemo_mode = "--goredemo" in OS.get_cmdline_user_args()
+	goretest_mode = "--gore" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
 	_build_grass()
@@ -344,6 +352,12 @@ func _ready() -> void:
 		player.demo_run = false
 	if buildtest_mode:
 		call_deferred("_run_build_test")
+	if goredemo_mode:
+		player.demo_control = true
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+	if goretest_mode:
+		call_deferred("_run_gore_test")
 	if slashrange_mode:
 		_setup_slashrange()
 	if mlock_mode:
@@ -2310,6 +2324,8 @@ func _process(delta: float) -> void:
 		_run_zomlife(delta)
 	if builddemo_mode and cam != null and player != null:
 		_run_builddemo(delta)
+	if goredemo_mode and cam != null and player != null:
+		_run_goredemo(delta)
 	if toolclose_mode and cam != null and player != null:
 		_run_toolclose_step(delta)
 	if hud != null and player != null and not showcase_mode:
@@ -2713,7 +2729,7 @@ func _setup_survival() -> void:
 		demo_mode or lootclose_mode or slashrange_mode or mlock_mode or mobgun_mode or sgdemo_mode
 		or mapdemo_mode or zomdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode
 		or gunpose_mode or topgun_mode or topwalk_mode or topdown_mode or toolclose_mode
-		or builddemo_mode or buildtest_mode
+		or builddemo_mode or buildtest_mode or goredemo_mode or goretest_mode
 	)
 	if not _survival_core_on:
 		return
@@ -3802,3 +3818,301 @@ func _run_build_test() -> void:
 	bs.close_build()
 	print("BUILD_RESULT pass=%d fail=%d spike_lost=%.0f stats=%s items=%s" % [int(cnts["pass"]), int(cnts["fail"]), sp_lost, JSON.stringify(bs.stats()), ",".join(results)])
 	get_tree().quit(0 if int(cnts["fail"]) == 0 else 1)
+
+
+# —————————————————— v0.57 丧尸命中爆浆 / 断肢 / 飞头 / 贯穿躯干：无头测试（--gore）——————————————————
+
+func _run_gore_test() -> void:
+	for i in 4:
+		await get_tree().physics_frame
+	var results: Array = []
+	var cnts := {"pass": 0, "fail": 0}
+	var check := func(name_s: String, ok: bool) -> void:
+		results.append("%s:%s" % [name_s, "OK" if ok else "FAIL"])
+		cnts["pass"] = int(cnts["pass"]) + (1 if ok else 0)
+		cnts["fail"] = int(cnts["fail"]) + (0 if ok else 1)
+	_bd_clear_area(Vector3(0.0, 0.0, 2.0), 30.0)
+	await get_tree().physics_frame
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.demo_crouch = false
+	player.global_position = Vector3(0.0, 0.0, 8.0)
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.facing = Vector3(0.0, 0.0, -1.0)
+	player.model.equip_weapon("machete")
+	player.model.set_gun_aim(false)
+	await get_tree().physics_frame
+
+	# 1) 柴刀 L 横扫（非致死）→ 削断一条胳膊：丧尸活着、对应 arm 节点隐藏、飞出断臂 gib
+	var a := spawn_zombie("walker", Vector3(0.0, 0.0, 5.5), false)
+	a.player = null
+	a.aggro_range = 0.0
+	a.max_hp = 400.0
+	a.hp = 400.0
+	a._bar.visible = false
+	await get_tree().physics_frame
+	a.take_damage(34.0, Vector3(0.0, 0.0, -1.0), player, {"weapon": "machete", "slash": "L"})
+	var arm_gone: bool = a._gore_arm_l_gone or a._gore_arm_r_gone
+	var arm_hidden: bool = (not a.model.arm_l.visible) or (not a.model.arm_r.visible)
+	(check as Callable).call("sweep_sever_arm", arm_gone and arm_hidden and not a.dead and a.hp > 0.0 and get_tree().get_nodes_in_group("gore_gibs").size() >= 1)
+
+	# 2) 断臂丧尸还能继续追打（不出错）：跑 90 帧等断臂肉块落地并弹停
+	a.player = null
+	for i in 90:
+		await get_tree().physics_frame
+	var gibs := get_tree().get_nodes_in_group("gore_gibs")
+	var landed := 0
+	for g in gibs:
+		if g is GoreGib3D and (g as GoreGib3D).rest:
+			landed += 1
+	(check as Callable).call("gib_lands_rests", gibs.size() >= 1 and landed >= 1)
+	# 断臂后同一只丧尸再吃 R 反斜劈致死 → 斩首飞头
+	a.take_damage(400.0, Vector3(0.0, 0.0, -1.0), player, {"weapon": "machete", "slash": "R"})
+	(check as Callable).call("followup_decap", a.dead and a._gore_head_gone and not a.model.head.visible)
+
+	# 3) 柴刀 V 竖劈致死 → 飞头 + 断口 + 血泊
+	var blood0: int = get_tree().get_nodes_in_group("gore_blood").size()
+	var b := spawn_zombie("walker", Vector3(1.8, 0.0, 5.4), false)
+	b.player = null
+	b.aggro_range = 0.0
+	b.max_hp = 100.0
+	b.hp = 20.0
+	b._bar.visible = false
+	await get_tree().physics_frame
+	b.take_damage(34.0, Vector3(0.0, 0.0, -1.0), player, {"weapon": "machete", "slash": "V"})
+	(check as Callable).call("slash_decap", b.dead and b._gore_head_gone and not b.model.head.visible)
+	(check as Callable).call("blood_pool_spawned", get_tree().get_nodes_in_group("gore_blood").size() > blood0)
+
+	# 4) 子弹爆头：非致死 = 头部贯穿血洞（头还在、丧尸活着）；致死 = 爆头飞头 + 碎骨/脑浆块
+	var c0 := spawn_zombie("walker", Vector3(-0.9, 0.0, 5.4), false)
+	c0.player = null
+	c0.aggro_range = 0.0
+	c0._bar.visible = false
+	await get_tree().physics_frame
+	var hc0: int = c0.model.head.get_child_count()
+	c0.take_damage(20.0, Vector3(0.0, 0.0, -1.0), player, {"weapon": "pistol", "zone": "head", "ray_dir": Vector3(0.0, 0.0, -1.0)})
+	(check as Callable).call("headshot_wound_alive", not c0.dead and not c0._gore_head_gone and c0.model.head.visible and c0.model.head.get_child_count() > hc0 and c0.hp < 100.0)
+	var c := spawn_zombie("walker", Vector3(-2.2, 0.0, 5.4), false)
+	c.player = null
+	c.aggro_range = 0.0
+	c.max_hp = 100.0
+	c.hp = 18.0
+	c._bar.visible = false
+	await get_tree().physics_frame
+	var gibs_before: int = get_tree().get_nodes_in_group("gore_gibs").size()
+	c.take_damage(20.0, Vector3(0.0, 0.0, -1.0), player, {"weapon": "pistol", "zone": "head", "ray_dir": Vector3(0.0, 0.0, -1.0), "point": c.global_position + Vector3(0.0, 1.5, 0.15)})
+	(check as Callable).call("pistol_headshot_kill", c._gore_head_gone and c.dead and not c.model.head.visible)
+	(check as Callable).call("headshot_chunks", get_tree().get_nodes_in_group("gore_gibs").size() >= gibs_before + 3)
+
+	# 5) 子弹贯穿躯干（非致死）：入口+出口洞，_gore_torso_holes 累加，丧尸还活着
+	var d := spawn_zombie("walker", Vector3(0.0, 0.0, 3.2), false)
+	d.player = null
+	d.aggro_range = 0.0
+	d.max_hp = 400.0
+	d.hp = 400.0
+	d._bar.visible = false
+	await get_tree().physics_frame
+	d.take_damage(28.0, Vector3(0.0, 0.0, -1.0), player, {"weapon": "rifle", "zone": "torso", "ray_dir": Vector3(0.0, 0.0, -1.0)})
+	(check as Callable).call("torso_pierce_hole", d._gore_torso_holes == 1 and not d.dead and d.hp < 400.0)
+	d.take_damage(28.0, Vector3(0.0, 0.0, -1.0), player, {"weapon": "rifle", "zone": "torso", "ray_dir": Vector3(0.0, 0.0, -1.0)})
+	(check as Callable).call("torso_pierce_stack", d._gore_torso_holes == 2 and not d.dead)
+
+	# 6) 命中分区（几何）：对准头部的高弹道 = head；胸口高度 = torso
+	var zc := spawn_zombie("walker", Vector3(3.2, 0.0, 3.2), false)
+	zc.player = null
+	zc.aggro_range = 0.0
+	zc.yaw = PI
+	zc.rotation.y = PI
+	zc.facing = Vector3(0.0, 0.0, 1.0)
+	await get_tree().physics_frame
+	var head_w: Vector3 = zc.model.head.to_global(Vector3(0.0, 0.12, 0.0))
+	var from_h: Vector3 = head_w + Vector3(0.0, 0.0, 4.0)
+	var cls_h: Dictionary = Gore3D.classify_gun_hit(zc, from_h, Vector3(0.0, 0.0, -1.0), 4.0)
+	var from_c: Vector3 = zc.global_position + Vector3(0.0, 1.15, 4.0)
+	var cls_c: Dictionary = Gore3D.classify_gun_hit(zc, from_c, Vector3(0.0, 0.0, -1.0), 4.0)
+	var from_l: Vector3 = zc.global_position + Vector3(0.0, 0.45, 4.0)
+	var cls_l: Dictionary = Gore3D.classify_gun_hit(zc, from_l, Vector3(0.0, 0.0, -1.0), 4.0)
+	(check as Callable).call("zone_classify", String(cls_h["zone"]) == "head" and String(cls_c["zone"]) == "torso" and (String(cls_l["zone"]) == "pelvis" or String(cls_l["zone"]) == "legs"))
+
+	# 7) 霰弹爆头：整颗头炸碎（不出整头肉块，骨片+脑浆碎块多枚）
+	var e := spawn_zombie("walker", Vector3(4.6, 0.0, 5.0), false)
+	e.player = null
+	e.aggro_range = 0.0
+	e.hp = 40.0
+	e._bar.visible = false
+	await get_tree().physics_frame
+	var gib_e0: int = get_tree().get_nodes_in_group("gore_gibs").size()
+	e.take_damage(60.0, Vector3(0.0, 0.0, -1.0), player, {"weapon": "shotgun", "zone": "head", "ray_dir": Vector3(0.0, 0.0, -1.0)})
+	(check as Callable).call("shotgun_head_burst", e._gore_head_gone and e.dead and not e.model.head.visible and get_tree().get_nodes_in_group("gore_gibs").size() >= gib_e0 + 6)
+
+	# 8) 其它武器不崩：地刺（零方向 dir）/ 火把 / 踢击 / 镐 / 撬棍 / 铲
+	var f := spawn_zombie("walker", Vector3(-4.4, 0.0, 3.4), false)
+	f.player = null
+	f.aggro_range = 0.0
+	f.max_hp = 400.0
+	f.hp = 400.0
+	f._bar.visible = false
+	await get_tree().physics_frame
+	f.take_damage(18.0, Vector3.ZERO, null, {"weapon": "spike"})
+	f.take_damage(26.0, Vector3(0.0, 0.0, -1.0), player, {"weapon": "torch"})
+	f.take_damage(20.0, Vector3(0.0, 0.0, -1.0), player, {"weapon": "kick"})
+	f.take_damage(20.0, Vector3(0.0, 0.0, -1.0), player, {"weapon": "stone_pickaxe", "slash": "V"})
+	f.take_damage(10.0, Vector3(0.0, 0.0, -1.0), player, {"weapon": "crowbar", "slash": "V"})
+	f.take_damage(10.0, Vector3(0.0, 0.0, -1.0), player, {"weapon": "shovel", "slash": "V"})
+	(check as Callable).call("misc_weapons_safe", not f.dead and f.hp < 399.0)
+
+	# 9) 真实开火链路（player.model.fire_gun → classify → ctx → 丧尸 gore）：连开几枪必须有爆头/贯穿
+	player.global_position = Vector3(0.0, 0.0, 7.5)
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.facing = Vector3(0.0, 0.0, -1.0)
+	player.model.equip_weapon("pistol")
+	player.model.set_gun_aim(true)
+	for i in 12:
+		await get_tree().physics_frame
+	var g := spawn_zombie("walker", Vector3(0.0, 0.0, 3.9), false)
+	g.player = null
+	g.aggro_range = 0.0
+	g.max_hp = 400.0
+	g.hp = 400.0
+	g._bar.visible = false
+	g.yaw = PI
+	g.rotation.y = PI
+	g.facing = Vector3(0.0, 0.0, 1.0)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var live_ok := false
+	var hc_live: int = g.model.head.get_child_count()
+	for i in 60:
+		await get_tree().physics_frame
+		player.look_at_pos(g.global_position)
+		if absf(wrapf(player._look_yaw - player.yaw, -PI, PI)) < 0.04 and player.model._gun_cd <= 0.0 and player.model._gun_aim > 0.9:
+			if player.model.fire_gun():
+				# 爆头（致死→头没了 / 非致死→头上多出弹孔贴片）或贯穿躯干（血洞计数）任一都算接上 gore
+				live_ok = g._gore_head_gone or g._gore_torso_holes > 0 or g.model.head.get_child_count() > hc_live
+				break
+	(check as Callable).call("live_fire_ctx", live_ok)
+
+	# 10) 断臂丧尸仍能正常被打死（R 斜劈致死斩首）
+	d.hp = 10.0
+	d.take_damage(34.0, Vector3(0.0, 0.0, -1.0), player, {"weapon": "machete", "slash": "R"})
+	(check as Callable).call("after_holes_decap_kill", d.dead and d._gore_head_gone)
+
+	print("GORE_RESULT pass=%d fail=%d items=%s" % [int(cnts["pass"]), int(cnts["fail"]), ",".join(results)])
+	get_tree().quit(0 if int(cnts["fail"]) == 0 else 1)
+
+
+# —————————————————— v0.57 丧尸命中爆浆（断肢/飞头/爆头/贯穿躯干）正式俯视角 HUD 演示（--goredemo）——————————————————
+
+func _gd_spawn(kind: String, pos: Vector3, yaw_rad: float, hp_v: float = -1.0) -> Zombie3D:
+	var z := spawn_zombie(kind, pos, false)
+	if z == null:
+		return null
+	z.player = null
+	z.aggro_range = 0.0
+	z.force_chase = false
+	z.yaw = yaw_rad
+	z.rotation.y = yaw_rad
+	z.facing = Vector3(-sin(yaw_rad), 0.0, -cos(yaw_rad))
+	if hp_v > 0.0:
+		z.max_hp = hp_v
+		z.hp = hp_v
+		if z._bar != null:
+			z._bar.visible = false
+	return z
+
+
+func _gd_fire_at(z: Node3D) -> bool:
+	if z == null or not is_instance_valid(z) or bool(z.get("dead")):
+		return false
+	var m: Humanoid = player.model
+	if m == null or not m.is_gun_equipped():
+		return false
+	m.set_gun_aim(true)
+	player.look_at_pos(z.global_position)
+	var err: float = absf(wrapf(player._look_yaw - player.yaw, -PI, PI))
+	if err > 0.05 or m.is_reloading() or m.is_switching() or m._gun_cd > 0.0 or m._gun_aim < 0.94:
+		return false
+	if m.weapon_kind == "shotgun" and m.is_cycling_bolt():
+		return false
+	if not m.fire_gun():
+		return false
+	print("[GORE_DEMO] t=%.2f %s fire -> hp=%.0f dead=%s holes=%d head_gone=%s armL=%s armR=%s" % [_gd_t, m.weapon_kind, float(z.get("hp")), str(bool(z.get("dead"))), int(z.get("_gore_torso_holes")), str(bool(z.get("_gore_head_gone"))), str(bool(z.get("_gore_arm_l_gone"))), str(bool(z.get("_gore_arm_r_gone")))])
+	return true
+
+
+func _run_goredemo(delta: float) -> void:
+	_gd_t += delta
+	var t := _gd_t
+	if _bd_once(9000, t >= 0.02):
+		_bd_clear_area(Vector3(0.0, 0.0, 2.0), 26.0)
+		player.global_position = Vector3(0.0, 0.0, 4.6)
+		player.reset_motion()
+		player.yaw = 0.0
+		player.rotation.y = 0.0
+		player.facing = Vector3(0.0, 0.0, -1.0)
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+		player.demo_crouch = false
+		player.model.equip_weapon("machete")
+		player.model.set_gun_aim(false)
+		hud.title_alpha = 0.0
+		hud.show_toast("v0.57 命中爆浆：柴刀断肢·斩首 | 手枪爆头 | 步枪贯穿 | 霰弹爆颅")
+	# —— 1) 柴刀三连击 V→L→R：斜劈血口 → 横扫削断胳膊 → 反斜劈斩首 ——
+	if _bd_once(9001, t >= 0.55):
+		_gd_z["A"] = _gd_spawn("walker", Vector3(0.05, 0.0, 3.10), PI)
+	if _bd_once(9002, t >= 0.80):
+		player.try_attack()
+		print("[GORE_DEMO] t=%.2f machete slash_v=%d slash=%s" % [t, player.model.slash_v, player.model.slash_kind()])
+	if _bd_once(9003, t >= 1.85):
+		player.try_attack()
+		print("[GORE_DEMO] t=%.2f machete slash_v=%d slash=%s" % [t, player.model.slash_v, player.model.slash_kind()])
+	if _bd_once(9004, t >= 2.90):
+		player.try_attack()
+		print("[GORE_DEMO] t=%.2f machete slash_v=%d slash=%s" % [t, player.model.slash_v, player.model.slash_kind()])
+	# —— 2) 间隔 >1.6s 回到 V 竖劈：一刀劈落头颅 ——
+	if _bd_once(9005, t >= 3.70):
+		_gd_z["B"] = _gd_spawn("walker", Vector3(-1.05, 0.0, 3.55), PI, 30.0)
+	if _bd_once(9006, t >= 4.80):
+		player.try_attack()
+		print("[GORE_DEMO] t=%.2f machete slash_v=%d slash=%s" % [t, player.model.slash_v, player.model.slash_kind()])
+	# —— 3) 手枪瞄准爆头 ——
+	if _bd_once(9007, t >= 5.60):
+		player.switch_weapon("pistol")
+	if _bd_once(9008, t >= 6.30):
+		_gd_z["C"] = _gd_spawn("walker", Vector3(1.05, 0.0, 0.75), PI, 18.0)
+	if t >= 6.55 and int(_gd_fired.get("C", 0)) < 4 and t - _gd_last_fire_t >= 0.32:
+		var zc = _gd_z.get("C", null)
+		if zc != null and is_instance_valid(zc) and not bool(zc.get("dead")):
+			if _gd_fire_at(zc):
+				_gd_fired["C"] = int(_gd_fired.get("C", 0)) + 1
+				_gd_last_fire_t = t
+	# —— 4) 蹲姿步枪 4 连点：子弹贯穿干瘪躯干（入口洞 + 背后出口洞 + 背后喷血） ——
+	if _bd_once(9009, t >= 8.10):
+		player.switch_weapon("rifle")
+		player.demo_crouch = true
+	if _bd_once(9010, t >= 8.75):
+		_gd_z["D"] = _gd_spawn("walker", Vector3(0.0, 0.0, 0.50), PI)
+	if t >= 9.05 and int(_gd_fired.get("D", 0)) < 4 and t - _gd_last_fire_t >= 0.62:
+		var zd = _gd_z.get("D", null)
+		if zd != null and is_instance_valid(zd) and not bool(zd.get("dead")):
+			if _gd_fire_at(zd):
+				_gd_fired["D"] = int(_gd_fired.get("D", 0)) + 1
+				_gd_last_fire_t = t
+	# —— 5) 霰弹近距轰头 ——
+	if _bd_once(9011, t >= 12.30):
+		player.demo_crouch = false
+		player.switch_weapon("shotgun")
+	if _bd_once(9012, t >= 12.90):
+		_gd_z["E"] = _gd_spawn("walker", Vector3(-1.25, 0.0, 2.95), PI, 60.0)
+	if t >= 13.15 and int(_gd_fired.get("E", 0)) < 2 and t - _gd_last_fire_t >= 0.85:
+		var ze = _gd_z.get("E", null)
+		if ze != null and is_instance_valid(ze) and not bool(ze.get("dead")):
+			if _gd_fire_at(ze):
+				_gd_fired["E"] = int(_gd_fired.get("E", 0)) + 1
+				_gd_last_fire_t = t
+	if _bd_once(9013, t >= 15.60):
+		player.model.set_gun_aim(false)
+		hud.show_toast("断肢 · 斩首 · 爆头 · 贯穿躯干：血泊与飞散肉块留在地上")
