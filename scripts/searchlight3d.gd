@@ -15,7 +15,7 @@ var sweep_center_deg := 180.0 # 摆动中心朝向
 var sweep_half_deg := 40.0    # 左右各摆多少度
 var sweep_period := 9.6       # 一个来回多少秒
 var sweep_phase := 0.0
-var beam_angle_deg := 13.0    # 聚光锥半角（SpotLight3D.spot_angle）
+var beam_angle_deg := 11.5    # 聚光锥半角（SpotLight3D.spot_angle）
 var beam_range := 26.0
 var beam_energy := 34.0
 var beam_color := Color(0.74, 0.87, 1.0)
@@ -25,7 +25,10 @@ var lens_intensity := 0.95    # 镜片光晕亮度
 var flicker_on := true
 var cast_shadow := false
 
-var pivot: Node3D
+var pivot: Node3D      # 回转座（只绕 Y 转：叉臂 + 转盘 + 底座）
+var head: Node3D       # 俯仰灯头（只绕 X 俯仰：大灯筒 + 镜片 + 光锥 + 实光）
+const LENS_Z := -0.60  # 镜片面在灯头局部坐标里的 z（出光口）
+const CONE_Z := -0.58  # 光锥/实光起点
 var beam: SpotLight3D
 var cone: MeshInstance3D
 var lens_glow: MeshInstance3D
@@ -50,10 +53,11 @@ func setup(pos: Vector3, yaw_center_deg: float = 180.0, seed_v: int = 1, sweep_h
 	sweep_phase = float(abs(seed_v) % 13) * 0.61
 	if not _built:
 		_built = true
+		_beam_len = lamp_h / sin(deg_to_rad(pitch_deg))   # 灯头枢轴 → 地面落点（灯头局部单位，塔整体另外缩放）
 		_build_tower()
 		_build_lamp()
-		_beam_len = (lamp_h - 0.06) / sin(deg_to_rad(pitch_deg))
-	pivot.rotation = Vector3(deg_to_rad(-pitch_deg), deg_to_rad(sweep_center_deg), 0.0)
+	pivot.rotation = Vector3(0.0, deg_to_rad(sweep_center_deg), 0.0)
+	head.rotation = Vector3(deg_to_rad(-pitch_deg), 0.0, 0.0)
 	_update_aim(0.0)
 
 
@@ -176,21 +180,21 @@ func _build_tower() -> void:
 			_box(_troot, Vector3(0.075, 0.92, 0.075), wood_dk, Vector3(sx * 0.78, 3.88, sz * 0.78), Vector3(0.03 * sx, 0.0, -0.03 * sz))
 	_point_rail(false, 0.78, 0.0, 0.86, 0.0, wood, wood_dk)    # 右（沿 Z）
 	_point_rail(false, -0.78, 0.0, 0.86, 0.0, wood_lt, wood)   # 左（沿 Z）
-	_point_rail(true, 0.0, 0.78, 0.86, -0.06, wood, wood_dk)   # 后（沿 X）
-	# 左前角残留的一小截断杆
-	_beam_between(_troot, Vector3(-0.78, 4.30, -0.78), Vector3(-0.30, 4.16, -0.74), 0.07, wood)
-	_beam_between(_troot, Vector3(-0.78, 3.92, -0.78), Vector3(-0.44, 3.86, -0.76), 0.06, wood_dk)
+	_point_rail(true, 0.0, -0.78, 0.86, 0.0, wood, wood_dk)    # 背面（沿 X，local -Z 一侧）
+	# 朝灯头这一面（local +Z，正对镜头）早已没有护栏：只在两根角柱上留两小截断桩，别挡灯头
+	_beam_between(_troot, Vector3(-0.78, 3.93, 0.78), Vector3(-0.52, 3.86, 0.755), 0.065, wood_dk)
+	_beam_between(_troot, Vector3(0.78, 4.31, 0.78), Vector3(0.58, 4.22, 0.765), 0.07, wood)
 	# 前沿两侧码着的沙袋（让开中间的光锥通道）+ 弹药箱
 	for i in 3:
-		_box(_troot, Vector3(0.30, 0.17, 0.26), sand_c, Vector3(-0.63 + float(i % 2) * 0.0, 3.55 + float(i) * 0.165, -0.44 + float(i % 2) * 0.04), Vector3(0.02 * float(i - 1), 0.12 * float(i), 0.04 * float(i - 1)))
+		_box(_troot, Vector3(0.30, 0.17, 0.26), sand_c, Vector3(-0.60, 3.55 + float(i) * 0.165, -0.44 + float(i % 2) * 0.04), Vector3(0.02 * float(i - 1), 0.12 * float(i), 0.04 * float(i - 1)))
 	for i in 2:
-		_box(_troot, Vector3(0.30, 0.16, 0.25), sand_c.darkened(0.08), Vector3(0.62, 3.55 + float(i) * 0.16, -0.42 - float(i % 2) * 0.04), Vector3(0.0, 0.18 * float(i), -0.03 + 0.05 * float(i)))
-	_box(_troot, Vector3(0.44, 0.24, 0.28), Color(0.24, 0.26, 0.18), Vector3(0.50, 3.57, 0.40), Vector3(0.0, 0.35, 0.0), 0.85)
-	_box(_troot, Vector3(0.46, 0.03, 0.30), Color(0.20, 0.22, 0.16), Vector3(0.50, 3.70, 0.40), Vector3(0.0, 0.35, 0.0), 0.85)
+		_box(_troot, Vector3(0.30, 0.16, 0.25), sand_c.darkened(0.08), Vector3(0.60, 3.55 + float(i) * 0.16, -0.44 - float(i % 2) * 0.04), Vector3(0.0, 0.18 * float(i), -0.03 + 0.05 * float(i)))
+	_box(_troot, Vector3(0.44, 0.24, 0.28), Color(0.24, 0.26, 0.18), Vector3(-0.46, 3.57, 0.34), Vector3(0.0, 0.35, 0.0), 0.85)
+	_box(_troot, Vector3(0.46, 0.03, 0.30), Color(0.20, 0.22, 0.16), Vector3(-0.46, 3.70, 0.34), Vector3(0.0, 0.35, 0.0), 0.85)
 
-	# 木梯（背面 local +Z，靠在平台边）
-	var l0 := Vector3(0.0, 0.06, 1.16)
-	var l1 := Vector3(0.0, 3.52, 0.80)
+	# 木梯（背面 local -Z，靠在平台边；镜头在南侧，梯子放背面不挡灯）
+	var l0 := Vector3(0.0, 0.06, -1.16)
+	var l1 := Vector3(0.0, 3.52, -0.80)
 	for sx in [-1.0, 1.0]:
 		_beam_between(_troot, l0 + Vector3(sx * 0.24, 0.0, 0.0), l1 + Vector3(sx * 0.24, 0.0, 0.0), 0.065, wood_dk)
 	for r in 9:
@@ -198,12 +202,10 @@ func _build_tower() -> void:
 		var p := l0.lerp(l1, u)
 		_beam_between(_troot, p + Vector3(-0.24, 0.0, 0.0), p + Vector3(0.24, 0.0, 0.0), 0.05, wood)
 
-	# 灯座：平台板 + 立柱 + 加强斜撑（铁件生锈）—— 靠平台前沿 0.32 立着，灯头探出栏板，光锥不扫自家甲板
-	_cyl(_troot, 0.14, 0.17, 0.06, rust, Vector3(0.0, 3.48, -0.32), Vector3.ZERO, 0.85, 0.2)
-	_cyl(_troot, 0.085, 0.095, 0.40, steel_dk, Vector3(0.0, 3.70, -0.32), Vector3.ZERO, 0.6, 0.35)
-	for i in 3:
-		var a := TAU * float(i) / 3.0 + 0.5
-		_beam_between(_troot, Vector3(cos(a) * 0.26, 3.44, -0.32 + minf(sin(a), 0.25) * 0.28), Vector3(cos(a) * 0.05, 3.74, -0.32 + sin(a) * 0.05), 0.04, rust, 0.8)
+	# 灯座：立在平台南沿（local +Z）外挑的钢垫板上，灯头整只探出甲板边，光锥不扫自家甲板
+	_box(_troot, Vector3(1.02, 0.05, 0.44), Color(0.22, 0.23, 0.22), Vector3(0.0, 3.455, 0.83))
+	_cyl(_troot, 0.28, 0.32, 0.05, rust, Vector3(0.0, 3.485, 0.52), Vector3.ZERO, 0.85, 0.2, 18)
+	_cyl(_troot, 0.20, 0.215, 0.24, steel_dk, Vector3(0.0, 3.58, 0.52), Vector3.ZERO, 0.6, 0.32, 18)
 
 
 func _point_rail(along_x: bool, x: float, z: float, half: float, y_off: float, col_top: Color, col_mid: Color) -> void:
@@ -217,83 +219,139 @@ func _point_rail(along_x: bool, x: float, z: float, half: float, y_off: float, c
 
 
 # —————————————————— 灯头 / 灯光 / 光锥 ——————————————————
+# v0.62.1 改成真正的“防空探照灯”造型：粗长大圆筒灯身（前喇叭口 + 大玻璃镜片 + 遮光罩 + 尾部散热筋 + 吊环提手），
+# 架在两侧带耳轴的重型 U 形叉臂 + 蜗轮箱 + 转盘 + 螺栓底座上——不是细杆小圆灯（那样像舞台帕灯）
 func _build_lamp() -> void:
 	var steel := Color(0.37, 0.38, 0.36)
 	var steel_dk := Color(0.25, 0.26, 0.24)
+	var steel_lt := Color(0.46, 0.47, 0.44)
 	var rust := Color(0.40, 0.24, 0.16)
+	var bolt := Color(0.30, 0.31, 0.30)
 
 	pivot = Node3D.new()
 	pivot.name = "LampPivot"
-	pivot.position = Vector3(0.0, lamp_h, -0.32)
+	pivot.position = Vector3(0.0, lamp_h, 0.52)
 	_troot.add_child(pivot)
 
-	# 支架：竖轴 + U 形叉臂
-	_box(pivot, Vector3(0.075, 0.34, 0.075), steel_dk, Vector3(0.0, -0.46, 0.0), Vector3.ZERO, 0.7)
-	_box(pivot, Vector3(0.50, 0.045, 0.085), steel_dk, Vector3(0.0, -0.29, 0.0), Vector3.ZERO, 0.7)
+	# ———— 回转座（黄转）：转盘 + 螺栓底板 + 重型 U 形叉臂 + 蜗轮箱 ————
+	_cyl(pivot, 0.44, 0.44, 0.055, steel, Vector3(0.0, -0.645, 0.0), Vector3.ZERO, 0.62, 0.35, 26)   # 底座法兰
+	for i in 8:
+		var ba := TAU * float(i) / 8.0 + 0.2
+		_cyl(pivot, 0.028, 0.028, 0.035, bolt, Vector3(cos(ba) * 0.385, -0.615, sin(ba) * 0.385), Vector3.ZERO, 0.5, 0.5, 8)
+	_cyl(pivot, 0.28, 0.30, 0.11, steel_dk, Vector3(0.0, -0.575, 0.0), Vector3.ZERO, 0.6, 0.35, 22)  # 转盘
+	_box(pivot, Vector3(1.16, 0.10, 0.42), steel_dk, Vector3(0.0, -0.485, 0.02), Vector3.ZERO, 0.7)  # 叉臂横梁
+	_box(pivot, Vector3(0.36, 0.26, 0.22), steel, Vector3(0.0, -0.42, 0.30), Vector3.ZERO, 0.65)      # 蜗轮箱
+	_cyl(pivot, 0.055, 0.055, 0.08, rust, Vector3(0.25, -0.42, 0.36), Vector3(0.0, 0.0, PI * 0.5), 0.7, 0.3, 12)  # 摇把轴
+	_box(pivot, Vector3(0.03, 0.20, 0.035), rust, Vector3(0.32, -0.42, 0.36), Vector3(0.0, 0.0, 0.25), 0.8)
 	for sx in [-1.0, 1.0]:
-		_box(pivot, Vector3(0.04, 0.30, 0.07), steel, Vector3(sx * 0.235, -0.16, 0.0), Vector3.ZERO, 0.7)
-		_cyl(pivot, 0.035, 0.035, 0.05, rust, Vector3(sx * 0.26, 0.0, 0.0), Vector3(0.0, 0.0, PI * 0.5), 0.75, 0.3, 10)
+		# 叉臂立板（上端圆弧耳轴座）
+		_box(pivot, Vector3(0.085, 0.60, 0.36), steel_dk, Vector3(sx * 0.50, -0.17, 0.02), Vector3.ZERO, 0.65)
+		_cyl(pivot, 0.155, 0.155, 0.115, steel_dk, Vector3(sx * 0.495, 0.0, 0.0), Vector3(0.0, 0.0, PI * 0.5), 0.65, 0.3, 20)
+		_cyl(pivot, 0.07, 0.07, 0.15, rust, Vector3(sx * 0.51, 0.0, 0.0), Vector3(0.0, 0.0, PI * 0.5), 0.75, 0.3, 12)
+		_box(pivot, Vector3(0.03, 0.30, 0.05), rust, Vector3(sx * 0.545, -0.24, 0.02), Vector3.ZERO, 0.8)
+	# 侧边俯仰手轮
+	_cyl(pivot, 0.105, 0.105, 0.03, rust, Vector3(0.585, -0.20, 0.12), Vector3(0.0, 0.0, PI * 0.5), 0.8, 0.25, 16)
+	_cyl(pivot, 0.032, 0.032, 0.06, steel_dk, Vector3(0.585, -0.20, 0.12), Vector3(0.0, 0.0, PI * 0.5), 0.6, 0.3, 10)
 
-	# 灯筒：轴沿 Z（-Z 是出光口）
-	var drum := _cyl(pivot, 0.205, 0.205, 0.40, steel, Vector3(0.0, 0.0, 0.02), Vector3(PI * 0.5, 0.0, 0.0), 0.62, 0.3, 20)
-	drum.name = "Drum"
-	_cyl(pivot, 0.10, 0.075, 0.10, steel_dk, Vector3(0.0, 0.0, 0.27), Vector3(PI * 0.5, 0.0, 0.0), 0.6, 0.3, 14)   # 后盖
-	_cyl(pivot, 0.10, 0.08, 0.05, steel_dk, Vector3(0.0, 0.0, 0.33), Vector3(PI * 0.5, 0.0, 0.0), 0.6, 0.3, 12)    # 尾座
-	# 前口：锈边框 + 灯筒散热圈
-	_cyl(pivot, 0.232, 0.232, 0.075, rust, Vector3(0.0, 0.0, -0.185), Vector3(PI * 0.5, 0.0, 0.0), 0.8, 0.25, 20)
-	_cyl(pivot, 0.215, 0.215, 0.03, steel_dk, Vector3(0.0, 0.0, -0.06), Vector3(PI * 0.5, 0.0, 0.0), 0.65, 0.3, 20)
-	_cyl(pivot, 0.215, 0.215, 0.03, steel_dk, Vector3(0.0, 0.0, 0.10), Vector3(PI * 0.5, 0.0, 0.0), 0.65, 0.3, 20)
-	# 遮光罩（上沿）+ 两侧小挡板
-	_box(pivot, Vector3(0.46, 0.035, 0.26), steel_dk, Vector3(0.0, 0.225, -0.20), Vector3(-0.20, 0.0, 0.0), 0.7)
-	_box(pivot, Vector3(0.035, 0.12, 0.20), steel_dk, Vector3(-0.245, 0.14, -0.22), Vector3(-0.15, 0.0, 0.0), 0.7)
-	_box(pivot, Vector3(0.035, 0.12, 0.20), steel_dk, Vector3(0.245, 0.14, -0.22), Vector3(-0.15, 0.0, 0.0), 0.7)
-	# 顶部散热鳍片 + 侧边提手 + 电线
+	# ———— 灯头（绕耳轴俯仰）：大圆筒 ————
+	head = Node3D.new()
+	head.name = "LampHead"
+	pivot.add_child(head)
+
+	# 主筒身 r0.34 长 0.72（-0.38 .. +0.34）
+	_cyl(head, 0.34, 0.34, 0.72, steel, Vector3(0.0, 0.0, -0.02), Vector3(PI * 0.5, 0.0, 0.0), 0.60, 0.32, 26)
+	# 筒身两道箍带
+	for bz in [-0.30, 0.10]:
+		_cyl(head, 0.356, 0.356, 0.035, steel_dk, Vector3(0.0, 0.0, bz), Vector3(PI * 0.5, 0.0, 0.0), 0.62, 0.32, 26)
+	# 前喇叭口（向出光口张开 r0.34 → 0.43）
+	_cyl(head, 0.34, 0.43, 0.22, steel, Vector3(0.0, 0.0, -0.49), Vector3(PI * 0.5, 0.0, 0.0), 0.60, 0.32, 26)
+	# 前口锈边框（比喇叭口略粗一圈）
+	_cyl(head, 0.445, 0.445, 0.07, rust, Vector3(0.0, 0.0, -0.585), Vector3(PI * 0.5, 0.0, 0.0), 0.8, 0.22, 26)
+	# 尾部散热段 + 四道散热环 + 尾盖
+	_cyl(head, 0.265, 0.265, 0.30, steel_dk, Vector3(0.0, 0.0, 0.46), Vector3(PI * 0.5, 0.0, 0.0), 0.6, 0.32, 22)
+	for i in 4:
+		_cyl(head, 0.295, 0.295, 0.028, steel, Vector3(0.0, 0.0, 0.355 + float(i) * 0.068), Vector3(PI * 0.5, 0.0, 0.0), 0.62, 0.32, 22)
+	_cyl(head, 0.15, 0.12, 0.10, steel_dk, Vector3(0.0, 0.0, 0.655), Vector3(PI * 0.5, 0.0, 0.0), 0.6, 0.3, 16)
+	# 遮光罩：前伸的大顶檐 + 两侧颊板
+	_box(head, Vector3(0.80, 0.032, 0.34), Color(0.30, 0.31, 0.29), Vector3(0.0, 0.405, -0.39), Vector3(-0.16, 0.0, 0.0), 0.62)
+	_box(head, Vector3(0.032, 0.18, 0.30), Color(0.30, 0.31, 0.29), Vector3(-0.40, 0.28, -0.40), Vector3(-0.14, 0.0, 0.0), 0.62)
+	_box(head, Vector3(0.032, 0.18, 0.30), Color(0.30, 0.31, 0.29), Vector3(0.40, 0.28, -0.40), Vector3(-0.14, 0.0, 0.0), 0.62)
+	# 筒顶散热槽 + 两个吊环提手
 	for i in 3:
-		_box(pivot, Vector3(0.26, 0.035, 0.035), steel_dk, Vector3(0.0, 0.212, -0.02 + float(i) * 0.095), Vector3.ZERO, 0.7)
-	_box(pivot, Vector3(0.03, 0.10, 0.035), steel, Vector3(0.16, 0.10, 0.26), Vector3(0.3, 0.0, 0.0), 0.7)
-	_box(pivot, Vector3(0.025, 0.42, 0.025), Color(0.06, 0.06, 0.06), Vector3(0.13, -0.30, 0.30), Vector3(0.25, 0.0, 0.12), 0.9)
+		_box(head, Vector3(0.22, 0.03, 0.055), Color(0.10, 0.10, 0.10), Vector3(0.0, 0.335, 0.06 + float(i) * 0.09), Vector3.ZERO, 0.9)
+	for hz in [-0.06, 0.22]:
+		for sx in [-1.0, 1.0]:
+			_box(head, Vector3(0.022, 0.085, 0.022), steel_lt, Vector3(sx * 0.085, 0.375, hz), Vector3.ZERO, 0.7)
+		_box(head, Vector3(0.21, 0.026, 0.026), steel_lt, Vector3(0.0, 0.415, hz), Vector3.ZERO, 0.7)
+	# 耳轴（两侧凸出的圆毂）+ 电缆盒
+	for sx in [-1.0, 1.0]:
+		_cyl(head, 0.10, 0.10, 0.10, steel_dk, Vector3(sx * 0.37, 0.0, 0.0), Vector3(0.0, 0.0, PI * 0.5), 0.62, 0.32, 16)
+	_box(head, Vector3(0.18, 0.14, 0.16), steel_dk, Vector3(0.0, -0.34, 0.16), Vector3.ZERO, 0.65)
+	_box(head, Vector3(0.035, 0.035, 0.30), Color(0.06, 0.06, 0.06), Vector3(0.05, -0.42, 0.24), Vector3(0.35, 0.0, 0.0), 0.9)
+	_box(head, Vector3(0.035, 0.035, 0.26), Color(0.06, 0.06, 0.06), Vector3(-0.05, -0.44, -0.10), Vector3(-0.5, 0.0, 0.0), 0.9)
 
-	# 镜片：不受光的亮面（配合外层光晕片）
+	# ———— 大镜片（不受光白热亮面）+ 两道同心玻璃环 ————
 	var lens := MeshInstance3D.new()
 	var lm := CylinderMesh.new()
-	lm.top_radius = 0.175
-	lm.bottom_radius = 0.185
+	lm.top_radius = 0.40
+	lm.bottom_radius = 0.395
 	lm.height = 0.03
-	lm.radial_segments = 20
+	lm.radial_segments = 28
 	lm.rings = 1
 	lens.mesh = lm
 	var lens_m := StandardMaterial3D.new()
 	lens_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	lens_m.albedo_color = Color(1.0, 0.97, 0.90)
+	lens_m.albedo_color = Color(1.0, 0.955, 0.86)
 	lens_m.disable_receive_shadows = true
 	lens.material_override = lens_m
-	lens.position = Vector3(0.0, 0.0, -0.228)
+	lens.position = Vector3(0.0, 0.0, LENS_Z)
 	lens.rotation = Vector3(PI * 0.5, 0.0, 0.0)
 	lens.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	pivot.add_child(lens)
+	head.add_child(lens)
+	var ring_m := StandardMaterial3D.new()
+	ring_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ring_m.albedo_color = Color(0.72, 0.76, 0.74)
+	ring_m.disable_receive_shadows = true
+	for rr in [0.255, 0.12]:
+		var rg := MeshInstance3D.new()
+		var rc := CylinderMesh.new()
+		rc.top_radius = float(rr) + 0.012
+		rc.bottom_radius = float(rr) + 0.012
+		rc.height = 0.03
+		rc.radial_segments = 24
+		rc.rings = 1
+		rg.mesh = rc
+		rg.material_override = ring_m
+		rg.position = Vector3(0.0, 0.0, LENS_Z - 0.012)
+		rg.rotation = Vector3(PI * 0.5, 0.0, 0.0)
+		rg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		head.add_child(rg)
 
-	# 镜片光晕（朝向镜头）
+	# ———— 镜片光晕（朝向镜头） ————
 	lens_mat = ShaderMaterial.new()
 	lens_mat.shader = GLOW_SHADER
 	lens_mat.set_shader_parameter("glow_color", beam_color)
 	lens_mat.set_shader_parameter("intensity", lens_intensity)
-	lens_mat.set_shader_parameter("core_power", 18.0)
-	lens_mat.set_shader_parameter("halo_mix", 0.24)
-	lens_mat.set_shader_parameter("halo_power", 3.2)
+	lens_mat.set_shader_parameter("core_power", 5.0)
+	lens_mat.set_shader_parameter("halo_mix", 0.30)
+	lens_mat.set_shader_parameter("halo_power", 3.6)
 	lens_mat.set_shader_parameter("aspect", 1.0)
 	lens_mat.set_shader_parameter("ground_mode", 0.0)
 	lens_glow = MeshInstance3D.new()
 	var gq := QuadMesh.new()
-	gq.size = Vector2(1.20, 1.20)
+	gq.size = Vector2(1.55, 1.55)
 	lens_glow.mesh = gq
 	lens_glow.material_override = lens_mat
-	lens_glow.position = Vector3(0.0, 0.0, -0.36)
+	lens_glow.position = Vector3(0.0, 0.0, LENS_Z - 0.04)
 	lens_glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	pivot.add_child(lens_glow)
+	head.add_child(lens_glow)
 
-	# 体积光锥
+	# ———— 体积光锥 ————
+	var cone_len := _beam_len + CONE_Z
+	var r0 := 0.30
+	var r_end := r0 + cone_len * tan(deg_to_rad(beam_angle_deg)) * 0.92
 	cone = MeshInstance3D.new()
-	cone.mesh = _make_cone_mesh(_beam_len, _beam_len * tan(deg_to_rad(beam_angle_deg)) * 0.94, 26, 12)
+	cone.mesh = _make_cone_mesh(cone_len, r0, r_end, 26, 12)
 	beam_mat = ShaderMaterial.new()
 	beam_mat.shader = BEAM_SHADER
 	beam_mat.set_shader_parameter("beam_color", beam_color)
@@ -301,13 +359,13 @@ func _build_lamp() -> void:
 	beam_mat.set_shader_parameter("wisp_scale", 1.0)
 	cone.material_override = beam_mat
 	cone.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	cone.position = Vector3(0.0, 0.0, -0.26)
-	pivot.add_child(cone)
+	cone.position = Vector3(0.0, 0.0, CONE_Z)
+	head.add_child(cone)
 
-	# 实光
+	# ———— 实光 ————
 	beam = SpotLight3D.new()
 	beam.name = "Spot"
-	beam.position = Vector3(0.0, 0.0, -0.26)
+	beam.position = Vector3(0.0, 0.0, CONE_Z)
 	beam.spot_range = beam_range
 	beam.spot_angle = beam_angle_deg
 	beam.spot_angle_attenuation = 1.25
@@ -319,9 +377,9 @@ func _build_lamp() -> void:
 	beam.shadow_bias = 0.06
 	beam.shadow_normal_bias = 1.5
 	beam.shadow_blur = 1.4
-	pivot.add_child(beam)
+	head.add_child(beam)
 
-	# 地面光斑（独立于塔，平铺在光束落点上）
+	# ———— 地面光斑（独立于塔，平铺在光束落点上） ————
 	pool_mat = ShaderMaterial.new()
 	pool_mat.shader = GLOW_SHADER
 	pool_mat.set_shader_parameter("glow_color", beam_color.lerp(Color(1.0, 0.95, 0.86), 0.18))
@@ -329,7 +387,7 @@ func _build_lamp() -> void:
 	pool_mat.set_shader_parameter("ground_mode", 1.0)
 	pool = MeshInstance3D.new()
 	var pq := QuadMesh.new()
-	var pr := _beam_len * tower_scale * tan(deg_to_rad(beam_angle_deg)) * 1.72
+	var pr := _beam_len * tower_scale * tan(deg_to_rad(beam_angle_deg)) * 2.15
 	pq.size = Vector2(pr * 2.0, pr * 2.0)
 	pool.mesh = pq
 	pool.material_override = pool_mat
@@ -380,19 +438,17 @@ func _build_lamp() -> void:
 	add_child(motes)
 
 
-func _make_cone_mesh(length: float, r_end: float, segs: int, rings: int) -> ArrayMesh:
+func _make_cone_mesh(length: float, r_start: float, r_end: float, segs: int, rings: int) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var r0 := 0.09
-	var z0 := -0.10
 	for i in range(rings + 1):
 		var t := float(i) / float(rings)
-		var r := lerpf(r0, r_end, t)
-		var z := z0 - t * length
+		var r := lerpf(r_start, r_end, pow(t, 1.15))
+		var z := -t * length
 		for j in range(segs + 1):
 			var a := TAU * float(j) / float(segs)
 			var dir := Vector3(cos(a), sin(a), 0.0)
-			st.set_normal((dir * length + Vector3(0.0, 0.0, r_end - r0)).normalized())
+			st.set_normal((dir * length + Vector3(0.0, 0.0, r_end - r_start)).normalized())
 			st.set_uv(Vector2(float(j) / float(segs), t))
 			st.add_vertex(dir * r + Vector3(0.0, 0.0, z))
 	for i in range(rings):
@@ -419,7 +475,8 @@ func _update_aim(_delta: float) -> void:
 	s = signf(s) * pow(absf(s), 0.72)   # 两端略停、中段快扫：像老机械回转
 	var yaw := sweep_center_deg + sweep_half_deg * s + 0.35 * sin(_t * 2.3)
 	var pitch := pitch_deg + 0.55 * sin(_t * 1.31 + 0.6)
-	pivot.rotation = Vector3(deg_to_rad(-pitch), deg_to_rad(yaw), 0.0)
+	pivot.rotation = Vector3(0.0, deg_to_rad(yaw), 0.0)
+	head.rotation = Vector3(deg_to_rad(-pitch), 0.0, 0.0)
 	# 亮度：老灯电流微颤 + 每隔 7 秒多一次瞬间压暗
 	var fl := 1.0
 	if flicker_on:
@@ -434,7 +491,7 @@ func _update_aim(_delta: float) -> void:
 		lens_mat.set_shader_parameter("flicker", fl)
 	if pool_mat != null:
 		pool_mat.set_shader_parameter("flicker", fl)
-	var gp: Vector3 = pivot.global_transform * Vector3(0.0, 0.0, -_beam_len)
+	var gp: Vector3 = head.global_transform * Vector3(0.0, 0.0, -_beam_len)
 	if pool != null:
 		pool.global_position = Vector3(gp.x, 0.045, gp.z)
 		pool.rotation = Vector3(-PI * 0.5, 0.0, deg_to_rad(yaw))

@@ -4554,12 +4554,12 @@ func _run_lightdemo(delta: float) -> void:
 	player.demo_crouch = false
 	# 1) 0–5.2s 站定看光束扫过空地；2) 5.2–8.6s 走到塔脚看灯头
 	if t >= 5.20 and t < 8.60:
-		var tgt := Vector3(6.9, 0.0, -11.35)
+		var tgt := Vector3(6.9, 0.0, -11.95)
 		var dir := tgt - player.global_position
 		dir.y = 0.0
 		player.demo_move = dir.normalized() if dir.length() > 0.12 else Vector3.ZERO
 	if _bd_once(9601, t >= 8.60):
-		player.global_position = Vector3(6.9, 0.0, -11.35)
+		player.global_position = Vector3(6.9, 0.0, -11.95)
 		player.reset_motion()
 		player.yaw = 0.0
 		player.rotation.y = 0.0
