@@ -453,11 +453,11 @@ func _build_env() -> void:
 	var env := Environment.new()
 	var sky := Sky.new()
 	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = Color(0.045, 0.060, 0.120)
-	sm.sky_horizon_color = Color(0.55, 0.25, 0.12)
+	sm.sky_top_color = Color(0.034, 0.044, 0.078)
+	sm.sky_horizon_color = Color(0.105, 0.125, 0.175)
 	sm.sky_curve = 0.06
-	sm.ground_bottom_color = Color(0.022, 0.022, 0.030)
-	sm.ground_horizon_color = Color(0.16, 0.10, 0.07)
+	sm.ground_bottom_color = Color(0.018, 0.020, 0.026)
+	sm.ground_horizon_color = Color(0.055, 0.062, 0.078)
 	sm.sun_angle_max = 6.0
 	sm.sun_curve = 0.08
 	sky.sky_material = sm
@@ -465,24 +465,24 @@ func _build_env() -> void:
 	env.sky = sky
 	# 环境光：冷蓝常量（不吃天空亮度），暗部压冷压深，和余烬暖光 + 冷白探照灯拉开冷暖三层
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.32, 0.44, 0.82)
-	env.ambient_light_energy = 0.68
+	env.ambient_light_color = Color(0.36, 0.48, 0.72)
+	env.ambient_light_energy = 0.80
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.12
-	env.tonemap_white = 4.0
+	env.tonemap_exposure = 1.10
+	env.tonemap_white = 4.2
 	# 尘霾：远处泛暗黄褐雾，压住远景、拉开纵深
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.24, 0.19, 0.19)
+	env.fog_light_color = Color(0.085, 0.100, 0.130)
 	env.fog_light_energy = 1.0
 	env.fog_density = 0.013
-	env.fog_sky_affect = 0.52
+	env.fog_sky_affect = 0.55
 	we.environment = env
 	add_child(we)
 
 	var sun := DirectionalLight3D.new()
 	sun.name = "Sun"
-	sun.light_color = Color(1.0, 0.44, 0.22)
-	sun.light_energy = 0.92
+	sun.light_color = Color(0.58, 0.68, 0.92)
+	sun.light_energy = 0.52
 	sun.rotation_degrees = Vector3(-23.0, -58.0, 0.0)   # 近乎贴地：余烬斜阳 + 很长的影子
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 50.0
@@ -496,8 +496,8 @@ func _build_env() -> void:
 	# 冷色逆光补灯（不投影）：暗面有冷边光，轮廓不再被均匀环境光糊平
 	var fill := DirectionalLight3D.new()
 	fill.name = "ColdFill"
-	fill.light_color = Color(0.34, 0.50, 0.95)
-	fill.light_energy = 0.30
+	fill.light_color = Color(0.40, 0.54, 0.86)
+	fill.light_energy = 0.24
 	fill.rotation_degrees = Vector3(-46.0, 128.0, 0.0)
 	fill.shadow_enabled = false
 	add_child(fill)
@@ -648,6 +648,62 @@ func _build_grass() -> void:
 		i += 1
 	var mmi := MultiMeshInstance3D.new()
 	mmi.name = "Grass"
+	mmi.multimesh = mm
+	var gmat := StandardMaterial3D.new()
+	gmat.vertex_color_use_as_albedo = true
+	gmat.albedo_color = Color(1.0, 1.0, 1.0)
+	gmat.roughness = 1.0
+	gmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mmi.material_override = gmat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mmi)
+	_build_grass_pool()
+
+
+# v0.64 探照灯扫过的弧带里加密一波矮草：光压过来时草叶被照得发亮（抄参考里的亮草地）
+func _build_grass_pool() -> void:
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	var blade := CylinderMesh.new()
+	blade.top_radius = 0.0
+	blade.bottom_radius = 0.042
+	blade.height = 0.26
+	blade.radial_segments = 3
+	blade.rings = 1
+	mm.mesh = blade
+	var rg := RandomNumberGenerator.new()
+	rg.seed = 90210
+	var transforms: Array = []
+	var colors: Array = []
+	var guard := 0
+	while transforms.size() < 5200 and guard < 90000:
+		guard += 1
+		var ang := rg.randf_range(-1.12, 1.12)      # 以塔心朝正南 ±64°
+		var rad := rg.randf_range(2.0, 6.8)
+		var x: float = SEARCHLIGHT_POS.x + sin(ang) * rad
+		var z: float = SEARCHLIGHT_POS.z + cos(ang) * rad
+		if _dist_to_road(Vector2(x, z)) < 2.3:
+			continue
+		if _near_wreck(x, z, 2.6):
+			continue
+		if Vector2(x - SEARCHLIGHT_POS.x, z - SEARCHLIGHT_POS.z).length() < 1.75:
+			continue
+		var sc := rg.randf_range(0.55, 1.25)
+		var sy := rg.randf_range(0.75, 1.55) * sc
+		var b := Basis().rotated(Vector3.UP, rg.randf_range(0.0, TAU)).scaled(Vector3(sc, sy, sc))
+		transforms.append(Transform3D(b, Vector3(x, 0.13 * sy, z)))
+		var dry := rg.randf()
+		if dry < 0.13:
+			colors.append(Color(0.30, 0.23, 0.09).lerp(Color(0.40, 0.31, 0.12), rg.randf()))
+		else:
+			colors.append(Color(0.105, 0.150, 0.055).lerp(Color(0.235, 0.235, 0.105), rg.randf()))
+	mm.instance_count = transforms.size()
+	for i in transforms.size():
+		mm.set_instance_transform(i, transforms[i])
+		mm.set_instance_color(i, colors[i])
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "GrassPool"
 	mmi.multimesh = mm
 	var gmat := StandardMaterial3D.new()
 	gmat.vertex_color_use_as_albedo = true
@@ -4531,10 +4587,11 @@ func _run_lightdemo(delta: float) -> void:
 	var t := _light_t
 	if _bd_once(9600, t >= 0.02):
 		_bd_clear_area(Vector3(6.0, 0.0, -8.0), 18.0)
-		_gd_spawn("walker", Vector3(9.3, 0.0, -8.3), PI + 0.25)
-		_gd_spawn("walker", Vector3(10.6, 0.0, -9.4), PI - 0.30)
-		_gd_spawn("walker", Vector3(3.7, 0.0, -9.7), PI + 0.50)
-		_spawn_crate_at(Vector3(8.1, 0.0, -8.7), 41)   # 光斑会扫过这只补给箱
+		# 三只丧尸 + 补给箱都摆在下摆弧线上（塔前 3.8m 的弧），光斑左右扫时实打实从它们身上压过去
+		_gd_spawn("walker", Vector3(5.54, 0.0, -9.95), PI + 0.30)
+		_gd_spawn("walker", Vector3(7.73, 0.0, -9.34), PI - 0.10)
+		_gd_spawn("walker", Vector3(9.93, 0.0, -10.14), PI - 0.35)
+		_spawn_crate_at(Vector3(8.77, 0.0, -9.53), 41)
 		player.global_position = Vector3(6.6, 0.0, -5.6)
 		player.reset_motion()
 		player.yaw = 0.0
@@ -4547,7 +4604,7 @@ func _run_lightdemo(delta: float) -> void:
 		player.model.set_gun_aim(false)
 		_cam_pos = player.global_position + CAM_OFFSET
 		hud.title_alpha = 0.0
-		hud.show_toast("v0.63 夜更黑 · 探照灯扫到丧尸：捂眼定身、受惊后缩、被照得发白")
+		hud.show_toast("v0.64 光线：暖白探照灯 × 冷蓝夜色 · 光斑压在草地和人身上")
 	player.demo_control = true
 	player.demo_move = Vector3.ZERO
 	player.demo_run = false
@@ -4565,4 +4622,4 @@ func _run_lightdemo(delta: float) -> void:
 		player.rotation.y = 0.0
 		player.facing = Vector3(0.0, 0.0, -1.0)
 		_cam_pos = player.global_position + CAM_OFFSET
-		hud.show_toast("灯头回转 · 体积光锥 · 浮尘 · 光斑扫到谁 谁捂眼定身")
+		hud.show_toast("灯头回转 · 体积光锥 · 光束里的浮尘 · 地面光斑左右扫")

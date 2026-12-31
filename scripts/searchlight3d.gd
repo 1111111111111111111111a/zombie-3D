@@ -17,11 +17,11 @@ var sweep_period := 9.6       # 一个来回多少秒
 var sweep_phase := 0.0
 var beam_angle_deg := 11.5    # 聚光锥半角（SpotLight3D.spot_angle）
 var beam_range := 26.0
-var beam_energy := 34.0
-var beam_color := Color(0.74, 0.87, 1.0)
-var beam_intensity := 0.46    # 体积光锥亮度
-var pool_intensity := 0.34    # 地面光斑亮度
-var lens_intensity := 0.95    # 镜片光晕亮度
+var beam_energy := 52.0
+var beam_color := Color(1.0, 0.85, 0.60)   # v0.64 暖白/暖黄（像老式防空探照灯的碳弧+黄玻璃），和冷蓝夜色拉冷暖对比
+var beam_intensity := 0.42    # 体积光锥亮度
+var pool_intensity := 0.17    # 地面光斑亮度
+var lens_intensity := 0.78    # 镜片光晕亮度
 var flicker_on := true
 var cast_shadow := false
 
@@ -33,6 +33,10 @@ var beam: SpotLight3D
 var cone: MeshInstance3D
 var lens_glow: MeshInstance3D
 var pool: MeshInstance3D
+var pool_light: OmniLight3D   # 光斑地面反照（不投影）：光打在亮地上再反上来，把光斑里的人和物照亮
+var pool_light_energy := 3.4
+var spill_light: OmniLight3D  # v0.64 灯头溢光（不投影）：镜片漏出来的暖光把灯筒下沿和塔顶木架照出轮廓
+var spill_energy := 1.15
 var motes: CPUParticles3D
 var beam_mat: ShaderMaterial
 var lens_mat: ShaderMaterial
@@ -301,7 +305,7 @@ func _build_lamp() -> void:
 	lens.mesh = lm
 	var lens_m := StandardMaterial3D.new()
 	lens_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	lens_m.albedo_color = Color(1.0, 0.955, 0.86)
+	lens_m.albedo_color = Color(1.0, 0.93, 0.74)
 	lens_m.disable_receive_shadows = true
 	lens.material_override = lens_m
 	lens.position = Vector3(0.0, 0.0, LENS_Z)
@@ -310,7 +314,7 @@ func _build_lamp() -> void:
 	head.add_child(lens)
 	var ring_m := StandardMaterial3D.new()
 	ring_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	ring_m.albedo_color = Color(0.72, 0.76, 0.74)
+	ring_m.albedo_color = Color(0.78, 0.72, 0.58)
 	ring_m.disable_receive_shadows = true
 	for rr in [0.255, 0.12]:
 		var rg := MeshInstance3D.new()
@@ -369,15 +373,26 @@ func _build_lamp() -> void:
 	beam.spot_range = beam_range
 	beam.spot_angle = beam_angle_deg
 	beam.spot_angle_attenuation = 0.80
-	beam.spot_attenuation = 1.0
+	beam.spot_attenuation = 0.55
 	beam.light_energy = beam_energy
 	beam.light_color = beam_color
-	beam.light_specular = 0.55
+	beam.light_specular = 0.95
 	beam.shadow_enabled = cast_shadow
 	beam.shadow_bias = 0.06
 	beam.shadow_normal_bias = 1.5
 	beam.shadow_blur = 1.4
 	head.add_child(beam)
+
+	# ———— 灯头溢光：镜片漏出的暖光，照亮灯筒前沿 + 下面的塔顶木架（不然塔全黑只剩一个光点） ————
+	spill_light = OmniLight3D.new()
+	spill_light.name = "LampSpill"
+	spill_light.light_color = Color(1.0, 0.86, 0.64)
+	spill_light.light_energy = spill_energy
+	spill_light.omni_range = 4.2
+	spill_light.omni_attenuation = 1.5
+	spill_light.shadow_enabled = false
+	spill_light.position = Vector3(0.0, -0.10, -0.95)
+	head.add_child(spill_light)
 
 	# ———— 地面光斑（独立于塔，平铺在光束落点上） ————
 	pool_mat = ShaderMaterial.new()
@@ -394,6 +409,17 @@ func _build_lamp() -> void:
 	pool.top_level = true
 	pool.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(pool)
+
+	# 地面光斑反照灯：光打到惨白的地面后往上反，光斑里的人物正面（朝镜头这面）也能被实光打亮
+	pool_light = OmniLight3D.new()
+	pool_light.name = "PoolBounce"
+	pool_light.light_color = beam_color.lerp(Color(1.0, 0.95, 0.86), 0.30)
+	pool_light.light_energy = pool_light_energy
+	pool_light.omni_range = 4.0
+	pool_light.omni_attenuation = 1.4
+	pool_light.shadow_enabled = false
+	pool_light.top_level = true
+	add_child(pool_light)
 
 	# 光束里被照亮的浮尘（跟着落点走）
 	motes = CPUParticles3D.new()
@@ -419,10 +445,10 @@ func _build_lamp() -> void:
 	var grad := Gradient.new()
 	grad.offsets = PackedFloat32Array([0.0, 0.22, 0.72, 1.0])
 	grad.colors = PackedColorArray([
-		Color(0.85, 0.92, 1.0, 0.0),
-		Color(0.88, 0.94, 1.0, 0.75),
-		Color(0.88, 0.94, 1.0, 0.55),
-		Color(0.85, 0.92, 1.0, 0.0),
+		Color(1.0, 0.92, 0.72, 0.0),
+		Color(1.0, 0.94, 0.78, 0.75),
+		Color(1.0, 0.93, 0.74, 0.55),
+		Color(1.0, 0.92, 0.72, 0.0),
 	])
 	motes.color_ramp = grad
 	var mm := StandardMaterial3D.new()
@@ -462,40 +488,6 @@ func _make_cone_mesh(length: float, r_start: float, r_end: float, segs: int, rin
 	return st.commit()
 
 
-# v0.63 光束扫到丧尸：锥内（按人物半径放宽角度）就点亮眩目 —— 受惊后缩 + 捂眼定身 + 冷白提亮
-func _dazzle_pass() -> void:
-	if head == null or not is_inside_tree():
-		return
-	var gt: Transform3D = head.global_transform
-	var origin: Vector3 = gt.origin
-	var axis: Vector3 = (-gt.basis.z).normalized()
-	var half_ang: float = deg_to_rad(beam_angle_deg) + 0.02
-	var zs: Array = get_tree().get_nodes_in_group("zombies")
-	for z in zs:
-		if z == null or not is_instance_valid(z) or not z.has_method("dazzle"):
-			continue
-		if bool(z.get("dead")):
-			continue
-		var c: Vector3 = z.global_position + Vector3(0.0, 1.15, 0.0)
-		var v: Vector3 = c - origin
-		var d: float = v.length()
-		if d > beam_range or d < 0.6:
-			continue
-		var ang: float = acos(clampf(v.normalized().dot(axis), -1.0, 1.0))
-		if ang < half_ang + atan(0.55 / d):
-			z.dazzle(axis, 1.0)
-	# 玩家同样处理：被光扫到就打亮（不改动作/战斗）
-	var pl: Node = get_tree().get_first_node_in_group("player")
-	if pl != null and is_instance_valid(pl) and pl.has_method("searchlight_lit"):
-		var pc: Vector3 = (pl as Node3D).global_position + Vector3(0.0, 1.10, 0.0)
-		var pv: Vector3 = pc - origin
-		var pd: float = pv.length()
-		if pd <= beam_range and pd >= 0.6:
-			var pa: float = acos(clampf(pv.normalized().dot(axis), -1.0, 1.0))
-			if pa < half_ang + atan(0.55 / pd):
-				pl.searchlight_lit(1.0)
-
-
 func _process(delta: float) -> void:
 	if not _built or pivot == null:
 		return
@@ -504,7 +496,6 @@ func _process(delta: float) -> void:
 
 
 func _update_aim(_delta: float) -> void:
-	_dazzle_pass()
 	var ph := _t * TAU / sweep_period + sweep_phase
 	var s := sin(ph)
 	s = signf(s) * pow(absf(s), 0.72)   # 两端略停、中段快扫：像老机械回转
@@ -530,5 +521,10 @@ func _update_aim(_delta: float) -> void:
 	if pool != null:
 		pool.global_position = Vector3(gp.x, 0.045, gp.z)
 		pool.rotation = Vector3(-PI * 0.5, 0.0, deg_to_rad(yaw))
+	if pool_light != null:
+		pool_light.global_position = Vector3(gp.x, 0.70, gp.z)
+		pool_light.light_energy = pool_light_energy * fl
+	if spill_light != null:
+		spill_light.light_energy = spill_energy * fl
 	if motes != null:
 		motes.global_position = Vector3(gp.x, 0.30, gp.z)
