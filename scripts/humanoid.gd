@@ -1493,17 +1493,34 @@ func _palette(k: String) -> Dictionary:
 
 # 步态关键帧（每个 Vector4 = [相位 u, 髋前摆, 膝屈曲, 踝(脚尖向上为正)]；u=0 为脚跟着地）
 # 走路：脚跟着地 → 全掌踩实 → 提踵蹬地 → 屈膝收脚 → 前摆伸腿
+# v0.59 抄 LDoE 走姿重调（走速仍 3.4m/s 不改操作手感）：步频提到 15.5rad/s（一拍 0.405s≈4.9 步/秒），步幅收短（支撑相脚行程 0.772m，X0=X1=0.386）；
+# 支撑相：脚在支撑相匀速后移 1.38m/相位（脚速=3.4m/s 不滑步），膝 0.10→0.55→0.10 全程软膝不直腿，髋高 0.705→0.775→0.705（不再直腿大步跨）；
+# 摆动相：脚跟离地后膝先屈到 0.36 收脚（不向后踢），过垂直到前摆时膝峰 0.86 抬脚离地约 3-10cm，再前伸放下脚跟着地
 const GAIT_WALK := [
-	Vector4(0.00, 0.56, 0.10, 0.02),
-	Vector4(0.08, 0.47, 0.26, -0.14),
-	Vector4(0.20, 0.185, 0.16, -0.04),
-	Vector4(0.36, -0.16, 0.08, 0.02),
-	Vector4(0.46, -0.34, 0.10, -0.08),
-	Vector4(0.55, -0.44, 0.34, -0.14),
-	Vector4(0.65, -0.24, 1.02, 0.36),
-	Vector4(0.75, 0.02, 0.98, 0.34),
-	Vector4(0.86, 0.32, 0.58, 0.24),
-	Vector4(0.94, 0.52, 0.20, 0.06),
+	Vector4(0.000, 0.551, 0.10, 0.02),
+	Vector4(0.040, 0.507, 0.16, 0.01),
+	Vector4(0.080, 0.479, 0.25, -0.01),
+	Vector4(0.120, 0.455, 0.34, -0.02),
+	Vector4(0.160, 0.427, 0.43, -0.03),
+	Vector4(0.200, 0.390, 0.49, -0.03),
+	Vector4(0.240, 0.340, 0.54, -0.04),
+	Vector4(0.280, 0.277, 0.55, -0.04),
+	Vector4(0.320, 0.198, 0.54, -0.04),
+	Vector4(0.360, 0.106, 0.49, -0.03),
+	Vector4(0.400, 0.003, 0.43, -0.03),
+	Vector4(0.440, -0.109, 0.34, -0.02),
+	Vector4(0.480, -0.226, 0.25, -0.01),
+	Vector4(0.520, -0.343, 0.16, 0.01),
+	Vector4(0.560, -0.450, 0.10, 0.02),
+	Vector4(0.604, -0.430, 0.24, 0.04),
+	Vector4(0.657, -0.364, 0.36, 0.06),
+	Vector4(0.714, -0.223, 0.60, 0.07),
+	Vector4(0.771, -0.041, 0.80, 0.08),
+	Vector4(0.824, 0.141, 0.86, 0.08),
+	Vector4(0.877, 0.293, 0.79, 0.07),
+	Vector4(0.921, 0.394, 0.66, 0.05),
+	Vector4(0.965, 0.485, 0.48, 0.03),
+	Vector4(1.000, 0.551, 0.10, 0.02),
 ]
 # 奔跑：前脚掌/全掌落地 → 深屈缓冲 → 蹬地 → 后踢脚（脚跟踢向臀部）→ 前摆折腿
 # v0.17 降步频：满速步频 17.5 → 14.8 rad/s（一拍从 0.36s 放到 0.42s，跑起来手臂不再甩成风车）；
@@ -4735,7 +4752,7 @@ func _process(delta: float) -> void:
 		var rk0 := clampf((r - 0.45) / 0.55, 0.0, 1.0)
 		var ck0 := clampf(crouch_ratio, 0.0, 1.0)
 		var nominal := lerpf(lerpf(3.4, 5.8, rk0), 1.8, ck0)
-		phase_speed = lerpf(lerpf(14.0, 14.8, rk0), 12.4, ck0) * clampf(move_speed / maxf(nominal, 0.1), 0.0, 1.1)
+		phase_speed = lerpf(lerpf(15.5, 14.8, rk0), 12.4, ck0) * clampf(move_speed / maxf(nominal, 0.1), 0.0, 1.1)
 		if _mstate == "start":
 			# 起步过渡前段压着步频：先蹬地前压，0.12s 后接上进循环
 			phase_speed *= lerpf(0.25, 1.0, clampf(_mtrans_t / START_T, 0.0, 1.0))
@@ -4877,11 +4894,12 @@ func _process(delta: float) -> void:
 			foot_l.rotation.x = fl_a
 			foot_r.rotation.x = fr_a
 		# 躯干：前倾（跑步更大）+ 每步轻微点头 + 肩反向扭转 + 重心侧倾
-		run_lean = -(0.085 + 0.075 * run_k) * walk_k - cos(2.0 * TAU * (u - 0.08)) * (0.010 + 0.022 * run_k) * walk_k
+		# v0.59 抄 LDoE：走路上身更直（总前倾约 5.7°，原 8.5° 显得弓背埋头），跑步前倾保持原量级
+		run_lean = -(0.055 + 0.105 * run_k) * walk_k - cos(2.0 * TAU * (u - 0.08)) * (0.008 + 0.024 * run_k) * walk_k
 		# 背包负重（v0.15 修）：站着不再笔直——上身前倾约 6.6°（走动约 9°、跑步约 12°，蹲伏时由 crouch 的前俯接管）
-		run_lean -= PACK_LEAN * (1.0 - 0.45 * walk_k) * (1.0 - ck)
-		run_twist = -cos(TAU * (u - 0.03)) * (0.11 + 0.08 * run_k) * walk_k
-		torso_roll = -sin(TAU * u) * (0.045 - 0.015 * run_k) * walk_k
+		run_lean -= PACK_LEAN * (1.0 - 0.62 * walk_k) * (1.0 - ck)
+		run_twist = -cos(TAU * (u - 0.03)) * (0.085 + 0.105 * run_k) * walk_k
+		torso_roll = -sin(TAU * u) * (0.030 - 0.008 * run_k) * walk_k
 		# 俯视角适配（v0.14）：腿被上身挡住，把肩臂摆动和身体左右晃动放大 TOPDOWN_AMP 倍
 		run_twist *= 1.15
 		torso_roll *= TOPDOWN_AMP
@@ -4895,10 +4913,11 @@ func _process(delta: float) -> void:
 		# 幅度分「前摆 A_f / 后摆 A_b」两段，用 s*(mid + dif*s) 过渡（s=1 → A_f、s=−1 → −A_b，处处连续）
 		# 左臂：走 前 0.52 / 后 0.44 → 跑 前 1.02 / 后 0.74 rad；右臂持刀略小：走 0.44 / 0.38 → 跑 0.88 / 0.64 rad
 		# （v0.17 收：原来 1.32/0.96 的大幅摆臂在俯视角下甩得太急、像抽风，幅度收回约三成；同时跑步步频也降到 14.8，见 GAIT_RUN 注释）
-		var af_l := lerpf(0.52, 1.02, run_k)   # 左臂前摆幅度
-		var ab_l := lerpf(0.44, 0.74, run_k)   # 左臂后摆幅度
-		var af_r := lerpf(0.44, 0.88, run_k)   # 右臂持刀比左臂略小（v0.17：拿刀姿势回到和手平行后恢复原摆幅）
-		var ab_r := lerpf(0.38, 0.64, run_k)
+		# v0.59 抄 LDoE：走路手臂放松垂在体侧小幅前后摆（不再大甩/横过胸腹），跑步才大幅屈肘摆
+		var af_l := lerpf(0.36, 1.02, run_k)   # 左臂前摆幅度
+		var ab_l := lerpf(0.32, 0.74, run_k)   # 左臂后摆幅度
+		var af_r := lerpf(0.28, 0.88, run_k)   # 右臂持刀比左臂略小
+		var ab_r := lerpf(0.24, 0.64, run_k)
 		var am_l := 0.5 * (af_l + ab_l)
 		var ad_l := 0.5 * (af_l - ab_l)
 		var am_r := 0.5 * (af_r + ab_r)
@@ -4906,26 +4925,27 @@ func _process(delta: float) -> void:
 		a_l = lerpf(a_l, 0.02, walk_k) + sl_e * (am_l + ad_l * sl_e)
 		a_r = lerpf(a_r, 0.03, walk_k) + sr_e * (am_r + ad_r * sr_e) * walk_k   # 只在走/跑时摆臂，站立时=POSE_IDLE 的右臂
 		# 屈肘：走 0.26–0.50（自然下垂微屈）→ 跑 1.34±0.16（68–86°）；右臂持刀 走 0.40–0.56 → 跑 1.26±0.14（64–80°）——肘的上下抽动同步收小
-		var fl_walk := 0.26 + 0.24 * (0.5 + 0.5 * s_l)
+		# v0.59 抄 LDoE：走路肘弯收小、手臂几乎垂在体侧像钟摆前后甩，跑步才大幅屈肘
+		var fl_walk := 0.20 + 0.10 * (0.5 + 0.5 * s_l)
 		var fl_run := 1.34 + 0.16 * s_l
 		f_l = lerpf(f_l, lerpf(fl_walk, fl_run, run_k), walk_k)
-		var fr_walk := 0.40 + 0.16 * (0.5 + 0.5 * s_r)
+		var fr_walk := 0.32 + 0.10 * (0.5 + 0.5 * s_r)
 		var fr_run := 1.26 + 0.14 * s_r
 		f_r = lerpf(f_r, lerpf(fr_walk, fr_run, run_k), walk_k)
 		# 横向内收（不随脚步放大）：肘贴肋侧，前摆时整条手臂往身前中线收（拳头到胸前中线），后摆回体侧只留一点外展
-		var in_l := 0.26 + 0.18 * run_k    # 前摆内收幅度：走 0.26 rad → 跑 0.44 rad
-		var in_r := 0.20 + 0.14 * run_k    # 右手持刀，幅度略小
-		var z_l_move := -0.05 + 0.02 * run_k + in_l * maxf(0.0, sl_e) + 0.015 * maxf(0.0, -sl_e)
-		var z_r_move := 0.06 - 0.02 * run_k - in_r * maxf(0.0, sr_e) - 0.015 * maxf(0.0, -sr_e)
+		var in_l := 0.10 + 0.34 * run_k    # 前摆内收幅度：走 0.10（手臂贴着体侧摆，不横过胸腹）→ 跑 0.44
+		var in_r := 0.08 + 0.26 * run_k    # 右手持刀，幅度略小
+		var z_l_move := -0.09 + 0.04 * run_k + in_l * maxf(0.0, sl_e) + 0.015 * maxf(0.0, -sl_e)
+		var z_r_move := 0.09 - 0.04 * run_k - in_r * maxf(0.0, sr_e) - 0.015 * maxf(0.0, -sr_e)
 		z_l = lerpf(z_l, z_l_move, walk_k)
 		z_r = lerpf(z_r, z_r_move, walk_k)
 		# 肩部参与（v0.15）：随同侧摆臂前后转 + 左右交替耸动（俯视角下肩线一动一静，别只剩小臂晃）
 		var sh_k := walk_k * (0.45 + 0.55 * run_k)
-		arm_l.position = Vector3(-0.254, 0.446 + 0.014 * sl_e * sh_k, -0.026 * sl_e * sh_k)
-		arm_r.position = Vector3(0.254, 0.446 + 0.014 * sr_e * sh_k, -0.026 * sr_e * sh_k)
+		arm_l.position = Vector3(-0.254, 0.446 + 0.012 * sl_e * sh_k, -0.020 * sl_e * sh_k)
+		arm_r.position = Vector3(0.254, 0.446 + 0.012 * sr_e * sh_k, -0.020 * sr_e * sh_k)
 		# 两腿略分开（跑步更外张）
-		leg_l_z = -(0.015 + 0.04 * run_k) * walk_k
-		leg_r_z = (0.015 + 0.04 * run_k) * walk_k
+		leg_l_z = -(0.025 + 0.030 * run_k) * walk_k
+		leg_r_z = (0.025 + 0.030 * run_k) * walk_k
 		# 侧移：摆动腿往移动方向外展（左移时两腿依次往左迈，不是原地前后摆）
 		if side_abs > 0.001:
 			var wl_s := clampf((pl.y - 0.12) / 0.7, 0.0, 1.0)
@@ -4943,19 +4963,20 @@ func _process(delta: float) -> void:
 		if _mstate == "start":
 			var qst := clampf(_mtrans_t / START_T, 0.0, 1.0)
 			var wst := sin(PI * qst)
-			run_lean -= 0.26 * wst
-			run_twist += 0.09 * wst
+			run_lean -= 0.14 * wst
+			run_twist += 0.07 * wst
 		# 停步刹车：身子微后仰抵消惯性
-		run_lean += 0.11 * stop_ws
+		run_lean += 0.07 * stop_ws
 		# 重心随支撑腿左右挪（左腿支撑时重心偏左）+ 俯视角放大
-		root_x = -sin(TAU * u) * (0.035 - 0.02 * run_k) * walk_k * TOPDOWN_AMP
-		# 骨盆摆动（v0.14）：随步伐左右倾倒（摆动侧下沉）+ 与肩反向小拧
-		pelvis_roll = -sin(TAU * u) * (0.055 + 0.03 * run_k) * walk_k
-		pelvis_yaw = cos(TAU * (u - 0.03)) * (0.06 + 0.05 * run_k) * walk_k
+		root_x = -sin(TAU * u) * (0.022 - 0.010 * run_k) * walk_k * TOPDOWN_AMP
+		# 骨盆摆动（v0.14→v0.59 收）：随步伐左右倾倒（摆动侧下沉）+ 与肩反向小拧；走路不再大幅左右甩胯
+		pelvis_roll = -sin(TAU * u) * (0.040 + 0.03 * run_k) * walk_k
+		pelvis_yaw = cos(TAU * (u - 0.03)) * (0.050 + 0.05 * run_k) * walk_k
 		# 柴刀随步伐滞后轻晃
 		# 手腕稳定（v0.15）：走路柴刀随步轻晃，跑起来手腕收紧、柴刀不再甩（幅度随 run_k 收掉一半）
-		hold_theta = (0.15 + deg_to_rad(HOLD_RUN_DEG - 8.0) * run_k) * walk_k   # 站 0°、走 ~8°、跑 30°（刀尖随屈肘往前下方压）
-		weapon_rot = Vector3(hold_theta, 0.0, 0.0) + Vector3(sin(TAU * (u - 0.10)) * (0.05 + 0.01 * run_k) * walk_k, 0.0, sin(TAU * (u - 0.06)) * 0.05 * (1.0 - 0.5 * run_k) * walk_k)
+		var arm_pitch_dyn := (a_r + f_r) - 0.50   # 相对站姿（a_r 0.10 + f_r 0.40）持刀手俯仰增量
+		hold_theta = (0.06 + deg_to_rad(HOLD_RUN_DEG) * run_k) * walk_k - arm_pitch_dyn * 0.85 * (1.0 - 0.8 * run_k) * walk_k   # 手腕反向补掉摆臂/屈肘造成的俯仰，刀垂在体侧不翻
+		weapon_rot = Vector3(hold_theta, 0.0, 0.0) + Vector3(sin(TAU * (u - 0.10)) * (0.030 + 0.012 * run_k) * walk_k, 0.0, sin(TAU * (u - 0.06)) * 0.035 * (1.0 - 0.5 * run_k) * walk_k)
 		# 蹲伏潜行：上身前俯压低；手臂相对躯干回正（抵消前俯）并屈肘收在身前，左手护身、右手持刀压低；
 		# 摆臂幅度收小、扭转减半、双腿略外分（蹲得稳）、步点轻
 		if ck > 0.001:
