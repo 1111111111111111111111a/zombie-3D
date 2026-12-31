@@ -90,6 +90,8 @@ var _gd_z := {}
 var _gd_fired := {}
 var _gd_last_fire_t := -9.0
 var atmoshot_mode := false   # v0.58 氛围验收演示（--atmoshot）：正式俯视角 + 手机 HUD
+var cratedemo_mode := false  # v0.60 物资箱验收演示（--cratedemo）：去高亮 + 4 种样式，正式俯视角 + 手机 HUD
+var _cd_t := 0.0
 var _atm_t := 0.0
 var _atm_z := {}
 var _atm_fired := 0
@@ -217,6 +219,7 @@ func _ready() -> void:
 	goredemo_mode = "--goredemo" in OS.get_cmdline_user_args()
 	goretest_mode = "--gore" in OS.get_cmdline_user_args()
 	atmoshot_mode = "--atmoshot" in OS.get_cmdline_user_args()
+	cratedemo_mode = "--cratedemo" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
 	_build_grass()
@@ -363,7 +366,7 @@ func _ready() -> void:
 		player.demo_control = true
 		player.demo_move = Vector3.ZERO
 		player.demo_run = false
-	if atmoshot_mode:
+	if atmoshot_mode or cratedemo_mode:
 		player.demo_control = true
 		player.demo_move = Vector3.ZERO
 		player.demo_run = false
@@ -2426,6 +2429,8 @@ func _process(delta: float) -> void:
 		_run_goredemo(delta)
 	if atmoshot_mode and cam != null and player != null:
 		_run_atmoshot(delta)
+	if cratedemo_mode and cam != null and player != null:
+		_run_cratedemo(delta)
 	if toolclose_mode and cam != null and player != null:
 		_run_toolclose_step(delta)
 	if hud != null and player != null and not showcase_mode:
@@ -2446,6 +2451,8 @@ func _process(delta: float) -> void:
 		if _shake > 0.0:
 			_shake = maxf(0.0, _shake - delta * 4.0)
 			cam.h_offset = sin(_time * 61.0) * 0.18 * _shake
+		if cratedemo_mode:
+			_run_cratedemo_cam(delta)
 		if lootclose_mode:
 			_run_lootclose_cam(delta)
 			cam.v_offset = sin(_time * 53.0 + 1.3) * 0.16 * _shake
@@ -2829,7 +2836,7 @@ func _setup_survival() -> void:
 		demo_mode or lootclose_mode or slashrange_mode or mlock_mode or mobgun_mode or sgdemo_mode
 		or mapdemo_mode or zomdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode
 		or gunpose_mode or topgun_mode or topwalk_mode or topdown_mode or toolclose_mode
-		or builddemo_mode or buildtest_mode or goredemo_mode or goretest_mode or atmoshot_mode
+		or builddemo_mode or buildtest_mode or goredemo_mode or goretest_mode or atmoshot_mode or cratedemo_mode
 	)
 	if not _survival_core_on:
 		return
@@ -4276,3 +4283,73 @@ func _run_atmoshot(delta: float) -> void:
 		player.demo_move = Vector3.ZERO
 	if _bd_once(9308, t >= 12.40):
 		hud.show_toast("黄昏逆光 · 长影 · 尘霾暗角：材质与光照压掉塑料平光感")
+
+
+# v0.60 物资箱验收（--cratedemo）：俯视角 + 手机 HUD，11s
+# 去高亮（无光圈/信标/屏幕标签）· 4 种样式并排（医疗木箱/弹药箱/金属货箱/木条箱）→ 走到弹药箱前停稳自动搜刮开盖
+func _run_cratedemo(delta: float) -> void:
+	_cd_t += delta
+	var t := _cd_t
+	if _bd_once(9400, t >= 0.02):
+		_bd_clear_area(Vector3(0.0, 0.0, -1.0), 30.0)
+		_spawn_crate_at(Vector3(-3.00, 0.0, -1.90), 0)   # 样式 0：军绿医疗木箱
+		_spawn_crate_at(Vector3(-1.00, 0.0, -1.90), 1)   # 样式 1：军用弹药箱
+		_spawn_crate_at(Vector3(1.00, 0.0, -1.90), 2)    # 样式 3：灰蓝金属货箱
+		_spawn_crate_at(Vector3(3.00, 0.0, -1.90), 4)    # 样式 2：原木板条箱
+		player.global_position = Vector3(0.0, 0.0, 0.85)
+		player.reset_motion()
+		player.yaw = 0.0
+		player.rotation.y = 0.0
+		player.facing = Vector3(0.0, 0.0, -1.0)
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+		player.demo_crouch = false
+		player.model.equip_weapon("machete")
+		player.model.set_gun_aim(false)
+		hud.title_alpha = 0.0
+		hud.show_toast("v0.60 补给箱：去掉高亮 · 4 种样式（医疗箱 / 弹药箱 / 金属货箱 / 木条箱）")
+	player.demo_control = true
+	player.demo_run = false
+	player.demo_crouch = false
+	# 1) 站定看四种样式（0.3–3.1s，前半段镜头推近看外观）
+	if t >= 0.30 and t < 3.10:
+		player.demo_move = Vector3.ZERO
+	# 2) 走到弹药箱前停下（3.1–4.4s）
+	elif t >= 3.10 and t < 4.40:
+		var tgt := Vector3(-1.85, 0.0, -1.35)
+		var dir := tgt - player.global_position
+		dir.y = 0.0
+		player.demo_move = dir.normalized() if dir.length() > 0.10 else Vector3.ZERO
+	else:
+		player.demo_move = Vector3.ZERO
+	# 3) 停稳后自动搜刮 3.2s：蹲下翻找 → 读条 → 开盖掉物资（演示模式不跑生存核心，这里按同一套规则驱动）
+	var ac: Node3D = _crates[1] if _crates.size() > 1 else null
+	if ac != null and is_instance_valid(ac):
+		var near_d := Vector2(ac.global_position.x - player.global_position.x, ac.global_position.z - player.global_position.z).length()
+		var rummaging: bool = near_d < 2.15 and float(player.speed) < 0.65 and t >= 4.20 and not bool(ac.looted)
+		if player.model != null:
+			player.model.loot_active = rummaging
+			player.model.loot_target = ac if rummaging else null
+		if rummaging:
+			if not ac.lid_open:
+				ac.open_lid()
+			ac.set_search_progress(float(ac.search_p) + delta / 3.2)
+			player.gather_prompt = "正在搜刮补给箱… %d%%（搜刮中）" % int(float(ac.search_p) * 100.0)
+			if float(ac.search_p) >= 1.0:
+				_open_loot_crate(ac)
+		elif near_d < 2.15 and not ac.looted:
+			player.gather_prompt = "停下站稳即可搜刮补给箱"
+	if _bd_once(9401, t >= 7.60):
+		hud.show_toast("站定自动搜刮 3.2s 开盖 · 箱子本身不再带光圈/信标/屏幕标签")
+
+
+func _run_cratedemo_cam(delta: float) -> void:
+	if cam == null or player == null:
+		return
+	if _cd_t >= 3.15:
+		return
+	# 前半段：与正式俯视角同角度推近，凑近看 4 种箱子的外观细节（HUD 照常显示）
+	var focus := Vector3(0.0, 0.25, -0.55)
+	var off := Vector3(0.0, 6.2, 4.3)
+	cam.global_position = cam.global_position.lerp(focus + off, clampf(delta * 6.0, 0.0, 1.0))
+	cam.look_at(focus, Vector3.UP)

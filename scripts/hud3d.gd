@@ -431,7 +431,6 @@ func _on_draw() -> void:
 		_draw_outlined(c, Vector2(0.0, 52.0), "击杀  %d" % kills, 24, Color(0.97, 0.93, 0.84), HORIZONTAL_ALIGNMENT_CENTER, _w, 6)
 
 	# —— 手机触屏操作 UI + 小字键盘快捷键提示 ——
-	_draw_crate_markers(c)
 	_draw_pickup_feed(c)
 	if touch_ui:
 		_draw_touch_ui(c)
@@ -952,26 +951,6 @@ func _draw_pickup_feed(c: Control) -> void:
 		sb.set_corner_radius_all(6)
 		c.draw_style_box(sb, Rect2(rx - 216.0, yy - 20.0, 216.0, 26.0))
 		_draw_outlined(c, Vector2(rx - 210.0, yy), String(e["text"]), 16, col, HORIZONTAL_ALIGNMENT_RIGHT, 204.0, 4)
-
-
-func _draw_crate_markers(c: Control) -> void:
-	if cam == null or player == null or bag_open:
-		return
-	for cr in crates_ref:
-		if cr == null or not is_instance_valid(cr) or cr.looted:
-			continue
-		var d := Vector2(cr.global_position.x - player.global_position.x, cr.global_position.z - player.global_position.z).length()
-		if d > 17.0:
-			continue
-		var wp: Vector3 = cr.global_position + Vector3(0.0, 1.42, 0.0)
-		if cam.is_position_behind(wp):
-			continue
-		var sp: Vector2 = cam.unproject_position(wp)
-		var col := Color(1.0, 0.80, 0.30, 0.92)
-		c.draw_circle(sp, 5.0, col)
-		_draw_outlined(c, sp + Vector2(10.0, 6.0), "补给箱", 14, col, HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
-		if cr.search_p > 0.01:
-			c.draw_arc(sp, 15.0, -PI * 0.5, -PI * 0.5 + TAU * float(cr.search_p), 32, Color(0.45, 1.0, 0.50), 4.0, true)
 
 
 func _draw_bag_panel(c: Control) -> void:
