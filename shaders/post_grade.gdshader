@@ -17,13 +17,13 @@ uniform float edge_desat : hint_range(0.0, 1.0) = 0.35;
 
 // —— v0.64 泛光近似（亮部超阈值 → 两圈环采样加色叠回） ——
 uniform float bloom_threshold : hint_range(0.0, 1.5) = 0.58;
-uniform float bloom_strength : hint_range(0.0, 2.0) = 0.70;
+uniform float bloom_strength : hint_range(0.0, 2.0) = 0.50;
 uniform float bloom_radius : hint_range(0.0, 0.05) = 0.0105;
 // —— v0.64 移轴虚化（屏幕中部清晰，四周按椭圆距离渐糊） ——
-uniform float tilt_strength : hint_range(0.0, 1.0) = 0.90;
-uniform float tilt_start : hint_range(0.0, 0.8) = 0.30;
-uniform float tilt_end : hint_range(0.3, 1.2) = 0.66;
-uniform float tilt_radius : hint_range(0.0, 0.03) = 0.0052;
+uniform float tilt_strength : hint_range(0.0, 1.0) = 0.55;
+uniform float tilt_start : hint_range(0.0, 0.8) = 0.46;
+uniform float tilt_end : hint_range(0.3, 1.2) = 0.86;
+uniform float tilt_radius : hint_range(0.0, 0.03) = 0.0038;
 
 const float ASP = 1.7778;
 
