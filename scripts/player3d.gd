@@ -163,9 +163,32 @@ func _ready() -> void:
 	add_to_group("player")
 
 
+# v0.63 被探照灯照到：全身冷白打亮 + 体侧冷白小灯（不改姿态、不影响战斗）
+var _sl_lit_t := 0.0
+var _sl_light: OmniLight3D = null
+
+func searchlight_lit(power: float = 1.0) -> void:
+	_sl_lit_t = 0.22
+	if _sl_light == null:
+		_sl_light = OmniLight3D.new()
+		_sl_light.light_color = Color(0.80, 0.88, 1.0)
+		_sl_light.omni_range = 3.0
+		_sl_light.light_energy = 0.0
+		_sl_light.shadow_enabled = false
+		_sl_light.position = Vector3(0.0, 1.45, 0.0)
+		add_child(_sl_light)
+	_sl_light.light_energy = 4.2 * power
+
+
 func _physics_process(delta: float) -> void:
 	attack_cd = maxf(0.0, attack_cd - delta)
 	_hurt_cd = maxf(0.0, _hurt_cd - delta)
+	if _sl_lit_t > 0.0:
+		_sl_lit_t = maxf(0.0, _sl_lit_t - delta)
+	if model != null:
+		model.lit_glow = clampf(_sl_lit_t / 0.22, 0.0, 1.0)
+	if _sl_light != null and _sl_light.light_energy > 0.0:
+		_sl_light.light_energy = move_toward(_sl_light.light_energy, 0.0, delta * 22.0)
 
 	var mv := Vector3.ZERO
 	var running := false

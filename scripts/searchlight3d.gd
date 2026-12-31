@@ -368,7 +368,7 @@ func _build_lamp() -> void:
 	beam.position = Vector3(0.0, 0.0, CONE_Z)
 	beam.spot_range = beam_range
 	beam.spot_angle = beam_angle_deg
-	beam.spot_angle_attenuation = 1.25
+	beam.spot_angle_attenuation = 0.80
 	beam.spot_attenuation = 1.0
 	beam.light_energy = beam_energy
 	beam.light_color = beam_color
@@ -484,6 +484,16 @@ func _dazzle_pass() -> void:
 		var ang: float = acos(clampf(v.normalized().dot(axis), -1.0, 1.0))
 		if ang < half_ang + atan(0.55 / d):
 			z.dazzle(axis, 1.0)
+	# 玩家同样处理：被光扫到就打亮（不改动作/战斗）
+	var pl: Node = get_tree().get_first_node_in_group("player")
+	if pl != null and is_instance_valid(pl) and pl.has_method("searchlight_lit"):
+		var pc: Vector3 = (pl as Node3D).global_position + Vector3(0.0, 1.10, 0.0)
+		var pv: Vector3 = pc - origin
+		var pd: float = pv.length()
+		if pd <= beam_range and pd >= 0.6:
+			var pa: float = acos(clampf(pv.normalized().dot(axis), -1.0, 1.0))
+			if pa < half_ang + atan(0.55 / pd):
+				pl.searchlight_lit(1.0)
 
 
 func _process(delta: float) -> void:

@@ -17,6 +17,9 @@ uniform float bump_strength : hint_range(0.0, 0.2) = 0.03;
 uniform float ao_strength : hint_range(0.0, 1.0) = 0.22;
 uniform vec3 dirt_color : source_color = vec3(0.20, 0.16, 0.12);
 uniform vec3 grime_color : source_color = vec3(0.34, 0.26, 0.18);
+// v0.63 被探照灯照到时的打亮（主角材质用它；平时 energy=0 无影响）
+uniform vec3 lit_emission : source_color = vec3(0.62, 0.74, 1.0);
+uniform float lit_emission_energy = 0.0;
 
 varying vec3 lp;
 varying vec3 ln;
@@ -119,6 +122,7 @@ void fragment() {
 	ROUGHNESS = clamp(rough, 0.0, 1.0);
 	METALLIC = metallic_v;
 	SPECULAR = spec;
+	EMISSION = lit_emission * lit_emission_energy;
 
 	// 屏幕空间导数凹凸：用高度场的 dFdx/dFdy 扰动法线（Godot 官方 bump 写法）
 	// 距离衰减：离相机越远越弱，避免高频道具在远处闪烁

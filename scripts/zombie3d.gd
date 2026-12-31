@@ -133,7 +133,7 @@ func _physics_process(delta: float) -> void:
 			if model != null:
 				model.z_dazzle = false
 	if _daz_n != null and _daz_n.light_energy > 0.0:
-		_daz_n.light_energy = move_toward(_daz_n.light_energy, 0.0, delta * 16.0)
+		_daz_n.light_energy = move_toward(_daz_n.light_energy, 0.0, delta * 22.0)
 	if dead:
 		burn_t = 0.0
 		_dead_t += delta
@@ -383,12 +383,12 @@ func dazzle(light_axis: Vector3, power: float = 1.0) -> void:
 		if _daz_n == null:
 			_daz_n = OmniLight3D.new()
 			_daz_n.light_color = Color(0.80, 0.90, 1.0)
-			_daz_n.omni_range = 2.5 * scale_f
+			_daz_n.omni_range = 3.0 * scale_f
 			_daz_n.light_energy = 0.0
 			_daz_n.shadow_enabled = false
-			_daz_n.position = Vector3(0.0, 1.20 * scale_f, 0.0)
+			_daz_n.position = Vector3(0.0, 1.45 * scale_f, 0.0)
 			add_child(_daz_n)
-		_daz_n.light_energy = 1.7 * power
+		_daz_n.light_energy = 4.2 * power
 
 
 func kick_back(dir: Vector3, dist: float = 0.95, dur: float = 0.72) -> void:

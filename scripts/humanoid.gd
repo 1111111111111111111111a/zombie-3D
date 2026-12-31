@@ -187,6 +187,7 @@ var _z_daz_w := 0.0
 var _z_daz_t := 0.0
 var _z_daz_glow_w := 0.0
 var _z_daz_saved: Array = []
+var lit_glow := 0.0        # v0.63 被探照灯照到的打亮权重 0..1（外来设置，每帧刷新 emission；主角用）
 var feed_corpse: Node3D = null
 var _z_feed_w := 0.0
 var _z_feed_t := 0.0
@@ -4730,6 +4731,7 @@ func _process(delta: float) -> void:
 		_process_down(delta)
 		return
 
+	z_daz_glow_set(maxf(_z_daz_w, clampf(lit_glow, 0.0, 1.0)))
 	_t += delta
 	_update_gun_fx(delta)
 	var r := run_ratio
@@ -5404,7 +5406,7 @@ func _apply_z_life_anims(delta: float) -> void:
 	_apply_z_dazzle_glow(_z_daz_w)
 
 
-# v0.63 被强光钉住时全身泛冷白（角色材质走 decay_mottle shader 的 emission，灯扫走后原样还原）
+# v0.63 被探照灯照到时全身打亮：丧尸材质走 decay_mottle 的 emission、主角材质走 surface_wear 的 lit_emission
 func _apply_z_dazzle_glow(w: float) -> void:
 	z_daz_glow_set(w)
 
@@ -5416,17 +5418,24 @@ func z_daz_glow_set(w: float) -> void:
 		for m in mats:
 			if m is ShaderMaterial:
 				var sm := m as ShaderMaterial
-				var e0 = sm.get_shader_parameter("emission")
-				var en0 = sm.get_shader_parameter("emission_energy")
-				_z_daz_saved.append([sm, e0, float(en0) if en0 != null else 0.0])
+				if sm.get_shader_parameter("lit_emission") != null:
+					_z_daz_saved.append([sm, 1, Color(0.0, 0.0, 0.0), 0.0])
+				else:
+					var e0 = sm.get_shader_parameter("emission")
+					var en0 = sm.get_shader_parameter("emission_energy")
+					_z_daz_saved.append([sm, 0, e0 if e0 != null else Color(0.0, 0.0, 0.0), float(en0) if en0 != null else 0.0])
 	for it in _z_daz_saved:
 		var sm2 := it[0] as ShaderMaterial
-		var e0c: Color = it[1] if it[1] != null else Color(0.0, 0.0, 0.0)
-		var en0f: float = it[2]
-		if w > 0.01:
+		var kd: int = it[1]
+		var e0c: Color = it[2]
+		var en0f: float = it[3]
+		if kd == 1:
+			sm2.set_shader_parameter("lit_emission", Color(0.66, 0.78, 1.0))
+			sm2.set_shader_parameter("lit_emission_energy", 0.55 * w)
+		elif w > 0.01:
 			if en0f < 0.5:
-				sm2.set_shader_parameter("emission", e0c.lerp(Color(0.42, 0.56, 0.88), w))
-				sm2.set_shader_parameter("emission_energy", 0.42 * w)
+				sm2.set_shader_parameter("emission", e0c.lerp(Color(0.52, 0.66, 0.96), w))
+				sm2.set_shader_parameter("emission_energy", 0.80 * w)
 			else:
 				sm2.set_shader_parameter("emission_energy", maxf(en0f, 2.2 * w))
 		else:
