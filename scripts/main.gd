@@ -465,10 +465,10 @@ func _build_env() -> void:
 	env.sky = sky
 	# 环境光：冷蓝常量（不吃天空亮度），暗部压冷压深，和余烬暖光 + 冷白探照灯拉开冷暖三层
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.36, 0.48, 0.72)
-	env.ambient_light_energy = 0.80
+	env.ambient_light_color = Color(0.40, 0.51, 0.74)
+	env.ambient_light_energy = 0.96
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.10
+	env.tonemap_exposure = 1.14
 	env.tonemap_white = 4.2
 	# 尘霾：远处泛暗黄褐雾，压住远景、拉开纵深
 	env.fog_enabled = true
@@ -481,8 +481,8 @@ func _build_env() -> void:
 
 	var sun := DirectionalLight3D.new()
 	sun.name = "Sun"
-	sun.light_color = Color(0.58, 0.68, 0.92)
-	sun.light_energy = 0.52
+	sun.light_color = Color(0.62, 0.70, 0.92)
+	sun.light_energy = 0.60
 	sun.rotation_degrees = Vector3(-23.0, -58.0, 0.0)   # 近乎贴地：余烬斜阳 + 很长的影子
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 50.0
@@ -497,7 +497,7 @@ func _build_env() -> void:
 	var fill := DirectionalLight3D.new()
 	fill.name = "ColdFill"
 	fill.light_color = Color(0.40, 0.54, 0.86)
-	fill.light_energy = 0.24
+	fill.light_energy = 0.34
 	fill.rotation_degrees = Vector3(-46.0, 128.0, 0.0)
 	fill.shadow_enabled = false
 	add_child(fill)

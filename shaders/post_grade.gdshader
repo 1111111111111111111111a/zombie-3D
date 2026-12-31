@@ -4,12 +4,12 @@ shader_type canvas_item;
 uniform sampler2D screen_tex : hint_screen_texture, filter_linear, repeat_disable;
 
 uniform float saturation : hint_range(0.0, 1.5) = 0.90;
-uniform float contrast : hint_range(0.5, 1.6) = 1.10;
-uniform float lift : hint_range(0.0, 0.1) = 0.007;
+uniform float contrast : hint_range(0.5, 1.6) = 1.05;
+uniform float lift : hint_range(0.0, 0.1) = 0.011;
 uniform vec3 shadow_tint : source_color = vec3(0.86, 0.96, 1.10);
 uniform vec3 high_tint : source_color = vec3(1.04, 1.00, 0.94);
 uniform float split_amount : hint_range(0.0, 1.0) = 0.65;
-uniform float vignette_strength : hint_range(0.0, 1.0) = 0.34;
+uniform float vignette_strength : hint_range(0.0, 1.0) = 0.26;
 uniform float vignette_start : hint_range(0.0, 1.0) = 0.36;
 uniform float vignette_end : hint_range(0.5, 1.4) = 0.86;
 uniform float grain_strength : hint_range(0.0, 0.2) = 0.022;
