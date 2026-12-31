@@ -182,6 +182,11 @@ var hunch := 0.0
 # v0.53 丧尸去木偶收势 + 吃尸体
 var hide_backpack := false
 var z_feeding := false
+var z_dazzle := false      # v0.63 被探照灯直射：抬手挡眼、偏头躲光、原地打颤
+var _z_daz_w := 0.0
+var _z_daz_t := 0.0
+var _z_daz_glow_w := 0.0
+var _z_daz_saved: Array = []
 var feed_corpse: Node3D = null
 var _z_feed_w := 0.0
 var _z_feed_t := 0.0
@@ -4690,6 +4695,8 @@ func die() -> void:
 	_dead_t = 0.0
 	attack_t = -1.0
 	hit_t = 0.0
+	_z_daz_w = 0.0
+	z_daz_glow_set(0.0)
 
 
 func set_alpha(a: float) -> void:
@@ -5378,6 +5385,54 @@ func _apply_z_life_anims(delta: float) -> void:
 			_meat_chunk.scale = Vector3.ONE * maxf(ma, 0.01)
 	elif _meat_chunk != null:
 		_meat_chunk.visible = false
+	# v0.63 探照灯直射眩目：双臂抬起横在脸前挡光、偏头眯眼、上身后仰打颤（权重 0.10s 抬起 / 0.30s 放下）
+	_z_daz_w = move_toward(_z_daz_w, 1.0 if z_dazzle else 0.0, delta / (0.10 if z_dazzle else 0.30))
+	if _z_daz_w > 0.002:
+		_z_daz_t += delta
+		var dw := _z_daz_w
+		var side := 1.0 if _z_asym >= 0.0 else -1.0
+		var jit := sin(_z_daz_t * 23.0) * 0.05 + sin(_z_daz_t * 37.3 + 1.3) * 0.03
+		torso.rotation.x = lerpf(torso.rotation.x, -0.05 + 0.03 * sin(_z_daz_t * 9.0), dw)
+		torso.rotation.y = lerp_angle(torso.rotation.y, 0.30 * side, dw)
+		torso.rotation.z = lerpf(torso.rotation.z, 0.06 * side + jit * 0.25, dw)
+		head.rotation = head.rotation.lerp(Vector3(-0.40 + 0.09 * sin(_z_daz_t * 13.0), 0.48 * side + jit * 1.6, 0.20 * side), dw)
+		arm_l.rotation = arm_l.rotation.lerp(Vector3(1.95 + jit, 0.0, 0.36), dw)
+		arm_r.rotation = arm_r.rotation.lerp(Vector3(1.82 - jit, 0.0, -0.32), dw)
+		fore_l.rotation.x = lerpf(fore_l.rotation.x, 1.42, dw)
+		fore_r.rotation.x = lerpf(fore_r.rotation.x, 1.52, dw)
+		root_visual.position.x += 0.022 * sin(_z_daz_t * 31.0) * dw
+	_apply_z_dazzle_glow(_z_daz_w)
+
+
+# v0.63 被强光钉住时全身泛冷白（角色材质走 decay_mottle shader 的 emission，灯扫走后原样还原）
+func _apply_z_dazzle_glow(w: float) -> void:
+	z_daz_glow_set(w)
+
+func z_daz_glow_set(w: float) -> void:
+	if absf(w - _z_daz_glow_w) < 0.02:
+		return
+	_z_daz_glow_w = w
+	if _z_daz_saved.is_empty() and w > 0.01:
+		for m in mats:
+			if m is ShaderMaterial:
+				var sm := m as ShaderMaterial
+				var e0 = sm.get_shader_parameter("emission")
+				var en0 = sm.get_shader_parameter("emission_energy")
+				_z_daz_saved.append([sm, e0, float(en0) if en0 != null else 0.0])
+	for it in _z_daz_saved:
+		var sm2 := it[0] as ShaderMaterial
+		var e0c: Color = it[1] if it[1] != null else Color(0.0, 0.0, 0.0)
+		var en0f: float = it[2]
+		if w > 0.01:
+			if en0f < 0.5:
+				sm2.set_shader_parameter("emission", e0c.lerp(Color(0.42, 0.56, 0.88), w))
+				sm2.set_shader_parameter("emission_energy", 0.42 * w)
+			else:
+				sm2.set_shader_parameter("emission_energy", maxf(en0f, 2.2 * w))
+		else:
+			sm2.set_shader_parameter("emission", e0c)
+			sm2.set_shader_parameter("emission_energy", en0f)
+
 
 func _z_stag_ok() -> bool:
 	return _z_rec_t >= 0.0

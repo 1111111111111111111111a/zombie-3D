@@ -462,6 +462,30 @@ func _make_cone_mesh(length: float, r_start: float, r_end: float, segs: int, rin
 	return st.commit()
 
 
+# v0.63 光束扫到丧尸：锥内（按人物半径放宽角度）就点亮眩目 —— 受惊后缩 + 捂眼定身 + 冷白提亮
+func _dazzle_pass() -> void:
+	if head == null or not is_inside_tree():
+		return
+	var gt: Transform3D = head.global_transform
+	var origin: Vector3 = gt.origin
+	var axis: Vector3 = (-gt.basis.z).normalized()
+	var half_ang: float = deg_to_rad(beam_angle_deg) + 0.02
+	var zs: Array = get_tree().get_nodes_in_group("zombies")
+	for z in zs:
+		if z == null or not is_instance_valid(z) or not z.has_method("dazzle"):
+			continue
+		if bool(z.get("dead")):
+			continue
+		var c: Vector3 = z.global_position + Vector3(0.0, 1.15, 0.0)
+		var v: Vector3 = c - origin
+		var d: float = v.length()
+		if d > beam_range or d < 0.6:
+			continue
+		var ang: float = acos(clampf(v.normalized().dot(axis), -1.0, 1.0))
+		if ang < half_ang + atan(0.55 / d):
+			z.dazzle(axis, 1.0)
+
+
 func _process(delta: float) -> void:
 	if not _built or pivot == null:
 		return
@@ -470,6 +494,7 @@ func _process(delta: float) -> void:
 
 
 func _update_aim(_delta: float) -> void:
+	_dazzle_pass()
 	var ph := _t * TAU / sweep_period + sweep_phase
 	var s := sin(ph)
 	s = signf(s) * pow(absf(s), 0.72)   # 两端略停、中段快扫：像老机械回转

@@ -453,11 +453,11 @@ func _build_env() -> void:
 	var env := Environment.new()
 	var sky := Sky.new()
 	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = Color(0.055, 0.075, 0.145)
-	sm.sky_horizon_color = Color(0.74, 0.35, 0.17)
-	sm.sky_curve = 0.075
-	sm.ground_bottom_color = Color(0.03, 0.03, 0.035)
-	sm.ground_horizon_color = Color(0.22, 0.14, 0.10)
+	sm.sky_top_color = Color(0.045, 0.060, 0.120)
+	sm.sky_horizon_color = Color(0.55, 0.25, 0.12)
+	sm.sky_curve = 0.06
+	sm.ground_bottom_color = Color(0.022, 0.022, 0.030)
+	sm.ground_horizon_color = Color(0.16, 0.10, 0.07)
 	sm.sun_angle_max = 6.0
 	sm.sun_curve = 0.08
 	sky.sky_material = sm
@@ -465,24 +465,24 @@ func _build_env() -> void:
 	env.sky = sky
 	# 环境光：冷蓝常量（不吃天空亮度），暗部压冷压深，和余烬暖光 + 冷白探照灯拉开冷暖三层
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.40, 0.50, 0.78)
-	env.ambient_light_energy = 0.80
+	env.ambient_light_color = Color(0.32, 0.44, 0.82)
+	env.ambient_light_energy = 0.68
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.14
+	env.tonemap_exposure = 1.12
 	env.tonemap_white = 4.0
 	# 尘霾：远处泛暗黄褐雾，压住远景、拉开纵深
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.34, 0.27, 0.22)
+	env.fog_light_color = Color(0.24, 0.19, 0.19)
 	env.fog_light_energy = 1.0
 	env.fog_density = 0.013
-	env.fog_sky_affect = 0.55
+	env.fog_sky_affect = 0.52
 	we.environment = env
 	add_child(we)
 
 	var sun := DirectionalLight3D.new()
 	sun.name = "Sun"
-	sun.light_color = Color(1.0, 0.60, 0.36)
-	sun.light_energy = 1.15
+	sun.light_color = Color(1.0, 0.44, 0.22)
+	sun.light_energy = 0.92
 	sun.rotation_degrees = Vector3(-23.0, -58.0, 0.0)   # 近乎贴地：余烬斜阳 + 很长的影子
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 50.0
@@ -496,8 +496,8 @@ func _build_env() -> void:
 	# 冷色逆光补灯（不投影）：暗面有冷边光，轮廓不再被均匀环境光糊平
 	var fill := DirectionalLight3D.new()
 	fill.name = "ColdFill"
-	fill.light_color = Color(0.36, 0.52, 0.95)
-	fill.light_energy = 0.34
+	fill.light_color = Color(0.34, 0.50, 0.95)
+	fill.light_energy = 0.30
 	fill.rotation_degrees = Vector3(-46.0, 128.0, 0.0)
 	fill.shadow_enabled = false
 	add_child(fill)
@@ -4547,7 +4547,7 @@ func _run_lightdemo(delta: float) -> void:
 		player.model.set_gun_aim(false)
 		_cam_pos = player.global_position + CAM_OFFSET
 		hud.title_alpha = 0.0
-		hud.show_toast("v0.62 光线：黄昏入夜 · 瞭望塔探照灯左右来回扫")
+		hud.show_toast("v0.63 夜更黑 · 探照灯扫到丧尸：捂眼定身、受惊后缩、被照得发白")
 	player.demo_control = true
 	player.demo_move = Vector3.ZERO
 	player.demo_run = false
@@ -4565,4 +4565,4 @@ func _run_lightdemo(delta: float) -> void:
 		player.rotation.y = 0.0
 		player.facing = Vector3(0.0, 0.0, -1.0)
 		_cam_pos = player.global_position + CAM_OFFSET
-		hud.show_toast("灯头回转 · 体积光锥 · 光束里的浮尘 · 地面光斑左右扫")
+		hud.show_toast("灯头回转 · 体积光锥 · 浮尘 · 光斑扫到谁 谁捂眼定身")

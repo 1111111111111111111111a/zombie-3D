@@ -51,6 +51,10 @@ var _rng := RandomNumberGenerator.new()
 
 
 var spike_slow_t := 0.0
+# v0.63 探照灯直射眩目：>0 表示正被强光打中（灯每帧刷新 0.26s），期间捂眼定身、不出手、被照得发白
+var dazzle_t := 0.0
+var _daz_on := false
+var _daz_n: OmniLight3D = null
 var _wall_target: Node = null
 var _wall_swing := false
 
@@ -120,6 +124,16 @@ func setup(k: String, pos: Vector3, player_ref: Node3D) -> void:
 
 func _physics_process(delta: float) -> void:
 	_gore_update_stumps(delta)
+	# v0.63 眩目计时：灯每帧刷 dazzle_t，熄了就把捂眼姿态和提亮光收回去
+	if _daz_on:
+		if dazzle_t > 0.0:
+			dazzle_t = maxf(0.0, dazzle_t - delta)
+		else:
+			_daz_on = false
+			if model != null:
+				model.z_dazzle = false
+	if _daz_n != null and _daz_n.light_energy > 0.0:
+		_daz_n.light_energy = move_toward(_daz_n.light_energy, 0.0, delta * 16.0)
 	if dead:
 		burn_t = 0.0
 		_dead_t += delta
@@ -191,6 +205,19 @@ func _physics_process(delta: float) -> void:
 			return
 	elif model != null and model.z_feeding:
 		model.z_feeding = false
+	# v0.63 探照灯直射：原地捂眼挡光定身、不出手（受惊后缩那一下靠 _knock 滑步），光扫走了再接着追
+	if _daz_on:
+		_swing_t = -1.0
+		model.run_ratio = move_toward(model.run_ratio, 0.0, delta * 6.0)
+		model.chase_target = 0.0
+		model.ground_speed = 0.0
+		velocity = Vector3(_knock.x, 0.0, _knock.z)
+		_knock = _knock.move_toward(Vector3.ZERO, 14.0 * delta)
+		move_and_slide()
+		global_position.y = 0.0
+		rotation.y = yaw
+		facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
+		return
 	# v0.18 被踢中：趔趄着往后退两步（两段步态速度峰，身体后仰乱抓由 model.play_stagger 演），期间不出手
 	if _stag_t > 0.0:
 		_stag_t -= delta
@@ -338,6 +365,32 @@ func _wander(delta: float) -> Vector3:
 
 
 # v0.18 被踢中：打断出手/前冲，趔趄着沿 dir 方向后退两步（约 dist 米），带后仰踉跄动画
+# v0.63 被探照灯直射：刚照到的一瞬受惊后缩 + 脸前爆一撮冷白闪光粒子 + 身上冷白提亮；之后原地捂眼打颤
+func dazzle(light_axis: Vector3, power: float = 1.0) -> void:
+	if dead:
+		return
+	dazzle_t = 0.26
+	if not _daz_on:
+		_daz_on = true
+		if model != null:
+			model.z_dazzle = true
+		var kd := Vector3(light_axis.x, 0.0, light_axis.z)
+		if kd.length() > 0.05:
+			_knock = kd.normalized() * 3.4 * scale_f
+		_swing_t = -1.0
+		state = "chase"
+		FX3D.burst(get_parent(), global_position + Vector3(0.0, 1.42 * scale_f, 0.0), Color(0.86, 0.94, 1.0), 12, 2.8, 0.06, 0.32, 1.5, Vector3.UP, 50.0)
+		if _daz_n == null:
+			_daz_n = OmniLight3D.new()
+			_daz_n.light_color = Color(0.80, 0.90, 1.0)
+			_daz_n.omni_range = 2.5 * scale_f
+			_daz_n.light_energy = 0.0
+			_daz_n.shadow_enabled = false
+			_daz_n.position = Vector3(0.0, 1.20 * scale_f, 0.0)
+			add_child(_daz_n)
+		_daz_n.light_energy = 1.7 * power
+
+
 func kick_back(dir: Vector3, dist: float = 0.95, dur: float = 0.72) -> void:
 	if dead:
 		return
@@ -400,6 +453,7 @@ func apply_burn(dps: float, dur: float) -> void:
 
 func _die(d: Vector3) -> void:
 	burn_t = 0.0
+	_daz_on = false
 	dead = true
 	state = "dead"
 	collision_layer = 0
