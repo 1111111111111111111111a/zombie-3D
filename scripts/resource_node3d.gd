@@ -240,10 +240,11 @@ func _build_hemp() -> void:
 	_bar_top_y = 1.45
 	var soil := FX3D.faceted_sphere(0.42, 6, 3, 0.12)
 	_part(_pivot, soil, Color(0.22, 0.19, 0.13), Vector3(0.0, 0.02, 0.0), Vector3.ZERO, Vector3(1.0, 0.16, 1.0))
-	var stalk_col := Color(0.30, 0.44, 0.17)
-	var leaf_col := Color(0.36, 0.56, 0.22)
-	var leaf_hi := Color(0.46, 0.66, 0.28)
-	var bud_col := Color(0.62, 0.70, 0.36)
+	# v0.58 氛围：麻丛从荧光黄绿压到灰橄榄绿（枯旧色调）
+	var stalk_col := Color(0.25, 0.30, 0.15)
+	var leaf_col := Color(0.26, 0.37, 0.17)
+	var leaf_hi := Color(0.35, 0.43, 0.21)
+	var bud_col := Color(0.50, 0.50, 0.28)
 	for i in 7:
 		var a := float(i) * TAU / 7.0 + _rng.randf_range(-0.2, 0.2)
 		var spread := _rng.randf_range(0.12, 0.26)

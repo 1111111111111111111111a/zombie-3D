@@ -89,6 +89,10 @@ var _gd_t := 0.0
 var _gd_z := {}
 var _gd_fired := {}
 var _gd_last_fire_t := -9.0
+var atmoshot_mode := false   # v0.58 氛围验收演示（--atmoshot）：正式俯视角 + 手机 HUD
+var _atm_t := 0.0
+var _atm_z := {}
+var _atm_fired := 0
 var _bkey_prev := {}
 var survival_mode := false   # 搜刮+回血+背包制作闭环验收（--survival）
 var lootclose_mode := false
@@ -212,6 +216,7 @@ func _ready() -> void:
 	buildtest_mode = "--build" in OS.get_cmdline_user_args()
 	goredemo_mode = "--goredemo" in OS.get_cmdline_user_args()
 	goretest_mode = "--gore" in OS.get_cmdline_user_args()
+	atmoshot_mode = "--atmoshot" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
 	_build_grass()
@@ -339,6 +344,8 @@ func _ready() -> void:
 		_zom_b.visible = false
 		_zom_w.model.run_ratio = 0.40
 	_build_camera()
+	_build_post_fx()
+	_build_dust()
 	_build_hud()
 	build_sys = BuildSysScript.new()
 	build_sys.name = "BuildSystem"
@@ -356,6 +363,11 @@ func _ready() -> void:
 		player.demo_control = true
 		player.demo_move = Vector3.ZERO
 		player.demo_run = false
+	if atmoshot_mode:
+		player.demo_control = true
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+		player.demo_crouch = false
 	if goretest_mode:
 		call_deferred("_run_gore_test")
 	if slashrange_mode:
@@ -400,44 +412,132 @@ func _ready() -> void:
 # —————————————————— 环境 ——————————————————
 
 func _build_env() -> void:
+	# v0.58 氛围：黄昏逆光 + 冷灰环境光 + 尘霾雾，压掉“正午平光塑料感”
 	var we := WorldEnvironment.new()
 	var env := Environment.new()
 	var sky := Sky.new()
 	var sm := ProceduralSkyMaterial.new()
-	sm.sky_top_color = Color(0.15, 0.23, 0.42)
-	sm.sky_horizon_color = Color(0.90, 0.62, 0.40)
-	sm.sky_curve = 0.12
-	sm.ground_bottom_color = Color(0.09, 0.09, 0.08)
-	sm.ground_horizon_color = Color(0.50, 0.40, 0.30)
-	sm.sun_angle_max = 8.0
-	sm.sun_curve = 0.1
+	sm.sky_top_color = Color(0.17, 0.22, 0.33)
+	sm.sky_horizon_color = Color(0.78, 0.50, 0.30)
+	sm.sky_curve = 0.09
+	sm.ground_bottom_color = Color(0.09, 0.08, 0.07)
+	sm.ground_horizon_color = Color(0.42, 0.31, 0.22)
+	sm.sun_angle_max = 6.0
+	sm.sun_curve = 0.08
 	sky.sky_material = sm
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.66
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.tonemap_exposure = 0.95
+	# 环境光改成冷灰蓝常量（不再吃天空亮度）：暗部变冷变深，和暖色主光形成冷暖对比
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.47, 0.58, 0.78)
+	env.ambient_light_energy = 0.56
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.10
+	env.tonemap_white = 4.0
+	# 尘霾：远处（屏幕上方）泛黄褐雾，拉开纵深
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.64, 0.59, 0.52)
-	env.fog_light_energy = 0.6
-	env.fog_density = 0.004
-	env.fog_sky_affect = 0.2
+	env.fog_light_color = Color(0.70, 0.60, 0.45)
+	env.fog_light_energy = 1.0
+	env.fog_density = 0.011
+	env.fog_sky_affect = 0.35
 	we.environment = env
 	add_child(we)
 
 	var sun := DirectionalLight3D.new()
 	sun.name = "Sun"
-	sun.light_color = Color(1.0, 0.90, 0.76)
-	sun.light_energy = 1.15
-	sun.rotation_degrees = Vector3(-46.0, -40.0, 0.0)
+	sun.light_color = Color(1.0, 0.86, 0.68)
+	sun.light_energy = 1.85
+	sun.rotation_degrees = Vector3(-33.0, -58.0, 0.0)   # 压低压角：影子拉长
 	sun.shadow_enabled = true
 	sun.directional_shadow_max_distance = 50.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
 	sun.shadow_bias = 0.05
 	sun.shadow_normal_bias = 1.6
-	sun.shadow_blur = 1.6
+	sun.shadow_blur = 1.4
+	sun.shadow_opacity = 0.92
 	add_child(sun)
+
+	# 冷色逆光补灯（不投影）：暗面有冷边光，轮廓不再被均匀环境光糊平
+	var fill := DirectionalLight3D.new()
+	fill.name = "ColdFill"
+	fill.light_color = Color(0.38, 0.55, 0.92)
+	fill.light_energy = 0.40
+	fill.rotation_degrees = Vector3(-42.0, 128.0, 0.0)
+	fill.shadow_enabled = false
+	add_child(fill)
+
+
+# —— v0.58 后处理调色层（HUD 之下；GL Compatibility 没有 SSAO/Glow/色彩校正，用 2D 全屏 shader 做）——
+func _build_post_fx() -> void:
+	if has_node("PostFX") or DisplayServer.get_name() == "headless":
+		return
+	var layer := CanvasLayer.new()
+	layer.name = "PostFX"
+	layer.layer = 0   # HUD 是默认 layer=1，压在它下面，交互界面保持原色清晰
+	add_child(layer)
+	var rect := ColorRect.new()
+	rect.name = "Grade"
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	rect.color = Color(1.0, 1.0, 1.0, 1.0)
+	rect.anchor_left = 0.0
+	rect.anchor_top = 0.0
+	rect.anchor_right = 1.0
+	rect.anchor_bottom = 1.0
+	rect.offset_left = 0.0
+	rect.offset_top = 0.0
+	rect.offset_right = 0.0
+	rect.offset_bottom = 0.0
+	var m := ShaderMaterial.new()
+	m.shader = load("res://shaders/post_grade.gdshader")
+	rect.material = m
+	layer.add_child(rect)
+
+
+# —— v0.58 空气里的浮尘/灰烬微粒（跟着镜头，慢慢斜飘下落）——
+func _build_dust() -> void:
+	if cam == null or cam.has_node("DustMotes") or DisplayServer.get_name() == "headless":
+		return
+	var p := CPUParticles3D.new()
+	p.name = "DustMotes"
+	p.amount = 110
+	p.lifetime = 9.0
+	p.preprocess = 9.0
+	p.randomness = 0.6
+	p.local_coords = false
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = Vector3(10.5, 3.2, 7.0)
+	p.position = Vector3(0.0, -6.8, -3.4)   # 相机局部：正好铺在俯视角画面区域
+	p.direction = Vector3(0.7, -0.22, 0.4)
+	p.spread = 55.0
+	p.gravity = Vector3(0.10, -0.06, 0.05)
+	p.initial_velocity_min = 0.10
+	p.initial_velocity_max = 0.34
+	p.scale_amount_min = 0.45
+	p.scale_amount_max = 1.35
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.085, 0.085)
+	p.mesh = qm
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.18, 0.75, 1.0])
+	grad.colors = PackedColorArray([
+		Color(0.95, 0.86, 0.66, 0.0),
+		Color(0.95, 0.86, 0.66, 0.50),
+		Color(0.92, 0.82, 0.62, 0.42),
+		Color(0.92, 0.82, 0.62, 0.0),
+	])
+	p.color_ramp = grad
+	var dm := StandardMaterial3D.new()
+	dm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dm.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	dm.billboard_keep_scale = true
+	dm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dm.vertex_color_use_as_albedo = true
+	dm.albedo_color = Color(1.0, 1.0, 1.0, 1.0)
+	dm.disable_receive_shadows = true
+	dm.no_depth_test = false
+	p.material_override = dm
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cam.add_child(p)
 
 
 func _build_ground() -> void:
@@ -446,11 +546,9 @@ func _build_ground() -> void:
 	var pm := PlaneMesh.new()
 	pm.size = Vector2(WORLD_SIZE, WORLD_SIZE)
 	mi.mesh = pm
-	var mat := StandardMaterial3D.new()
-	mat.albedo_texture = load("res://assets/tex/ground.png")
-	mat.roughness = 1.0
-	mat.metallic = 0.0
-	mat.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://shaders/ground_waste.gdshader")
+	mat.set_shader_parameter("albedo_tex", load("res://assets/tex/ground.png"))
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
@@ -504,10 +602,10 @@ func _build_grass() -> void:
 		mm.set_instance_transform(i, Transform3D(b, Vector3(x, 0.15 * sy, z)))
 		var dry := rng.randf()
 		var col: Color
-		if dry < 0.14:
-			col = Color(0.24, 0.20, 0.07).lerp(Color(0.32, 0.26, 0.10), rng.randf())
+		if dry < 0.16:
+			col = Color(0.21, 0.16, 0.06).lerp(Color(0.28, 0.21, 0.085), rng.randf())
 		else:
-			col = Color(0.09, 0.17, 0.05).lerp(Color(0.20, 0.27, 0.09), rng.randf())
+			col = Color(0.070, 0.100, 0.042).lerp(Color(0.155, 0.160, 0.070), rng.randf())
 		mm.set_instance_color(i, col)
 		i += 1
 	var mmi := MultiMeshInstance3D.new()
@@ -2326,6 +2424,8 @@ func _process(delta: float) -> void:
 		_run_builddemo(delta)
 	if goredemo_mode and cam != null and player != null:
 		_run_goredemo(delta)
+	if atmoshot_mode and cam != null and player != null:
+		_run_atmoshot(delta)
 	if toolclose_mode and cam != null and player != null:
 		_run_toolclose_step(delta)
 	if hud != null and player != null and not showcase_mode:
@@ -2729,7 +2829,7 @@ func _setup_survival() -> void:
 		demo_mode or lootclose_mode or slashrange_mode or mlock_mode or mobgun_mode or sgdemo_mode
 		or mapdemo_mode or zomdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode
 		or gunpose_mode or topgun_mode or topwalk_mode or topdown_mode or toolclose_mode
-		or builddemo_mode or buildtest_mode or goredemo_mode or goretest_mode
+		or builddemo_mode or buildtest_mode or goredemo_mode or goretest_mode or atmoshot_mode
 	)
 	if not _survival_core_on:
 		return
@@ -4116,3 +4216,63 @@ func _run_goredemo(delta: float) -> void:
 	if _bd_once(9013, t >= 15.60):
 		player.model.set_gun_aim(false)
 		hud.show_toast("断肢 · 斩首 · 爆头 · 贯穿躯干：血泊与飞散肉块留在地上")
+
+
+# v0.58 氛围验收（--atmoshot）：正式俯视角 + 手机 HUD，15s
+# 走土路（路边蹲地吃尸的丧尸/补给箱/长影子）→ 柴刀三连击斩首出血泊 → 切手枪爆头 → 斜走收尾看尘霾与暗角
+func _run_atmoshot(delta: float) -> void:
+	_atm_t += delta
+	var t := _atm_t
+	if _bd_once(9300, t >= 0.02):
+		_bd_clear_area(Vector3(0.0, 0.0, -4.0), 30.0)
+		_build_ambient_corpses()
+		_spawn_crate_at(Vector3(3.2, 0.0, -3.4), 11)
+		_spawn_crate_at(Vector3(-3.8, 0.0, -2.4), 23)
+		player.global_position = Vector3(0.0, 0.0, 0.0)
+		player.reset_motion()
+		player.yaw = 0.0
+		player.rotation.y = 0.0
+		player.facing = Vector3(0.0, 0.0, -1.0)
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+		player.demo_crouch = false
+		player.model.equip_weapon("machete")
+		player.model.set_gun_aim(false)
+		hud.title_alpha = 0.0
+		hud.show_toast("v0.58 氛围：黄昏逆光 · 尘霾纵深 · 冷暗部 · 暗角胶片颗粒")
+	player.demo_control = true
+	player.demo_run = false
+	player.demo_crouch = false
+	# 1) 沿土路往前走（0.75–2.85s）
+	if t >= 0.75 and t < 2.85:
+		player.demo_move = Vector3(0.0, 0.0, -1.0)
+	elif t < 9.40:
+		player.demo_move = Vector3.ZERO
+	# 2) 柴刀三连击（V→L→R，第三刀致命斩首）
+	if _bd_once(9301, t >= 3.30):
+		_atm_z["A"] = _gd_spawn("walker", player.global_position + Vector3(0.15, 0.0, -1.55), PI)
+	if _bd_once(9302, t >= 3.75):
+		player.try_attack()
+	if _bd_once(9303, t >= 4.80):
+		player.try_attack()
+	if _bd_once(9304, t >= 5.85):
+		player.try_attack()
+	# 3) 手枪爆头
+	if _bd_once(9305, t >= 6.85):
+		player.switch_weapon("pistol")
+	if _bd_once(9306, t >= 7.45):
+		_atm_z["B"] = _gd_spawn("walker", player.global_position + Vector3(1.15, 0.0, -3.00), PI, 18.0)
+	if t >= 7.68 and _atm_fired < 2:
+		var zb = _atm_z.get("B", null)
+		if zb != null and is_instance_valid(zb) and not bool(zb.get("dead")):
+			if _gd_fire_at(zb):
+				_atm_fired += 1
+	# 4) 切回柴刀斜走收尾（9.4–11.2s），然后站定看环境
+	if _bd_once(9307, t >= 9.40):
+		player.switch_weapon("machete")
+	if t >= 9.60 and t < 11.20:
+		player.demo_move = Vector3(-0.55, 0.0, -0.85)
+	elif t >= 11.20:
+		player.demo_move = Vector3.ZERO
+	if _bd_once(9308, t >= 12.40):
+		hud.show_toast("黄昏逆光 · 长影 · 尘霾暗角：材质与光照压掉塑料平光感")
