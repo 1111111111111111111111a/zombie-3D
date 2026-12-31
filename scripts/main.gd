@@ -19,6 +19,24 @@ const ROAD_PTS := [
 ]
 
 const LootCrateScript = preload("res://scripts/loot_crate3d.gd")
+const WreckCarScript = preload("res://scripts/car_wreck3d.gd")
+# v0.61 废弃车布置点：[x, z, 样式(0轿车/1两厢/2皮卡/3厢货/4烧毁), 朝向角度(999=沿路方向), seed, 缩放]
+const WRECK_SPOTS := [
+	[-10.6, 2.30, 0, 999.0, 101, 1.0],
+	[-20.0, 3.35, 4, 999.0, 102, 1.0],
+	[-30.6, 5.45, 2, 999.0, 103, 1.0],
+	[10.2, -6.6, 3, 999.0, 104, 1.0],
+	[16.4, -14.7, 1, 999.0, 105, 1.0],
+	[24.6, -22.8, 0, 999.0, 106, 1.0],
+	[33.6, -29.0, 2, 999.0, 107, 1.0],
+	[42.0, -33.2, 3, 999.0, 108, 1.0],
+	[-14.8, 6.9, 1, 130.0, 109, 1.0],
+	[19.5, 2.6, 4, 55.0, 110, 1.0],
+	[-4.3, -17.4, 2, -40.0, 111, 1.0],
+	[6.4, -16.8, 3, 30.0, 112, 1.0],
+	[-24.6, -6.6, 1, 110.0, 113, 1.0],
+	[11.8, 13.6, 0, -70.0, 114, 1.0],
+]
 
 var rng := RandomNumberGenerator.new()
 var player: Player3D
@@ -91,6 +109,8 @@ var _gd_fired := {}
 var _gd_last_fire_t := -9.0
 var atmoshot_mode := false   # v0.58 氛围验收演示（--atmoshot）：正式俯视角 + 手机 HUD
 var cratedemo_mode := false  # v0.60 物资箱验收演示（--cratedemo）：去高亮 + 4 种样式，正式俯视角 + 手机 HUD
+var cardemo_mode := false    # v0.61 废弃车验收演示（--cardemo）：5 种废弃车一排过镜，俯视角 + 手机 HUD
+var _car_t := 0.0
 var _cd_t := 0.0
 var _atm_t := 0.0
 var _atm_z := {}
@@ -220,6 +240,7 @@ func _ready() -> void:
 	goretest_mode = "--gore" in OS.get_cmdline_user_args()
 	atmoshot_mode = "--atmoshot" in OS.get_cmdline_user_args()
 	cratedemo_mode = "--cratedemo" in OS.get_cmdline_user_args()
+	cardemo_mode = "--cardemo" in OS.get_cmdline_user_args()
 	_build_env()
 	_build_ground()
 	_build_grass()
@@ -228,6 +249,7 @@ func _ready() -> void:
 		if gm != null:
 			gm.visible = false
 	_build_props()
+	_build_wrecks()
 	_build_scatter()
 	_spawn_player()
 	var _has_uf := false
@@ -366,7 +388,7 @@ func _ready() -> void:
 		player.demo_control = true
 		player.demo_move = Vector3.ZERO
 		player.demo_run = false
-	if atmoshot_mode or cratedemo_mode:
+	if atmoshot_mode or cratedemo_mode or cardemo_mode:
 		player.demo_control = true
 		player.demo_move = Vector3.ZERO
 		player.demo_run = false
@@ -596,6 +618,8 @@ func _build_grass() -> void:
 		var x := rng.randf_range(-44.0, 44.0)
 		var z := rng.randf_range(-44.0, 36.0)
 		if _dist_to_road(Vector2(x, z)) < 2.6:
+			continue
+		if _near_wreck(x, z, 3.0):
 			continue
 		if x > -16.5 and x < -7.5 and z > -14.0 and z < -8.0:
 			continue
@@ -999,6 +1023,54 @@ func _spawn_hemp(pos: Vector3, seed_val: int, s: float = 1.0) -> ResourceNode3D:
 	r.impact.connect(_on_resource_impact)
 	return r
 
+# —————————————————— v0.61 废弃车 ——————————————————
+
+func _near_wreck(x: float, z: float, rad: float) -> bool:
+	for w in WRECK_SPOTS:
+		if Vector2(x - float(w[0]), z - float(w[1])).length() < rad:
+			return true
+	return false
+
+
+# 最近一段道路的切线方向（沿路摆车用）
+func _road_dir_at(x: float, z: float) -> Vector2:
+	var p := Vector2(x, z)
+	var best := 1e9
+	var bdir := Vector2(0.0, -1.0)
+	for i in range(ROAD_PTS.size() - 1):
+		var a: Vector2 = ROAD_PTS[i]
+		var b: Vector2 = ROAD_PTS[i + 1]
+		var ab := b - a
+		var t := clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
+		var d := p.distance_to(a + ab * t)
+		if d < best:
+			best = d
+			bdir = ab.normalized()
+	return bdir
+
+
+func _spawn_wreck(pos: Vector3, style: int, yaw_deg: float, seed_v: int, s: float = 1.0) -> Node3D:
+	var c: Node3D = WreckCarScript.new()
+	add_child(c)
+	c.global_position = Vector3(pos.x, 0.0, pos.z)
+	var yaw := 0.0
+	if yaw_deg >= 900.0:
+		# 沿路方向：车头(-Z)对齐道路切线，再按 seed 歪一点点头尾，像抛锚/被撞歪
+		var dir := _road_dir_at(pos.x, pos.z)
+		yaw = atan2(-dir.x, -dir.y) + deg_to_rad((float(seed_v % 7) - 3.0) * 3.5)
+	else:
+		yaw = deg_to_rad(yaw_deg)
+	c.rotation.y = yaw
+	c.setup_car(seed_v, style)
+	c.scale = Vector3.ONE * s
+	return c
+
+
+func _build_wrecks() -> void:
+	for w in WRECK_SPOTS:
+		_spawn_wreck(Vector3(float(w[0]), 0.0, float(w[1])), int(w[2]), float(w[3]), int(w[4]), float(w[5]))
+
+
 func _build_scatter() -> void:
 	# 树丛
 	var clusters := [
@@ -1024,7 +1096,7 @@ func _build_scatter() -> void:
 			var rr := sqrt(rng.randf()) * radius
 			var x := center.x + cos(ang) * rr
 			var z := center.z + sin(ang) * rr
-			if absf(x) > 44.0 or absf(z) > 44.0 or _in_clearing(x, z) or _in_shack_zone(x, z):
+			if absf(x) > 44.0 or absf(z) > 44.0 or _in_clearing(x, z) or _in_shack_zone(x, z) or _near_wreck(x, z, 3.7):
 				continue
 			var p := Vector3(x, 0.0, z)
 			if not _far_from(_tree_positions, p, 2.7):
@@ -1040,7 +1112,7 @@ func _build_scatter() -> void:
 		tries2 += 1
 		var x2 := rng.randf_range(-40.0, 40.0)
 		var z2 := rng.randf_range(-40.0, 30.0)
-		if _in_clearing(x2, z2) or _in_shack_zone(x2, z2):
+		if _in_clearing(x2, z2) or _in_shack_zone(x2, z2) or _near_wreck(x2, z2, 3.5):
 			continue
 		var dr := _dist_to_road(Vector2(x2, z2))
 		if dr < 3.2 or dr > 9.0:
@@ -1059,7 +1131,7 @@ func _build_scatter() -> void:
 		tries3 += 1
 		var x3 := rng.randf_range(-38.0, 38.0)
 		var z3 := rng.randf_range(-38.0, 30.0)
-		if _in_clearing(x3, z3) or _in_shack_zone(x3, z3):
+		if _in_clearing(x3, z3) or _in_shack_zone(x3, z3) or _near_wreck(x3, z3, 3.0):
 			continue
 		var p3 := Vector3(x3, 0.0, z3)
 		if not _far_from(_tree_positions, p3, 2.2) or not _far_from(_rock_positions, p3, 3.0):
@@ -1080,6 +1152,8 @@ func _build_scatter() -> void:
 		Vector2(-16.4, 3.4), Vector2(18.2, -9.4),
 	]
 	for i in hemp_pts.size():
+		if _near_wreck(hemp_pts[i].x, hemp_pts[i].y, 1.6):
+			continue
 		_spawn_hemp(Vector3(hemp_pts[i].x, 0.0, hemp_pts[i].y), 810 + i, 1.0)
 
 
@@ -2431,6 +2505,8 @@ func _process(delta: float) -> void:
 		_run_atmoshot(delta)
 	if cratedemo_mode and cam != null and player != null:
 		_run_cratedemo(delta)
+	if cardemo_mode and cam != null and player != null:
+		_run_cardemo(delta)
 	if toolclose_mode and cam != null and player != null:
 		_run_toolclose_step(delta)
 	if hud != null and player != null and not showcase_mode:
@@ -2453,6 +2529,8 @@ func _process(delta: float) -> void:
 			cam.h_offset = sin(_time * 61.0) * 0.18 * _shake
 		if cratedemo_mode:
 			_run_cratedemo_cam(delta)
+		if cardemo_mode:
+			_run_cardemo_cam(delta)
 		if lootclose_mode:
 			_run_lootclose_cam(delta)
 			cam.v_offset = sin(_time * 53.0 + 1.3) * 0.16 * _shake
@@ -2836,7 +2914,7 @@ func _setup_survival() -> void:
 		demo_mode or lootclose_mode or slashrange_mode or mlock_mode or mobgun_mode or sgdemo_mode
 		or mapdemo_mode or zomdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode
 		or gunpose_mode or topgun_mode or topwalk_mode or topdown_mode or toolclose_mode
-		or builddemo_mode or buildtest_mode or goredemo_mode or goretest_mode or atmoshot_mode or cratedemo_mode
+		or builddemo_mode or buildtest_mode or goredemo_mode or goretest_mode or atmoshot_mode or cratedemo_mode or cardemo_mode
 	)
 	if not _survival_core_on:
 		return
@@ -4352,4 +4430,67 @@ func _run_cratedemo_cam(delta: float) -> void:
 	var focus := Vector3(0.0, 0.25, -0.55)
 	var off := Vector3(0.0, 6.2, 4.3)
 	cam.global_position = cam.global_position.lerp(focus + off, clampf(delta * 6.0, 0.0, 1.0))
+	cam.look_at(focus, Vector3.UP)
+
+
+# v0.61 废弃车验收（--cardemo）：俯视角 + 手机 HUD，13s
+# 5 种废弃车一字排开（轿车 / 两厢 / 皮卡 / 厢货 / 烧毁）→ 先全景，再贴近从左到右过一遍
+func _run_cardemo(delta: float) -> void:
+	_car_t += delta
+	var t := _car_t
+	if _bd_once(9500, t >= 0.02):
+		_bd_clear_area(Vector3(0.0, 0.0, -0.5), 30.0)
+		var xs := [-5.6, -2.8, 0.0, 2.8, 5.6]
+		var yaws := [0.0, 0.10, -0.06, 0.08, 0.0]
+		for i in 5:
+			_spawn_wreck(Vector3(xs[i], 0.0, -0.4), i, rad_to_deg(yaws[i]), 201 + i, 1.0)
+		player.global_position = Vector3(0.0, 0.0, 4.6)
+		player.reset_motion()
+		player.yaw = 0.0
+		player.rotation.y = 0.0
+		player.facing = Vector3(0.0, 0.0, -1.0)
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+		player.demo_crouch = false
+		player.model.equip_weapon("machete")
+		player.model.set_gun_aim(false)
+		hud.title_alpha = 0.0
+		hud.show_toast("v0.61 废弃车：锈蚀轿车 / 褪色两厢 / 皮卡 / 厢式货车 / 烧毁车壳")
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.demo_crouch = false
+	if _bd_once(9501, t >= 3.7):
+		hud.show_toast("车漆褪色 + 锈斑 + 落灰流痕 · 破窗碎玻璃 / 亏气胎 / 甩开的车门 / 缺轮垫砖")
+	# 第三段（12.5s 起）：切回正式跟拍镜头，走到土路边看实际摆放的抛锚轿车
+	if _bd_once(9502, t >= 12.45):
+		player.global_position = Vector3(-9.2, 0.0, 4.4)
+		player.reset_motion()
+		player.yaw = 0.0
+		player.rotation.y = 0.0
+		player.facing = Vector3(0.0, 0.0, -1.0)
+		_cam_pos = player.global_position + CAM_OFFSET
+		hud.show_toast("土路沿线与路边散落的废弃车（障碍物碰撞已加，走不过去）")
+
+
+func _run_cardemo_cam(delta: float) -> void:
+	if cam == null or player == null:
+		return
+	var t := _car_t
+	var focus: Vector3
+	var off: Vector3
+	if t >= 12.45:
+		return
+	if t < 3.6:
+		focus = Vector3(0.0, 0.45, -0.20)
+		off = Vector3(0.0, 11.4, 8.4)
+	elif t < 11.4:
+		var u := smoothstep(3.6, 11.4, t)
+		focus = Vector3(lerpf(-4.9, 4.9, u), 0.45, -0.30)
+		off = Vector3(0.0, 7.8, 5.8)
+	else:
+		var v := smoothstep(11.4, 12.4, t)
+		focus = Vector3(lerpf(4.9, 0.0, v), 0.45, -0.20)
+		off = Vector3(0.0, lerpf(7.8, 11.4, v), lerpf(5.8, 8.4, v))
+	cam.global_position = focus + off
 	cam.look_at(focus, Vector3.UP)
