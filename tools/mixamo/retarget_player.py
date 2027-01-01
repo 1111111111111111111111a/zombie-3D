@@ -139,7 +139,79 @@ def frame_vec(anim, rest, t):
     return out
 
 
-def retarget(path):
+# ———— v0.70 走路步幅放大（主角步行 3.4 m/s，Walk.glb 原本只有 1.69 m/s；不放大就只能 2 倍速播成小碎步）————
+LEG_T, LEG_S = 0.40, 0.405      # 主角 大腿长 / 小腿长（与 humanoid.gd _stance_ankle 一致）
+ANKLE_H, TOE_F, HEEL_B = 0.095, 0.20, 0.07   # 脚踝离地高 / 脚尖前伸 / 脚跟后伸（模型腿局部）
+
+
+def _sole(r, base):
+    hip, knee, ft = r[base], r[base + 2], r[base + 3]
+    za = LEG_T * math.sin(hip) + LEG_S * math.sin(hip + knee)
+    ya = 0.90 + r[0] - (LEG_T * math.cos(hip) + LEG_S * math.cos(hip + knee))
+    toe = (za + TOE_F * math.cos(ft), ya - ANKLE_H + TOE_F * math.sin(ft))
+    heel = (za - HEEL_B * math.cos(ft), ya - ANKLE_H - HEEL_B * math.sin(ft))
+    return toe, heel
+
+
+def _ground(rows):
+    """按脚底最低点重新反解 root_y，保证放大步幅后支撑脚仍踩地不悬空"""
+    for r in rows:
+        lo = 9.0
+        for base in (13, 17):
+            for p in _sole(r, base):
+                lo = min(lo, p[1])
+        r[0] = round(r[0] - lo, 4)
+
+
+def _contact(r):
+    best = None
+    for nm, base in (('L', 13), ('R', 17)):
+        for j, p in enumerate(_sole(r, base)):
+            if best is None or p[1] < best[2]:
+                best = (nm + str(j), p[0], p[1])
+    return best
+
+
+def _walk_speed(rows, fps):
+    """支撑脚着地点在连续帧里的后移速度（m/s），用来标定一个循环走过多少米"""
+    ds = []
+    n = len(rows)
+    c = [_contact(r) for r in rows]
+    for i in range(n):
+        j = (i + 1) % n
+        if c[i][2] < 0.012 and c[j][2] < 0.012 and c[i][0] == c[j][0]:
+            ds.append(-(c[j][1] - c[i][1]) * fps)
+    ds.sort()
+    return ds[len(ds) // 2] if ds else 0.0
+
+
+def contact_phase(rows, fps):
+    """左脚触地（脚跟落地）所在相位 u∈[0,1)：取左踝最低点往前回溯到刚贴地的那一帧。
+    运行时用它把腿的相位对齐到程序摆臂/骨盆/脚步声的 u=0（左脚跟着地），否则会顺拐。"""
+    ys = []
+    for r in rows:
+        hip, knee = r[13], r[15]
+        ys.append(0.90 + r[0] - (LEG_T * math.cos(hip) + LEG_S * math.cos(hip + knee)))
+    n = len(rows)
+    lo = min(ys)
+    i = ys.index(lo)
+    steps = 0
+    while steps < n and ys[(i - 1) % n] < lo + 0.02:
+        i = (i - 1) % n
+        steps += 1
+    return round(i / float(n), 3)
+
+
+def amplify_stride(rows, k):
+    """把大腿前后摆幅绕均值放大 k 倍（步幅变长），再重新接地"""
+    for col in (13, 17):
+        m = sum(r[col] for r in rows) / len(rows)
+        for r in rows:
+            r[col] = round(m + (r[col] - m) * k, 4)
+    _ground(rows)
+
+
+def retarget(path, amp=1.0):
     anim = Anim(path)
     rest = rest_basis(anim)
     ts = anim.times
@@ -156,24 +228,37 @@ def retarget(path):
         # 缝补：以首帧为基准，把「末帧→首帧」的跳变均匀摊回整个周期，保证首尾连续不顿
         d = [rows[-1][c] - rows[0][c] for c in range(len(rows[0]))]
         for i in range(N):
-            k = i / float(N)
-            rows[i] = [round(rows[i][c] - d[c] * k, 4) for c in range(len(rows[i]))]
+            kk = i / float(N)
+            rows[i] = [round(rows[i][c] - d[c] * kk, 4) for c in range(len(rows[i]))]
         period = n / fps
+    if abs(amp - 1.0) > 1e-6:
+        amplify_stride(rows, amp)
+    est = _walk_speed(rows, fps)
+    c0 = contact_phase(rows, fps)
     out = list(rows) + [list(rows[0])]
-    return {'dur': round(period, 4), 'fps': fps, 'frames': len(rows), 'data': out}
+    return {'dur': round(period, 4), 'fps': fps, 'frames': len(rows), 'data': out, '_est': est, 'c0': c0}
 
 
 def main():
     src = sys.argv[1] if len(sys.argv) > 1 else 'all'
     out_path = os.path.join(HERE, '..', '..', 'assets', 'mixamo', 'player_motion.json')
     clips = {}
-    specs = [('walk', 'Walk.glb', 1.69), ('run', 'Standard_Run.glb', 3.13), ('jog', 'Slow_Run.glb', 2.21)]
-    for name, fn, loop_m in specs:
+    WALK_AMP = 1.0    # v0.70：步幅放大先不用（1.4 倍会把髋压得很低、上下弹 15cm）；走路怪的主因是腿和摆臂差 0.3 周期=顺拐，见 c0
+    specs = [('walk', 'Walk.glb', 1.69, WALK_AMP), ('run', 'Standard_Run.glb', 3.13, 1.0), ('jog', 'Slow_Run.glb', 2.21, 1.0)]
+    for name, fn, loop_m, amp in specs:
         if src != 'all' and src != name:
             continue
-        c = retarget(os.path.join(HERE, fn))
+        path = os.path.join(HERE, fn)
+        if abs(amp - 1.0) > 1e-6:
+            base = retarget(path, 1.0)
+            c = retarget(path, amp)
+            loop_m = round(loop_m * c['_est'] / max(base['_est'], 1e-3), 2)   # 用原速标定循环距离
+        else:
+            c = retarget(path, 1.0)
+        c.pop('_est', None)
         c['loop_m'] = loop_m
         c['src'] = fn
+        c['amp'] = amp
         clips[name] = c
     if os.path.exists(out_path) and src != 'all':
         old = json.load(open(out_path))

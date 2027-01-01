@@ -947,20 +947,27 @@ func _build_player(p: Dictionary) -> void:
 	_fseg(weapon, Vector3(0.052, -0.036, 0.022), Vector3(0.032, -0.050, 0.046), 0.0125, 0.0118, p["skin"])
 	_fseg(weapon, Vector3(0.032, -0.050, 0.046), Vector3(0.002, -0.048, 0.052), 0.0115, 0.010, p["skin"])
 	machete_node = _node(weapon, Vector3.ZERO)
-	_cbox(machete_node, Vector3(0.054, 0.055, 0.078), Vector3(0.0, 0.135, 0.0), p["grip"], 0.015)
-	_cbox(machete_node, Vector3(0.05, 0.21, 0.058), Vector3(0.0, 0.025, 0.0), p["grip"], 0.018)
-	for gy in [-0.03, 0.03, 0.09]:
-		_cbox(machete_node, Vector3(0.056, 0.022, 0.064), Vector3(0.0, gy, 0.0), p["wrap"], 0.008)
-	_cbox(machete_node, Vector3(0.048, 0.042, 0.155), Vector3(0.0, -0.085, 0.0), p["metal"], 0.015, 0.5, 0.45)
+	# v0.70 柴刀重做（用户：拿刀不像握着刀——旧模型 15.6cm 宽的护手块跟刀身一样宽、柄几乎全被拳头包住，
+	# 俯视角下只剩「拳头下面直接一片宽钢板」，像抓着刀身/木板）。改成正常柴刀比例：
+	#   木柄加长（拳下露出约 6cm 缠布柄，能看清手握在柄上）→ 小护手（只比柄略宽）→ 收窄收短的钢刀身（宽 10cm/长 47cm，钢灰不惨白）+ 刀背血槽
+	_cbox(machete_node, Vector3(0.046, 0.044, 0.060), Vector3(0.0, 0.132, 0.0), p["grip"], 0.012)             # 柄尾块
+	_cbox(machete_node, Vector3(0.044, 0.245, 0.050), Vector3(0.0, 0.022, 0.0), p["grip"], 0.014)            # 木柄（y −0.100 … +0.145）
+	for gy in [-0.066, -0.036, 0.0, 0.036, 0.072]:
+		_cbox(machete_node, Vector3(0.049, 0.017, 0.055), Vector3(0.0, gy, 0.0), p["wrap"], 0.006)           # 缠布防滑纹（拳下 −0.066 一圈露在外面）
+	_cbox(machete_node, Vector3(0.034, 0.018, 0.098), Vector3(0.0, -0.094, 0.0), Color(0.30, 0.30, 0.33), 0.006, 0.55, 0.45)  # 小护手（铁）
+	_cbox(machete_node, Vector3(0.048, 0.014, 0.056), Vector3(0.0, -0.079, 0.0), Color(0.46, 0.47, 0.50), 0.004, 0.6, 0.4)   # 柄口铁箍
 	var blade := MeshInstance3D.new()
 	blade.mesh = ModelKit.extrude_polygon(PackedVector2Array([
-		Vector2(0.05, 0.0), Vector2(0.056, -0.44), Vector2(0.03, -0.60), Vector2(-0.04, -0.665),
-		Vector2(-0.085, -0.60), Vector2(-0.10, -0.44), Vector2(-0.088, -0.22), Vector2(-0.062, -0.03), Vector2(-0.055, 0.0),
-	]), 0.026)
-	blade.material_override = _mat(p["blade"], 0.30, 0.65)
+		Vector2(0.034, 0.0), Vector2(0.040, -0.10), Vector2(0.040, -0.27), Vector2(0.028, -0.385),
+		Vector2(-0.004, -0.465), Vector2(-0.036, -0.445), Vector2(-0.054, -0.375), Vector2(-0.062, -0.29),
+		Vector2(-0.050, -0.15), Vector2(-0.038, -0.03), Vector2(-0.032, 0.0),
+	]), 0.022)
+	blade.material_override = _mat(p["blade"], 0.32, 0.62)
 	blade.rotation.y = PI * 0.5
-	blade.position = Vector3(0.0, -0.105, 0.0)
+	blade.position = Vector3(0.0, -0.103, 0.0)
 	machete_node.add_child(blade)
+	# 刀背血槽（细长深钢条，略高出刀面 1–2mm，让刀身有钢件层次不糊成一片）
+	_cbox(machete_node, Vector3(0.0252, 0.31, 0.011), Vector3(0.0, -0.265, 0.006), Color(0.33, 0.36, 0.42), 0.003, 0.6, 0.42)
 
 	# 枪械模型（同样挂在 weapon 下，随右手移动；坐标口径：-Z = 枪口方向，+Y = 枪身上方/瞄具方向，握把沿 Y 穿过拳心）
 	rifle_node = _node(weapon, Vector3.ZERO)
@@ -1478,7 +1485,7 @@ func _palette(k: String) -> Dictionary:
 			"boots": Color(0.28, 0.20, 0.13), "boots_light": Color(0.40, 0.30, 0.20), "sole": Color(0.10, 0.085, 0.07),
 			"pack": Color(0.46, 0.36, 0.24), "pack_dark": Color(0.33, 0.25, 0.16), "roll": Color(0.58, 0.30, 0.20),
 			"wrap": Color(0.42, 0.36, 0.27), "metal": Color(0.62, 0.60, 0.54),
-			"grip": Color(0.24, 0.16, 0.10), "blade": Color(0.80, 0.82, 0.86),
+			"grip": Color(0.30, 0.20, 0.12), "blade": Color(0.60, 0.64, 0.70),
 			"eye": Color(0.07, 0.06, 0.05), "eye_white": Color(0.79, 0.74, 0.66), "iris": Color(0.33, 0.22, 0.13),
 			"brow": Color(0.24, 0.17, 0.12), "lip": Color(0.80, 0.60, 0.49), "lip_light": Color(0.83, 0.64, 0.52),
 			"mouth": Color(0.25, 0.135, 0.115), "blood": Color(0.30, 0.06, 0.05),
@@ -5107,13 +5114,18 @@ func _process(delta: float) -> void:
 			var pm_t := walk_k * dir_ok * (1.0 - ck) * (1.0 - stop_ws)
 			if _mstate == "stop":
 				pm_t = 0.0
-			_pm_w = move_toward(_pm_w, pm_t, delta / 0.09)
+			_pm_w = move_toward(_pm_w, pm_t, delta / 0.12)
 		else:
 			_pm_w = 0.0
 		if _pm_w > 0.001:
 			var php := fposmod(run_phase / TAU, 1.0)
-			var vw := _pm_eval("walk", php)
-			var vr := _pm_eval("run", php)
+			# v0.70 腿相位对齐：重定向片段里左脚触地在 u≈0.29（走）/0.39（跑），不是 0。加 c0 偏移后
+			# 「左脚落地 ↔ 右臂前摆 / 骨盆摆动 / 脚步声」才对得上；不加时腿比摆臂超前三成周期 = 顺拐（同侧手脚一起前伸），
+			# 走路看着别扭又说不出哪不对，起步第一帧也会从腾空半蹲直接切进来
+			var c0w := float(_pm_bank["walk"].get("c0", 0.0))
+			var c0r := float(_pm_bank["run"].get("c0", 0.0))
+			var vw := _pm_eval("walk", fposmod(php + c0w, 1.0))
+			var vr := _pm_eval("run", fposmod(php + c0r, 1.0))
 			var pw := _pm_w
 			root_y = lerpf(root_y, lerpf(vw[0], vr[0], run_k), pw)
 			leg_l_x = lerpf(leg_l_x, lerpf(vw[13], vr[13], run_k), pw)
