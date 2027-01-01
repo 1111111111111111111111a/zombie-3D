@@ -191,6 +191,11 @@ const Z_FEED_PERIOD := 3.0
 var _z_rec_t := -1.0
 var _z_rec_dur := 1.08
 var _z_rec_ph := 0.0
+# —— v0.65 Mixamo 驱动丧尸（行走/追击/攻击）：离线重定向好的关节角曲线，见 assets/mixamo/zombie_motion.json ——
+const ZM_PATH := "res://assets/mixamo/zombie_motion.json"
+static var _zm_bank: Dictionary = {}
+var _zm_ph_w := 0.0
+var _zm_ph_c := 0.0
 # 丧尸站立/行走（v0.21）：不对称拖步、卡顿节奏、站↔走缓冲
 var _z_init := false
 var _z_asym := 1.0
@@ -5042,6 +5047,9 @@ func _process(delta: float) -> void:
 		var cad := cad_base * (1.0 + 0.09 * sin(_t * 0.63 + _z_seed) + 0.06 * sin(_t * 1.71 + _z_seed * 2.3))
 		cad *= 1.0 + 0.20 * maxf(0.0, sin(_t * 0.83 + _z_seed * 4.7))
 		_z_phase += delta * cad * adv * g
+		if _zm_ready():
+			_zm_ph_w = fposmod(_zm_ph_w + delta * adv * g * gs / maxf(float(_zm_bank["walk"]["loop_m"]), 0.2), 1.0)
+			_zm_ph_c = fposmod(_zm_ph_c + delta * adv * g * gs / maxf(float(_zm_bank["chase"]["loop_m"]), 0.2), 1.0)
 		var zp := _z_phase
 		var wob := sin(_t * TAU / 3.4 + _z_seed)        # 2–4s 缓慢摇晃
 		var wob2 := sin(_t * TAU / 2.7 + _z_seed * 1.7)
@@ -5111,6 +5119,36 @@ func _process(delta: float) -> void:
 		z_head_roll = (0.11 * _z_asym + wob * 0.035) * (1.0 - g) + (0.12 * _z_asym + 0.055 * sin(zp + 0.8) + 0.03 * sin(zp * 2.0 + 0.3)) * g
 		z_head_yaw = 0.06 * sin(zp + 0.4) * g + wob2 * 0.03 * (1.0 - g)
 		z_head_pitch = -(0.085 + 0.02 * _z_move) + 0.035 * c + 0.025 * sin(zp * 2.0 + 0.6) * g + 0.03 * maxf(0.0, sin(_t * 0.7 + _z_seed)) * (1.0 - g)
+		# v0.65 Mixamo 驱动（移动时生效，站立仍是原程序化待机）：腿/躯干/头/手臂取 Sad_Walk→Swagger_Walk 的关节曲线，按 g 淡入
+		if _zm_ready():
+			var zm_wk := _zm_eval("walk", _zm_ph_w)
+			var zm_ch := _zm_eval("chase", _zm_ph_c)
+			var zm := PackedFloat32Array()
+			zm.resize(21)
+			for zi in range(21):
+				zm[zi] = lerpf(zm_wk[zi], zm_ch[zi], c)
+			var zm_b := g
+			leg_l_x = lerpf(leg_l_x, zm[13], zm_b)
+			leg_l_z = lerpf(leg_l_z, zm[14], zm_b)
+			shin_l_x = lerpf(shin_l_x, zm[15], zm_b)
+			leg_r_x = lerpf(leg_r_x, zm[17], zm_b)
+			leg_r_z = lerpf(leg_r_z, zm[18], zm_b)
+			shin_r_x = lerpf(shin_r_x, zm[19], zm_b)
+			root_y = lerpf(root_y, zm[0], zm_b)
+			var zm_lean := lerpf(run_lean - hunch, zm[1], zm_b)
+			run_lean = zm_lean + hunch
+			var zm_tw := lerpf(z_twist, zm[2], zm_b)
+			z_twist = zm_tw
+			torso_roll = lerpf(torso_roll, zm[3], zm_b)
+			z_head_pitch = lerpf(z_head_pitch, zm[4] + zm_lean * 0.28, zm_b)
+			z_head_yaw = lerpf(z_head_yaw, zm[5] + zm_tw * 0.55, zm_b)
+			z_head_roll = lerpf(z_head_roll, zm[6], zm_b)
+			a_l = lerpf(a_l, zm[7], zm_b)
+			z_l = lerpf(z_l, zm[8], zm_b)
+			f_l = lerpf(f_l, zm[9], zm_b)
+			a_r = lerpf(a_r, zm[10], zm_b)
+			z_r = lerpf(z_r, zm[11], zm_b)
+			f_r = lerpf(f_r, zm[12], zm_b)
 
 	# 腿（玩家的站立错步已并入关键帧，丧尸沿用直腿）
 	var leg_l_base := 0.0
@@ -5177,7 +5215,14 @@ func _process(delta: float) -> void:
 			posed = true
 		else:
 			_act_w = move_toward(_act_w, 0.0, delta / 0.10)
-			if kind != "player":
+			if kind != "player" and _zm_ready():
+				# v0.65 丧尸攻击：Mixamo Zombie_Headbutt 重定向（起势0.30s→头槌0.45s→收势~1.0s），按 ATK_DUR 压缩，整段直接写关节
+				_zm_apply_attack(p)
+				posed = true
+				if attack_t <= 0.0:
+					_z_rec_t = 0.0
+					_z_rec_ph = float(z_atk_v) * 1.91 + _z_seed * 0.7
+			elif kind != "player":
 				# 丧尸抓挠 + 咬（v0.25）：蓄势（收身抬爪、张嘴）→ 右爪斜着抓下 + 头猛地前探下咬（前腿跨出、躯干前压）→ 左爪补抓 → 收势，不是抬手往下砸
 				var base_row: Array = [0.0, a_r, 0.0, z_r, a_l, 0.0, z_l, f_r, f_l, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
 				var zsets: Array = Z_ATK_BRUTE if kind == "brute" else Z_ATK_WALKER
@@ -5311,6 +5356,75 @@ func _process(delta: float) -> void:
 
 
 # ———— v0.53 丧尸攻击后收势（LDoE/明日之后：回身直腰、松肘半抬爪戒备、喘气起伏、甩头环顾、重心倒换）+ 蹲地吃尸体 ————
+# —— v0.65 Mixamo 动作曲线读取（JSON：每帧 21 个数：rootY,lean,twist,roll,headPitch,headYaw,headRoll,aLx,aLz,fLx,aRx,aRz,fRx,legLx,legLz,shinL,footL,legRx,legRz,shinR,footR）——
+func _zm_ready() -> bool:
+	if kind == "player":
+		return false
+	if not _zm_bank.is_empty():
+		return true
+	if not FileAccess.file_exists(ZM_PATH):
+		return false
+	var f := FileAccess.open(ZM_PATH, FileAccess.READ)
+	if f == null:
+		return false
+	var j = JSON.parse_string(f.get_as_text())
+	if typeof(j) != TYPE_DICTIONARY or not (j as Dictionary).has("walk"):
+		return false
+	_zm_bank = j
+	return true
+
+
+func _zm_eval(clip: String, phase: float) -> PackedFloat32Array:
+	var data: Array = (_zm_bank[clip] as Dictionary)["data"]
+	var n: int = data.size() - 1
+	var x := fposmod(phase, 1.0) * float(n)
+	var i0 := clampi(int(floor(x)), 0, maxi(n - 1, 0))
+	var u := clampf(x - float(i0), 0.0, 1.0)
+	var i1 := i0 + 1
+	if i1 > n:
+		i1 = 0
+	var a: Array = data[i0]
+	var b: Array = data[i1]
+	var out := PackedFloat32Array()
+	out.resize(21)
+	for k in range(21):
+		out[k] = lerpf(float(a[k]), float(b[k]), u)
+	return out
+
+
+func _zm_apply_attack(p: float) -> void:
+	var rows: Array = (_zm_bank["attack"] as Dictionary)["data"]
+	var n: int = rows.size() - 1
+	var x := clampf(p, 0.0, 1.0) * float(n)
+	var i := clampi(int(floor(x)), 0, n - 1)
+	var u := clampf(x - float(i), 0.0, 1.0)
+	var a: Array = rows[i]
+	var b: Array = rows[i + 1]
+	var v := PackedFloat32Array()
+	v.resize(21)
+	for k in range(21):
+		v[k] = lerpf(float(a[k]), float(b[k]), u)
+	if p > 0.80:
+		var tail := smoothstep(0.80, 1.0, p)
+		var rest := _zm_eval("chase", 0.0)
+		for k in range(21):
+			v[k] = lerpf(v[k], rest[k], tail)
+	torso.rotation = Vector3(v[1], v[2], v[3])
+	head.rotation = Vector3(v[4], v[5], v[6])
+	arm_l.rotation = Vector3(v[7], 0.0, v[8])
+	fore_l.rotation.x = v[9]
+	arm_r.rotation = Vector3(v[10], 0.0, v[11])
+	fore_r.rotation.x = v[12]
+	leg_l.rotation = Vector3(v[13], 0.0, v[14])
+	shin_l.rotation.x = v[15]
+	leg_r.rotation = Vector3(v[17], 0.0, v[18])
+	shin_r.rotation.x = v[19]
+	root_visual.position.y = v[0]
+	root_visual.position.z = 0.0
+	if pelvis != null:
+		pelvis.rotation = Vector3.ZERO
+
+
 func _apply_z_life_anims(delta: float) -> void:
 	if _down_state != "":
 		return
