@@ -5135,7 +5135,8 @@ func _process(delta: float) -> void:
 			leg_r_z = lerpf(leg_r_z, zm[18], zm_b)
 			shin_r_x = lerpf(shin_r_x, zm[19], zm_b)
 			root_y = lerpf(root_y, zm[0], zm_b)
-			var zm_lean := lerpf(run_lean - hunch, zm[1], zm_b)
+			# 额外前倾：Mixamo 原片躯干偏直（追击尤其），按闲逛 -4°/追击 -23° 再压一点，头颈留一点抬起看向前
+			var zm_lean := lerpf(run_lean - hunch, zm[1] + lerpf(-0.07, -0.40, c), zm_b)
 			run_lean = zm_lean + hunch
 			var zm_tw := lerpf(z_twist, zm[2], zm_b)
 			z_twist = zm_tw
