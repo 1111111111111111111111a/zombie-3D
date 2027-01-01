@@ -74,6 +74,11 @@ var _gun_cd := 0.0
 var _gun_recoil := 0.0         # 后坐力弹性余量（0~1）
 var _gun_flash_t := 0.0
 var _gun_kick_roll := 0.0
+# v0.68 后坐弹簧：p = 枪身后顶位移(m)、pt = 枪口上跳(rad)，欠阻尼——急顶→上跳→回落过冲一次→稳住
+var _gs_p := 0.0
+var _gs_v := 0.0
+var _gs_pt := 0.0
+var _gs_pv := 0.0
 var _gun_rng := RandomNumberGenerator.new()
 # —— 弹药 / 换弹 / 切枪（v0.37）——
 signal notice(text: String)
@@ -1570,19 +1575,25 @@ const CROUCH_DUTY := 0.56
 #   twist / lean / roll：躯干拧转 / 前俯 / 侧倾；ll·sl·lr·sr：左·右 大腿·小腿
 #   wp：柴刀局部旋转；rx：重心左右横移；ftl / ftr：脚掌额外俯仰（0=平踩，负=脚跟抬起踮脚）；hx：头部附加俯仰
 # 站立负重（v0.15 修）：主角背着背包，待机/走路不再是笔直站着——上身前倾约 6.6°、双膝微屈（腿长反解自然压低约 9mm）
+# v0.68 军人站姿：不再「立正并腿笔直」——左脚在前略外撇、右脚在后外八，双膝微软下沉约 2.5cm，重心略沉
 const PACK_LEAN := 0.115
-const IDLE_HIP_L := 0.18
-const IDLE_KNEE_L := 0.30
-const IDLE_HIP_R := -0.04
-const IDLE_KNEE_R := 0.16
+const IDLE_LEAN := 0.085        # 待机前倾（约 4.9°）：胸背挺住、上身前压一线，不塌不僵
+const IDLE_WALK_LEAN := 0.020   # 走路时背包负重前倾保留量（走路总前倾 = 步态 0.03 + 本值 ≈ 2.9°，身姿挺）
+const IDLE_HIP_L := 0.30
+const IDLE_KNEE_L := 0.46
+const IDLE_HIP_R := -0.12
+const IDLE_KNEE_R := 0.20
+const IDLE_LEG_L_Z := -0.075    # 站立左腿外展（脚略外撇）
+const IDLE_LEG_R_Z := 0.095
+const IDLE_FOOT_YAW := 0.13     # 站立脚尖外八（左右对称）
 # v0.17 拿刀：平时（待机/走/跑/蹲）单手握住柴刀——刀身和手/前臂平行（GRIP_HOLD = 零旋转，刀柄顺着前臂方向、刀尖从拳头往下垂），
 # 武器原点在拳心 → 四指握住刀柄、握在护手/柄根处（护手贴着拳底、柄尾从拳后露出）；
 # 站立时手腕不动、刀顺着前臂自然垂下（hold_theta=0）；走/跑时手腕前压（hold_theta 跑=45°），刀尖相对前臂往前下方压，像正常握刀跑动。
 const GRIP_HOLD := Vector3.ZERO   # 站立自然握：刀和前臂同轴（刀尖垂下）
 const HOLD_RUN_DEG := 30.0       # 跑动时刀和前臂（手腕）的夹角：刀尖往前下方压 30°（45°太塌，抬起一点）
 const POSE_IDLE := {
-	"ar": Vector3(0.10, 0.0, 0.12), "fr": 0.40,
-	"al": Vector3(0.05, 0.0, -0.10), "fl": 0.26,
+	"ar": Vector3(0.16, 0.0, 0.17), "fr": 0.62,
+	"al": Vector3(0.10, 0.0, -0.14), "fl": 0.42,
 	"twist": 0.0, "lean": 0.0, "roll": 0.0,
 	"ll": 0.035, "sl": 0.0, "lr": -0.025, "sr": 0.0,
 	"wp": GRIP_HOLD, "rx": 0.0, "ftl": 0.0, "ftr": 0.0, "hx": 0.0,
@@ -2131,7 +2142,7 @@ func _emit_shovel_toss_fx() -> void:
 func _apply_shovel_dig_pose(ps: Dictionary, two_w: float) -> void:
 	var bw := clampf(two_w, 0.0, 1.0)
 	var ground_node := root_visual.get_parent() as Node3D
-	torso.rotation = Vector3(lerpf(-PACK_LEAN, float(ps["lean"]), bw) - hunch, float(ps["twist"]) * bw, float(ps["roll"]) * bw)
+	torso.rotation = Vector3(lerpf(-IDLE_LEAN, float(ps["lean"]), bw) - hunch, float(ps["twist"]) * bw, float(ps["roll"]) * bw)
 	pelvis.rotation = Vector3(0.0, float(ps["twist"]) * 0.25 * bw, 0.0)
 	root_visual.position.x = 0.0
 	root_visual.position.z = 0.0
@@ -2212,7 +2223,7 @@ func _apply_action_pose(ps: Dictionary, two_w: float = 0.0) -> void:
 		fore_l.rotation.x = ps["fl"]
 		if weapon != null:
 			weapon.rotation = ps["wp"]
-	torso.rotation = Vector3(lerpf(-PACK_LEAN, float(ps["lean"]), bw) - hunch, float(ps["twist"]) * bw, float(ps["roll"]) * bw)
+	torso.rotation = Vector3(lerpf(-IDLE_LEAN, float(ps["lean"]), bw) - hunch, float(ps["twist"]) * bw, float(ps["roll"]) * bw)
 	leg_l.rotation.x = ll
 	leg_r.rotation.x = lr
 	shin_l.rotation.x = sl
@@ -2967,6 +2978,10 @@ func equip_weapon(kind: String) -> void:
 	if not is_valid_weapon_kind(k):
 		k = "machete"
 	var prev_k := weapon_kind
+	_gs_p = 0.0
+	_gs_v = 0.0
+	_gs_pt = 0.0
+	_gs_pv = 0.0
 	cancel_reload()
 	cancel_bolt()
 	_switch_elapsed = -1.0
@@ -3160,6 +3175,9 @@ func fire_gun() -> bool:
 	else:
 		_play_sfx("gunshot_rifle" if is_r else "gunshot_pistol", -3.0 if is_r else -4.5, _gun_rng.randf_range(0.95, 1.06))
 	_gun_recoil = minf(1.3, _gun_recoil + (0.42 if is_u else (0.85 if is_r else 1.05)))
+	# v0.68 后坐弹簧冲量：步枪后顶 3.2cm/上跳 4.5°、UZI 1.9cm/2.8°（连发弹簧叠着抖）、手枪 2.5cm/5.6°（枪轻、腕上跳大）
+	_gs_v += 0.50 if is_u else (0.85 if is_r else 0.66)
+	_gs_pv += 0.75 if is_u else (1.25 if is_r else 1.55)
 	_gun_flash_t = 0.05
 	_gun_kick_roll = _gun_rng.randf_range(-1.0, 1.0)
 	# 当前枪口在模型空间的位置与朝向：由右手当前姿态推 weapon 的全局变换
@@ -3246,6 +3264,9 @@ func _fire_shotgun() -> bool:
 	_gun_cd = 0.22
 	_play_sfx("gunshot_shotgun", -2.0, _gun_rng.randf_range(0.96, 1.05))
 	_gun_recoil = minf(1.45, _gun_recoil + 1.25)
+	# v0.68：猎枪后坐最重（后顶 5cm、枪口上跳 7.5°）——抵肩把人往后顶一下，回弹才稳住
+	_gs_v += 1.22
+	_gs_pv += 2.05
 	_gun_flash_t = 0.07
 	_gun_kick_roll = _gun_rng.randf_range(-1.0, 1.0)
 	if weapon == null or not is_inside_tree():
@@ -3412,6 +3433,11 @@ func _spawn_tracer(muzzle_world: Vector3, dir: Vector3, travel: float = 22.0) ->
 func _update_gun_fx(delta: float) -> void:
 	_gun_cd = maxf(0.0, _gun_cd - delta)
 	_gun_recoil *= exp(-13.0 * delta)
+	# v0.68 后坐弹簧积分（ωn≈14.5 rad/s、ζ≈0.66 后顶 / ωn≈12.6、ζ≈0.51 枪口上跳）：比单指数衰减有「顶→跳→回弹→稳」的重量
+	_gs_v += (-210.0 * _gs_p - 19.0 * _gs_v) * delta
+	_gs_p += _gs_v * delta
+	_gs_pv += (-160.0 * _gs_pt - 13.0 * _gs_pv) * delta
+	_gs_pt += _gs_pv * delta
 	_gun_flash_t = maxf(0.0, _gun_flash_t - delta)
 	if _rifle_flash != null:
 		_rifle_flash.visible = _gun_flash_t > 0.0 and weapon_kind == "rifle"
@@ -3623,7 +3649,7 @@ func _gun_arm_ik(sh: Vector3, target: Vector3, side: float, hint: Vector3) -> Ar
 func _apply_gun_stance(delta: float) -> void:
 	var target_w := 1.0 if is_gun_equipped() else 0.0
 	_gun_w = move_toward(_gun_w, target_w, delta / 0.22)
-	_gun_aim = move_toward(_gun_aim, gun_aim_target, delta / 0.28)
+	_gun_aim = move_toward(_gun_aim, gun_aim_target, delta / 0.24)
 	if _gun_w <= 0.0005 or weapon == null:
 		return
 	var w := _gun_w
@@ -3645,77 +3671,79 @@ func _apply_gun_stance(delta: float) -> void:
 	if _bolt_t >= 0.0 and is_sg:
 		sg_bw = smoothstep(0.0, 0.10, b_p) * (1.0 - smoothstep(0.84, 1.0, b_p))
 		a *= (1.0 - 0.75 * sg_bw)
+	# v0.68：举枪/收枪缓入缓出（起手果断、到位咬住），不再是线性机械平移
+	a = a * a * (3.0 - 2.0 * a)
 
-	# 1) 躯干/头部姿态：低戒备微前倾、瞄准抵肩拧身（步枪转肩让左手够护木、头回正盯瞄具）
+	# 1) 军人/战术持枪姿态（v0.68 重做，模型空间已做左右手可达性校验：距肩 ≤ 0.50m 不超伸）
+	#    低戒备 = 枪托抵右肩窝、枪口压低斜指左前下方（俯角 20–25°）、侧身 26°；瞄准 = 贴腮、上身前压、侧身 31°
 	var t_lean := 0.0
 	var t_twist := 0.0
 	var t_roll := 0.0
 	var h_pitch := 0.0
-	var h_yaw := 0.0
 	var gr := Vector3.ZERO
 	var mdir := Vector3.FORWARD
 	var cant := 0.0
-	# 按《僵尸毁灭工程》（Project Zomboid）口径：
-	# 瞄准=侧身刃形站姿（左肩前送、右肩后坐抵枪托）+ 双臂前伸、枪身接近水平直指向目标 + 头回正顺枪线看目标（不埋头）；
-	# 未瞄准低戒备=双手端在腰前、枪口斜向下前方约 30°。
+	var aim_head_roll := 0.0      # 瞄准时头往枪托侧微倾（贴腮）
 	if is_r or is_sg:
-		t_lean = lerpf(-0.10, -0.09, a)
-		t_twist = lerpf(-0.22, -0.62, a)
-		t_roll = lerpf(0.02, 0.02, a)
-		h_pitch = lerpf(-0.03, -0.05, a)
-		h_yaw = 0.0   # 后面按 mdir 方位角 - t_twist 精确对齐，保证头正对枪口方向
-		gr = Vector3(0.16, 1.06, -0.33).lerp(Vector3(0.13, 1.31, -0.30), a)
-		mdir = Vector3(-0.32, -0.52, -0.79).normalized().lerp(Vector3(-0.02, 0.0, -1.0).normalized(), a).normalized()
-		cant = lerpf(0.08, 0.03, a)
-	else:
-		t_lean = lerpf(-0.09, -0.16, a)
-		t_twist = lerpf(-0.12, -0.28, a)
-		t_roll = 0.0
-		h_pitch = lerpf(-0.04, -0.10, a)
-		h_yaw = 0.0
-		gr = Vector3(0.10, 1.05, -0.34).lerp(Vector3(0.09, 1.38, -0.45), a)
-		mdir = Vector3(-0.10, -0.62, -0.78).normalized().lerp(Vector3(-0.02, 0.0, -1.0).normalized(), a).normalized()
-		cant = lerpf(0.04, 0.0, a)
-	if is_sg:
-		# 猎枪端持略抬高收近胸口，保证比例偏短的左臂不超伸也能稳托护木、够到机匣顶枪机柄
-		gr = Vector3(0.14, 1.22, -0.19).lerp(Vector3(0.12, 1.31, -0.25), a)
-		mdir = Vector3(-0.22, -0.26, -0.94).normalized().lerp(Vector3(-0.02, -0.02, -1.0).normalized(), a).normalized()
-		cant = lerpf(0.10, 0.04, a)
-	if is_u:
-		# UZI 紧凑冲锋枪：收在胸前略左拧肩（前推左肩），保证左臂够到前握把不截断脱手
-		t_lean = lerpf(-0.12, -0.14, a)
-		t_twist = lerpf(-0.24, -0.34, a)
-		t_roll = 0.01
-		h_pitch = lerpf(-0.05, -0.08, a)
-		gr = Vector3(0.10, 1.21, -0.15).lerp(Vector3(0.10, 1.31, -0.20), a)
-		mdir = Vector3(-0.22, -0.36, -0.91).normalized().lerp(Vector3(-0.02, 0.0, -1.0).normalized(), a).normalized()
+		# 步枪 / 猎枪：同一套「抵肩—贴腮」口径；猎枪略短、端得稍高一点
+		t_lean = lerpf(-0.06, -0.09 if is_r else -0.08, a)
+		t_twist = lerpf(-0.44 if is_r else -0.40, -0.54 if is_r else -0.50, a)
+		t_roll = lerpf(0.025, 0.020, a)
+		h_pitch = lerpf(-0.02, -0.035, a)
+		if is_r:
+			gr = Vector3(0.096, 1.210, -0.189).lerp(Vector3(0.150, 1.315, -0.280), a)
+			mdir = Vector3(-0.36, -0.40, -0.84).normalized().lerp(Vector3(-0.02, 0.0, -1.0).normalized(), a).normalized()
+			cant = lerpf(0.10, 0.03, a)
+		else:
+			gr = Vector3(0.110, 1.220, -0.190).lerp(Vector3(0.100, 1.320, -0.240), a)
+			mdir = Vector3(-0.28, -0.34, -0.90).normalized().lerp(Vector3(-0.02, 0.0, -1.0).normalized(), a).normalized()
+			cant = lerpf(0.10, 0.04, a)
+		aim_head_roll = -0.09
+	elif is_u:
+		# UZI 紧凑冲锋枪：低戒备收在胸腹前斜指下前，瞄准顶到肩前成一条坐力线（不是端在胸前）
+		t_lean = lerpf(-0.08, -0.10, a)
+		t_twist = lerpf(-0.32, -0.38, a)
+		t_roll = 0.010
+		h_pitch = lerpf(-0.03, -0.045, a)
+		gr = Vector3(0.085, 1.200, -0.175).lerp(Vector3(0.085, 1.330, -0.235), a)
+		mdir = Vector3(-0.28, -0.41, -0.87).normalized().lerp(Vector3(-0.02, 0.0, -1.0).normalized(), a).normalized()
 		cant = lerpf(0.12, 0.05, a)
+		aim_head_roll = -0.075
+	else:
+		# 手枪：低戒备压腕斜指下前（收在身前中线）；瞄准双臂前伸成一线（不耸肩）
+		t_lean = lerpf(-0.06, -0.11, a)
+		t_twist = lerpf(-0.16, -0.18, a)
+		t_roll = 0.0
+		h_pitch = lerpf(-0.03, -0.06, a)
+		gr = Vector3(0.070, 1.170, -0.210).lerp(Vector3(0.060, 1.370, -0.430), a)
+		mdir = Vector3(-0.14, -0.50, -0.85).normalized().lerp(Vector3(-0.02, 0.0, -1.0).normalized(), a).normalized()
+		cant = lerpf(0.04, 0.0, a)
+		aim_head_roll = -0.055
 
 	# 跑步持枪：枪收得更稳更低，不随手臂前后甩动；瞄准时跑步则回到低戒备携行
 	if run_k > 0.01:
-		# 端枪跑步（按僵毁携行口径 + 去木偶感）：
-		# 1) 上身随跑前倾（约 13°）、肩胯随脚步轻微交替拧转/侧摆（幅度比持刀跑步小，枪端得稳但人不是焊死的）；
-		# 2) 枪更贴近腹胸下方收稳，靠双臂缓冲抵消一部分身体弹跳（枪的世界高度变化小于胸口起伏，有重量惯性而不是和胸口焊死同步）；
-		# 3) 枪口随每一步落地轻微滞后点动、前后小幅惯性涌动，走↔跑由 run_k 平滑混合。
+		# 端枪跑步（v0.68）：上身随跑前倾（约 12°）、肩胯随脚步交替轻拧/轻侧（幅度小于持刀跑，枪端得稳但人不是焊死的）；
+		# 枪贴近腹胸下方收稳，靠双臂缓冲抵消胸口弹跳（枪比胸口晚半拍，有重量惯性）；持枪跑步统一「右肩收枪、枪口斜下左前」
 		var rk := run_k * (1.0 - a)
-		# 携行握位必须在左臂 IK 臂展内（左肩到护木左腕锚点约 0.45–0.48m，臂展上限约 0.53m），保证左手全程托住护木不脱手
-		var run_gr := Vector3(0.12, 1.25, -0.20) if is_sg else (Vector3(0.08, 1.24, -0.23) if is_r else (Vector3(0.09, 1.19, -0.14) if is_u else Vector3(0.06, 1.17, -0.25)))
-		var run_mdir := Vector3(-0.34, -0.32, -0.88).normalized() if (is_r or is_sg) else Vector3(-0.20, -0.44, -0.87).normalized()
+		# 携行握位必须在左臂 IK 臂展内（左肩到护木左腕锚点 ≤ 0.50m），保证左手全程托住护木不脱手
+		var run_gr := Vector3(0.11, 1.25, -0.19) if is_sg else (Vector3(0.10, 1.25, -0.19) if is_r else (Vector3(0.09, 1.22, -0.17) if is_u else Vector3(0.07, 1.19, -0.20)))
+		var run_mdir := Vector3(-0.32, -0.50, -0.80).normalized() if (is_r or is_sg) else Vector3(-0.22, -0.52, -0.83).normalized()
+		var run_twist_base := -0.22 if (is_r or is_sg) else (-0.26 if is_u else -0.16)
 		gr = gr.lerp(run_gr, rk)
 		mdir = mdir.lerp(run_mdir, rk).normalized()
 		# 步伐相位振荡（lag 为枪相对躯干的相位滞后，模拟手臂缓冲惯性）
 		var ph := run_phase
 		var lag := ph - 1.1
-		t_lean = lerpf(t_lean, -0.19 - 0.025 * sin(ph * 2.0 - 0.5), rk)
-		t_twist = lerpf(t_twist, -0.14 + sin(ph - 0.35) * 0.08, rk)
-		t_roll = lerpf(t_roll, -sin(ph) * 0.040, rk)
+		t_lean = lerpf(t_lean, -0.21 - 0.02 * sin(ph * 2.0 - 0.5), rk)
+		t_twist = lerpf(t_twist, run_twist_base + sin(ph - 0.35) * 0.08, rk)
+		t_roll = lerpf(t_roll, -sin(ph) * 0.032, rk)
 		# 抵消胸口同步弹跳并加滞后半拍的小幅浮动（枪不再和躯干 1:1 同步上下跳）
 		gr.y += (-0.020 * sin(ph * 2.0) - 0.013 * sin(lag * 2.0)) * rk
 		gr.z += sin(lag * 2.0) * 0.012 * rk
 		gr.x += sin(lag) * 0.012 * rk
 		# 枪口方向轻微俯仰点动（不左右甩）
 		mdir = (mdir + Vector3(0.0, -0.045 * sin(lag * 2.0), 0.0)).normalized()
-		h_pitch = lerpf(h_pitch, -0.06 + sin(ph * 2.0 - 0.9) * 0.02, rk)
+		h_pitch = lerpf(h_pitch, -0.05 + sin(ph * 2.0 - 0.9) * 0.02, rk)
 	# 换弹姿态：枪抬到胸腹前并略向左倾（cant），让弹匣井朝向左手上手；枪口仍朝前下方保证安全
 	if rl_w > 0.0:
 		var r_gr := Vector3(0.02, 1.31, -0.17) if is_r else (Vector3(0.10, 1.25, -0.18) if is_sg else Vector3(0.02, 1.32, -0.19))
@@ -3737,17 +3765,37 @@ func _apply_gun_stance(delta: float) -> void:
 		t_lean = lerpf(t_lean, -0.12, sg_bw)
 		h_pitch = lerpf(h_pitch, -0.24, sg_bw)
 
-	# 待机呼吸与走路轻微起伏（不甩臂，只是整把枪很轻地浮动）
+	# 2) 次级动作（v0.68）：呼吸 + 慢速重心转移 + 巡逻扫视 + 步伐带动的枪身滞后——去掉「端着枪像焊住」的木偶感
 	var br := sin(_t * TAU / BREATHE_T)
-	var bob := sin(run_phase * 2.0) * 0.012 * walk_k * (1.0 - run_k)
-	gr.y += br * 0.004 * (1.0 - walk_k) + bob
-	mdir = (mdir + Vector3(0.0, br * 0.008 * (1.0 - walk_k), 0.0)).normalized()
+	var sway_g := sin(_t * TAU / 6.4)
+	var idle_w := (1.0 - walk_k) * w
+	var wk := walk_k * (1.0 - run_k) * w
+	var calm := 1.0 - 0.65 * a                  # 瞄准时上身稳下来（晃动/呼吸收到约 35%）
+	# 站立持枪：左右重心慢移（肩线跟着轻摆、枪随之小幅游移）+ 呼吸起伏（枪口细微高低漂移，像真人据枪不是焊死）
+	t_roll += sway_g * 0.020 * idle_w * calm
+	t_twist += sway_g * 0.026 * idle_w * calm
+	gr.x += sway_g * 0.011 * idle_w * (1.0 - 0.55 * a)
+	gr.y += br * 0.005 * idle_w
+	mdir = (mdir + Vector3(sway_g * 0.011 * idle_w * (1.0 - 0.75 * a), br * 0.009 * idle_w, 0.0)).normalized()
+	# 走路持枪：胸口随步子轻拧/轻侧带着枪走，枪身比胸口慢半拍浮动（惯性）
+	var ph_g := run_phase
+	var lag_g := ph_g - 0.9
+	t_twist += sin(ph_g) * 0.060 * wk * (1.0 - 0.5 * a)
+	t_roll += -sin(ph_g) * 0.020 * wk
+	gr.x += sin(lag_g) * 0.012 * wk * (1.0 - 0.4 * a)
+	gr.y += (-0.015 * sin(2.0 * ph_g) - 0.008 * sin(2.0 * lag_g)) * wk
+	mdir = (mdir + Vector3(sin(lag_g) * 0.020 * wk * (1.0 - 0.6 * a), sin(2.0 * lag_g) * 0.012 * wk, 0.0)).normalized()
 
-	# 后坐力：枪口上跳 + 握把往肩方向小幅后顶
+	# 3) 后坐（v0.68 弹簧）：急后顶 → 枪口上跳 → 回落过冲一次 → 稳住；身体吃后坐（右肩后送、躯干回摆、头压住）
 	var rec := _gun_recoil
-	var kick_ang := rec * (0.11 if is_r else 0.15)
+	var sp := clampf(_gs_p, -0.02, 0.075)
+	var spt := clampf(_gs_pt, -0.06, 0.20)
+	var kick_ang := spt + rec * 0.018
 	var zc := (-mdir).normalized()
-	gr += zc * (rec * 0.028) + Vector3(_gun_kick_roll * rec * 0.006, rec * 0.010, 0.0)
+	gr += zc * sp + Vector3(_gun_kick_roll * sp * 0.55, sp * 0.16, 0.0)
+	t_lean += sp * 0.55
+	t_twist -= sp * 1.05
+	h_pitch += sp * 0.22
 
 	# 切枪收放：往髋侧下沉并枪口下压（端出新枪时反向抬起）
 	if _switch_dip > 0.001:
@@ -3759,10 +3807,15 @@ func _apply_gun_stance(delta: float) -> void:
 	var cur_lean := torso.rotation.x
 	var cur_tw := torso.rotation.y
 	var cur_rl := torso.rotation.z
-	torso.rotation = Vector3(lerpf(cur_lean, t_lean, w), lerp_angle(cur_tw, t_twist, w), lerpf(cur_rl, t_roll, w))
+	var tw_new := lerp_angle(cur_tw, t_twist, w)
+	torso.rotation = Vector3(lerpf(cur_lean, t_lean, w), tw_new, lerpf(cur_rl, t_roll, w))
+	# 头：瞄准时顺枪线（方位角 − 躯干当前扭转）并往枪托贴；低戒备/持枪行进时看正前方 + 慢速扫视（警戒巡视），不跟着枪口低头转
 	var target_yaw_m := atan2(-mdir.x, -mdir.z)
-	h_yaw = target_yaw_m - lerpf(cur_tw, t_twist, w)
-	head.rotation = Vector3(lerpf(head.rotation.x, h_pitch, w), lerp_angle(head.rotation.y, h_yaw, w), lerpf(head.rotation.z, 0.0, w))
+	var h_yaw_aim := target_yaw_m - tw_new
+	var scan_g := sin(_t * 0.34) * 0.11 + sin(_t * 0.19 + 1.1) * 0.07
+	var h_yaw_scan := scan_g - tw_new
+	var h_yaw := lerp_angle(h_yaw_scan, h_yaw_aim, clampf(a * 1.15, 0.0, 1.0))
+	head.rotation = Vector3(lerpf(head.rotation.x, h_pitch, w), lerp_angle(head.rotation.y, h_yaw, w), lerpf(head.rotation.z, aim_head_roll * a, w))
 
 	# root_visual（模型空间相对父节点的变换）与 torso 的合成：torso 在模型空间的位置与朝向
 	var r_basis := root_visual.basis
@@ -3776,7 +3829,7 @@ func _apply_gun_stance(delta: float) -> void:
 	var tmp_y := (Vector3.UP - tmp_z * Vector3.UP.dot(tmp_z)).normalized()
 	var tmp_x := tmp_y.cross(tmp_z).normalized()
 	# 绕枪局部 X 抬枪口（枪口是局部 -Z，正角度绕局部 X 把 -Z 往 +Y 抬），绕局部 Z 给一点内倾角 cant
-	var bg0 := Basis(tmp_x, tmp_y, tmp_z) * Basis(Vector3(1, 0, 0), kick_ang) * Basis(Vector3(0, 0, 1), cant)
+	var bg0 := Basis(tmp_x, tmp_y, tmp_z) * Basis(Vector3(1, 0, 0), kick_ang) * Basis(Vector3(0, 1, 0), _gun_kick_roll * spt * 0.30) * Basis(Vector3(0, 0, 1), cant)
 	# 高度跟随胸口/躯干下沉（蹲下持枪时枪也跟着胸口下移，不会举在头顶）
 	gr.y += t_in_model_p.y - 1.0
 	var bg_t := (m2t_b * bg0).orthonormalized()
@@ -3989,16 +4042,33 @@ func _apply_gun_stance(delta: float) -> void:
 		if on_h:
 			_sg_bolt_hand.position = wpos_gun
 
-	# 双腿前后错开微屈膝的瞄准站姿（左前右后，脚不抬离地面：屈膝略沉髋）
+	# 4) 双腿（v0.68）：站立持枪/瞄准 = 左脚在前、右脚在后、脚尖外八的战术站姿（前膝弯、后腿撑直）；
+	#    走路/跑步交给步态；腿角改完按腿长反解把脚踩回地面、脚掌贴地，不再立正并腿或脚悬空/穿地
 	if kind == "player":
-		var aw := a * w
-		leg_l.rotation.x += 0.15 * aw
-		leg_r.rotation.x -= 0.13 * aw
-		shin_l.rotation.x -= 0.12 * aw
-		shin_r.rotation.x -= 0.18 * aw
-		leg_l.rotation.z = lerpf(leg_l.rotation.z, -0.06, aw)
-		leg_r.rotation.z = lerpf(leg_r.rotation.z, 0.08, aw)
-		root_visual.position.y -= 0.025 * aw
+		var stw := w * (1.0 - walk_k)
+		if stw > 0.001:
+			# 低戒备→瞄准逐步加深：前腿（左）屈得更深，重心再压低约 1.5cm
+			var hl := lerpf(0.38, 0.46, a)
+			var kl := lerpf(0.50, 0.62, a)
+			var hr := lerpf(-0.18, -0.20, a)
+			var kr := lerpf(0.17, 0.24, a)
+			leg_l.rotation.x = lerpf(leg_l.rotation.x, hl, stw)
+			leg_r.rotation.x = lerpf(leg_r.rotation.x, hr, stw)
+			shin_l.rotation.x = lerpf(shin_l.rotation.x, -kl, stw)
+			shin_r.rotation.x = lerpf(shin_r.rotation.x, -kr, stw)
+			leg_l.rotation.z = lerpf(leg_l.rotation.z, IDLE_LEG_L_Z - 0.010, stw)
+			leg_r.rotation.z = lerpf(leg_r.rotation.z, IDLE_LEG_R_Z + 0.010, stw)
+			if foot_l != null:
+				foot_l.rotation.x = -(leg_l.rotation.x + shin_l.rotation.x)
+				foot_l.rotation.z = -leg_l.rotation.z
+				foot_r.rotation.x = -(leg_r.rotation.x + shin_r.rotation.x)
+				foot_r.rotation.z = -leg_r.rotation.z
+			var ra_l: Vector3 = leg_l.basis * Vector3(0.0, -0.40, 0.0)
+			var rb_l: Vector3 = (leg_l.basis * shin_l.basis) * Vector3(0.0, -0.405, 0.0)
+			var ra_r: Vector3 = leg_r.basis * Vector3(0.0, -0.40, 0.0)
+			var rb_r: Vector3 = (leg_r.basis * shin_r.basis) * Vector3(0.0, -0.405, 0.0)
+			var gy := maxf(-(ra_l.y + rb_l.y), -(ra_r.y + rb_r.y)) - 0.805
+			root_visual.position.y = lerpf(root_visual.position.y, gy, stw)
 
 # 脚下接触阴影（v0.14）：软边圆斑，随步伐微调大小/浓淡/位置（由 _process 每帧更新）
 func _build_shadow() -> void:
@@ -4780,12 +4850,13 @@ func _process(delta: float) -> void:
 	var sway := sin(_t * TAU / 5.4)
 
 	# 手臂基础角（肘只能向前弯：前臂 rotation.x 为正 = 前臂向前）
-	var a_l := 0.05 + breathe_l * 0.010
-	var a_r := 0.10 + breathe * 0.010
-	var f_l := 0.26 + breathe_l * 0.014
-	var f_r := 0.40 - breathe * 0.012
-	var z_l := -0.10 - breathe_l * 0.012
-	var z_r := 0.12 + breathe * 0.010
+	# v0.68 军人站姿：两臂不再贴裤缝僵直下垂——肘微屈（左 24°/右 36°）、上臂略前收外展，持刀手自然把刀垂在身侧偏前
+	var a_l := 0.10 + breathe_l * 0.010
+	var a_r := 0.16 + breathe * 0.010
+	var f_l := 0.42 + breathe_l * 0.014
+	var f_r := 0.62 - breathe * 0.012
+	var z_l := -0.14 - breathe_l * 0.012
+	var z_r := 0.17 + breathe * 0.010
 	var leg_l_x := 0.0
 	var leg_r_x := 0.0
 	var shin_l_x := 0.0
@@ -4849,10 +4920,11 @@ func _process(delta: float) -> void:
 			var ws := 1.0 - (1.0 - qs) * (1.0 - qs)
 			stop_ws = ws
 			var dip := sin(PI * qs)
-			pl.x = lerpf(pl.x, 0.04, ws)
-			pl.y = lerpf(pl.y, 0.34 * dip + 0.02, ws)
-			pr.x = lerpf(pr.x, -0.03, ws)
-			pr.y = lerpf(pr.y, 0.28 * dip + 0.02, ws)
+			# v0.68：停步收进新站姿（左脚在前、右脚在后微屈）——收脚末尾两膝再压一下缓冲，衔接待机不跳变
+			pl.x = lerpf(pl.x, IDLE_HIP_L + 0.05 * dip, ws)
+			pl.y = lerpf(pl.y, IDLE_KNEE_L + 0.34 * dip, ws)
+			pr.x = lerpf(pr.x, IDLE_HIP_R - 0.04 * dip, ws)
+			pr.y = lerpf(pr.y, IDLE_KNEE_R + 0.28 * dip, ws)
 		var duty := lerpf(lerpf(0.55, 0.36, run_k), CROUCH_DUTY, ck)
 		var move_k := maxf(walk_k, ck)
 		var ul := u
@@ -4899,13 +4971,17 @@ func _process(delta: float) -> void:
 		if foot_l != null:
 			foot_l.rotation.x = fl_a
 			foot_r.rotation.x = fr_a
+			# v0.68：脚尖外八（站立 7.5°、走路收到 2.3°）——军人站姿的「外八字」脚，腿不再里外一条线
+			foot_l.rotation.y = lerpf(IDLE_FOOT_YAW, 0.04, walk_k)
+			foot_r.rotation.y = -lerpf(IDLE_FOOT_YAW, 0.04, walk_k)
 		# 躯干：前倾（跑步更大）+ 每步轻微点头 + 肩反向扭转 + 重心侧倾
-		# v0.59 抄 LDoE：走路上身更直（总前倾约 5.7°，原 8.5° 显得弓背埋头），跑步前倾保持原量级
-		run_lean = -(0.055 + 0.105 * run_k) * walk_k - cos(2.0 * TAU * (u - 0.08)) * (0.008 + 0.024 * run_k) * walk_k
-		# 背包负重（v0.15 修）：站着不再笔直——上身前倾约 6.6°（走动约 9°、跑步约 12°，蹲伏时由 crouch 的前俯接管）
-		run_lean -= PACK_LEAN * (1.0 - 0.62 * walk_k) * (1.0 - ck)
-		run_twist = -cos(TAU * (u - 0.03)) * (0.085 + 0.105 * run_k) * walk_k
-		torso_roll = -sin(TAU * u) * (0.030 - 0.008 * run_k) * walk_k
+		# v0.68 军人气质：走路把上身立起来（总前倾约 2.9°：步态 0.03 + 负重 0.02），胸背平、肩线稳；跑步前倾 10.3°
+		run_lean = -(0.030 + 0.130 * run_k) * walk_k - cos(2.0 * TAU * (u - 0.08)) * (0.006 + 0.022 * run_k) * walk_k
+		# 待机前倾 4.9°（IDLE_LEAN），走路换成轻负重前倾（IDLE_WALK_LEAN），蹲伏由 crouch 接管
+		run_lean -= lerpf(IDLE_LEAN, IDLE_WALK_LEAN, walk_k) * (1.0 - ck)
+		# 肩反向扭转加大（走路 7°→9°，带出军人甩臂的肩线劲儿）；侧倾收小（腰胯稳、不左右乱晃）
+		run_twist = -cos(TAU * (u - 0.03)) * (0.110 + 0.085 * run_k) * walk_k
+		torso_roll = -sin(TAU * u) * (0.019 - 0.004 * run_k) * walk_k
 		# 俯视角适配（v0.14）：腿被上身挡住，把肩臂摆动和身体左右晃动放大 TOPDOWN_AMP 倍
 		run_twist *= 1.15
 		torso_roll *= TOPDOWN_AMP
@@ -4919,23 +4995,25 @@ func _process(delta: float) -> void:
 		# 幅度分「前摆 A_f / 后摆 A_b」两段，用 s*(mid + dif*s) 过渡（s=1 → A_f、s=−1 → −A_b，处处连续）
 		# 左臂：走 前 0.52 / 后 0.44 → 跑 前 1.02 / 后 0.74 rad；右臂持刀略小：走 0.44 / 0.38 → 跑 0.88 / 0.64 rad
 		# （v0.17 收：原来 1.32/0.96 的大幅摆臂在俯视角下甩得太急、像抽风，幅度收回约三成；同时跑步步频也降到 14.8，见 GAIT_RUN 注释）
-		# v0.59 抄 LDoE：走路手臂放松垂在体侧小幅前后摆（不再大甩/横过胸腹），跑步才大幅屈肘摆
-		var af_l := lerpf(0.36, 1.02, run_k)   # 左臂前摆幅度
-		var ab_l := lerpf(0.32, 0.74, run_k)   # 左臂后摆幅度
-		var af_r := lerpf(0.28, 0.88, run_k)   # 右臂持刀比左臂略小
-		var ab_r := lerpf(0.24, 0.64, run_k)
+		# v0.68 军人走路摆臂：走路不再垂着钟摆——肘屈住（走路 41–54°）、上臂前摆更有劲、拳头带到身前腰线，后摆干脆收在体侧
+		var af_l := lerpf(0.50, 1.02, run_k)   # 左臂前摆幅度
+		var ab_l := lerpf(0.34, 0.74, run_k)   # 左臂后摆幅度
+		var af_r := lerpf(0.42, 0.88, run_k)   # 右臂持刀比左臂略小
+		var ab_r := lerpf(0.26, 0.64, run_k)
 		var am_l := 0.5 * (af_l + ab_l)
 		var ad_l := 0.5 * (af_l - ab_l)
 		var am_r := 0.5 * (af_r + ab_r)
 		var ad_r := 0.5 * (af_r - ab_r)
-		a_l = lerpf(a_l, 0.02, walk_k) + sl_e * (am_l + ad_l * sl_e)
-		a_r = lerpf(a_r, 0.03, walk_k) + sr_e * (am_r + ad_r * sr_e) * walk_k   # 只在走/跑时摆臂，站立时=POSE_IDLE 的右臂
-		# 屈肘：走 0.26–0.50（自然下垂微屈）→ 跑 1.34±0.16（68–86°）；右臂持刀 走 0.40–0.56 → 跑 1.26±0.14（64–80°）——肘的上下抽动同步收小
-		# v0.59 抄 LDoE：走路肘弯收小、手臂几乎垂在体侧像钟摆前后甩，跑步才大幅屈肘
-		var fl_walk := 0.20 + 0.10 * (0.5 + 0.5 * s_l)
+		a_l = lerpf(a_l, 0.06, walk_k) + sl_e * (am_l + ad_l * sl_e)
+		a_r = lerpf(a_r, 0.09, walk_k) + sr_e * (am_r + ad_r * sr_e) * walk_k   # 只在走/跑时摆臂，站立时=POSE_IDLE 的右臂
+		# 屈肘：走路也把肘支起来（左 0.70–0.94、右 0.78–0.98 rad），肘的相位比上臂滞后约 1/9 拍——小臂被带着甩，不是整条胳膊一根棍
+		# 跑仍用 1.34±0.16 / 1.26±0.14（68–86° / 64–80°）
+		var s_le := -cos(TAU * (u - 0.17)) * fwdc
+		var s_re := cos(TAU * (u - 0.09)) * fwdc
+		var fl_walk := 0.70 + 0.24 * (0.5 + 0.5 * s_le)
 		var fl_run := 1.34 + 0.16 * s_l
 		f_l = lerpf(f_l, lerpf(fl_walk, fl_run, run_k), walk_k)
-		var fr_walk := 0.32 + 0.10 * (0.5 + 0.5 * s_r)
+		var fr_walk := 0.78 + 0.20 * (0.5 + 0.5 * s_re)
 		var fr_run := 1.26 + 0.14 * s_r
 		f_r = lerpf(f_r, lerpf(fr_walk, fr_run, run_k), walk_k)
 		# 横向内收（不随脚步放大）：肘贴肋侧，前摆时整条手臂往身前中线收（拳头到胸前中线），后摆回体侧只留一点外展
@@ -4949,9 +5027,9 @@ func _process(delta: float) -> void:
 		var sh_k := walk_k * (0.45 + 0.55 * run_k)
 		arm_l.position = Vector3(-0.254, 0.446 + 0.012 * sl_e * sh_k, -0.020 * sl_e * sh_k)
 		arm_r.position = Vector3(0.254, 0.446 + 0.012 * sr_e * sh_k, -0.020 * sr_e * sh_k)
-		# 两腿略分开（跑步更外张）
-		leg_l_z = -(0.025 + 0.030 * run_k) * walk_k
-		leg_r_z = (0.025 + 0.030 * run_k) * walk_k
+		# 两腿略分开（v0.68：步道加宽到 ±6–8.5cm——左脚在自己左边、右脚在自己右边，不再像踩钢丝交叉）；站立按跨立外展
+		leg_l_z = lerpf(IDLE_LEG_L_Z, -(0.060 + 0.025 * run_k), walk_k)
+		leg_r_z = lerpf(IDLE_LEG_R_Z, (0.060 + 0.025 * run_k), walk_k)
 		# 侧移：摆动腿往移动方向外展（左移时两腿依次往左迈，不是原地前后摆）
 		if side_abs > 0.001:
 			var wl_s := clampf((pl.y - 0.12) / 0.7, 0.0, 1.0)
@@ -4974,14 +5052,15 @@ func _process(delta: float) -> void:
 		# 停步刹车：身子微后仰抵消惯性
 		run_lean += 0.07 * stop_ws
 		# 重心随支撑腿左右挪（左腿支撑时重心偏左）+ 俯视角放大
-		root_x = -sin(TAU * u) * (0.022 - 0.010 * run_k) * walk_k * TOPDOWN_AMP
-		# 骨盆摆动（v0.14→v0.59 收）：随步伐左右倾倒（摆动侧下沉）+ 与肩反向小拧；走路不再大幅左右甩胯
-		pelvis_roll = -sin(TAU * u) * (0.040 + 0.03 * run_k) * walk_k
-		pelvis_yaw = cos(TAU * (u - 0.03)) * (0.050 + 0.05 * run_k) * walk_k
+		root_x = -sin(TAU * u) * (0.016 - 0.006 * run_k) * walk_k * TOPDOWN_AMP
+		# 骨盆摆动（v0.68 军人）：腰胯收住——左右倾倒压小、骨盆前后拧略加大反衬肩线
+		pelvis_roll = -sin(TAU * u) * (0.028 + 0.03 * run_k) * walk_k
+		pelvis_yaw = cos(TAU * (u - 0.03)) * (0.065 + 0.05 * run_k) * walk_k
 		# 柴刀随步伐滞后轻晃
-		# 手腕稳定（v0.15）：走路柴刀随步轻晃，跑起来手腕收紧、柴刀不再甩（幅度随 run_k 收掉一半）
-		var arm_pitch_dyn := (a_r + f_r) - 0.50   # 相对站姿（a_r 0.10 + f_r 0.40）持刀手俯仰增量
-		hold_theta = (0.06 + deg_to_rad(HOLD_RUN_DEG) * run_k) * walk_k - arm_pitch_dyn * 0.85 * (1.0 - 0.8 * run_k) * walk_k   # 手腕反向补掉摆臂/屈肘造成的俯仰，刀垂在体侧不翻
+		# 手腕稳定（v0.68）：直接按「刀身世界俯仰目标」反解手腕——待机/走 刀垂身侧略向前（约 21–23°），跑 收得更垂（约 17°，刀贴腿侧不乱甩）
+		# 手臂俯仰之和（上臂+前臂）+ 躯干前倾是手当前的指向，手腕反向补齐到目标俯仰；限幅防止极端帧手腕反折
+		var target_pitch := lerpf(lerpf(0.36, 0.40, walk_k), 0.30, run_k)
+		hold_theta = clampf(target_pitch - (a_r + f_r + run_lean), -1.45, 0.4)
 		weapon_rot = Vector3(hold_theta, 0.0, 0.0) + Vector3(sin(TAU * (u - 0.10)) * (0.030 + 0.012 * run_k) * walk_k, 0.0, sin(TAU * (u - 0.06)) * 0.035 * (1.0 - 0.5 * run_k) * walk_k)
 		# 蹲伏潜行：上身前俯压低；手臂相对躯干回正（抵消前俯）并屈肘收在身前，左手护身、右手持刀压低；
 		# 摆臂幅度收小、扭转减半、双腿略外分（蹲得稳）、步点轻
@@ -5001,11 +5080,16 @@ func _process(delta: float) -> void:
 			leg_l_z = lerpf(leg_l_z, -0.085, ck)
 			leg_r_z = lerpf(leg_r_z, 0.085, ck)
 			weapon_rot.x += 0.45 * ck
-		# 待机：极慢的重心左右微晃（±1.2cm，5.4s 一个来回），骨盆先偏、躯干反向回一点；起步/蹲伏里淡出
+		# 待机（v0.68）：慢速重心左右转移（±2cm，5.4s 来回）+ 骨盆先偏、胸腔反向回一点 + 呼吸带动上身微起落；起步/蹲伏里淡出
+		# 站着不再是一根焊死的杆子：胯在挪、胸在呼吸、头在扫（见下方 head.rotation.y 巡逻扫视）
 		var idle_w := clampf(1.0 - r / 0.12, 0.0, 1.0) * (1.0 - ck)
-		root_x += sway * 0.012 * idle_w
-		torso_roll += sway * 0.014 * idle_w
-		pelvis_roll += sway * 0.030 * idle_w
+		root_x += sway * 0.020 * idle_w
+		torso_roll += sway * 0.012 * idle_w
+		pelvis_roll += sway * 0.042 * idle_w
+		run_lean += breathe * 0.008 * idle_w   # 呼吸时胸口随吸气略挺（约 0.5°，俯视下主要带动肩线/手臂，有生气不死板）
+		run_twist += sin(_t * TAU / 7.3) * 0.028 * idle_w      # 慢速上身微转（像在打量四周）
+		a_l += sin(_t * TAU / 7.3 + 0.6) * 0.030 * idle_w
+		f_l += sin(_t * TAU / 7.3 + 0.9) * 0.035 * idle_w
 		# 接触阴影随步伐轻微变化（v0.14）：支撑相略大略实、换步/腾空略小略虚；跟着重心左右挪
 		var pulse := sin(2.0 * TAU * u)
 		_sh_x = root_x * 0.85
@@ -5295,8 +5379,13 @@ func _process(delta: float) -> void:
 		torso.rotation.y = twist
 		torso.rotation.z = torso_roll
 		if kind == "player":
-			head.rotation.x = -lean * 0.35 + crouch_head - run_head * RUN_HEAD_DOWN - sin(2.0 * ph) * 0.015 * r
-			head.rotation.y = sin(_t * 0.33) * 0.018 * (1.0 - minf(1.0, r / 0.30)) - sway * 0.016 * (1.0 - minf(1.0, r / 0.30)) - twist * 0.55
+			# 头：v0.68 军人——站/走都把下巴收住、头端平（以前只补 35% 前倾，头跟着俯、像挨训低头）；跑仍略埋头
+			var hk := clampf(r / 0.45, 0.0, 1.0) * clampf(1.0 - (r - 0.45) / 0.55, 0.0, 1.0)   # 纯走路权重（待机 0 / 走 1 / 跑 0）
+			head.rotation.x = -lean * (0.45 + 0.40 * hk) - 0.045 * (1.0 - clampf(r / 0.30, 0.0, 1.0)) + crouch_head - run_head * RUN_HEAD_DOWN - sin(2.0 * ph) * 0.015 * r
+			# 待机巡逻：头慢慢左右扫视（±6° 慢扫 + ±4° 次频），跟着重心微偏；走路时收掉、只留随步伐的轻微稳定
+			var idle_h := 1.0 - minf(1.0, r / 0.30)
+			var scan_h := sin(_t * 0.34) * 0.105 + sin(_t * 0.19 + 1.1) * 0.065
+			head.rotation.y = scan_h * idle_h - sway * 0.020 * idle_h - twist * 0.55
 			# 转向跟随（v0.14）：头先转（当前角速度 + 剩余夹角预览），肩（躯干）晚 1 帧，骨盆晚 2 帧
 			head.rotation.y += clampf(turn_rem, -0.6, 0.6) * 0.32 + turn_omega * 0.05
 			torso.rotation.y += float(_om_hist[0]) * 0.06
