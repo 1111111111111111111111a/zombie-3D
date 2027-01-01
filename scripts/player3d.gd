@@ -51,6 +51,9 @@ const KICK_STEP_DIST := 0.70     # 落地后再倒退两步
 const KICK_STAG_DIST := 0.95     # 敌人被踢中后趔趄后退两步
 const KICK_STAG_DUR := 0.72
 const ARENA_LIMIT := 40.0
+# v0.66 局部地图可行走范围（矩形 bounds，主场景按 WorldMap3D 设置；默认仍是旧的 ±40 方形）
+var bound_min := Vector2(-ARENA_LIMIT, -ARENA_LIMIT)
+var bound_max := Vector2(ARENA_LIMIT, ARENA_LIMIT)
 # 移动手感（v0.13）：起步 0.15s ease-in、停步 0.12s ease-out；转向限速 10 rad/s；转身时身体向内倾 3°~8°
 const ACCEL_TIME := 0.15
 const DECEL_TIME := 0.12
@@ -361,8 +364,8 @@ func _physics_process(delta: float) -> void:
 	velocity.z = facing.z * speed
 	velocity.y = 0.0
 	move_and_slide()
-	global_position.x = clampf(global_position.x, -ARENA_LIMIT, ARENA_LIMIT)
-	global_position.z = clampf(global_position.z, -ARENA_LIMIT, ARENA_LIMIT)
+	global_position.x = clampf(global_position.x, bound_min.x, bound_max.x)
+	global_position.z = clampf(global_position.z, bound_min.y, bound_max.y)
 	global_position.y = 0.0
 
 	_hit_flash = maxf(0.0, _hit_flash - delta)
@@ -697,8 +700,8 @@ func _kick_physics(delta: float) -> void:
 	velocity = facing * (vf - vb)
 	velocity.y = 0.0
 	move_and_slide()
-	global_position.x = clampf(global_position.x, -ARENA_LIMIT, ARENA_LIMIT)
-	global_position.z = clampf(global_position.z, -ARENA_LIMIT, ARENA_LIMIT)
+	global_position.x = clampf(global_position.x, bound_min.x, bound_max.x)
+	global_position.z = clampf(global_position.z, bound_min.y, bound_max.y)
 	global_position.y = 0.0
 	model.move_speed = 0.0
 	model.move_input = false

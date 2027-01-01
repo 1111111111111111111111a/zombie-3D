@@ -8,6 +8,10 @@ uniform float relief : hint_range(0.0, 3.0) = 0.9;
 uniform float dry_amount : hint_range(0.0, 1.0) = 0.34;
 uniform vec3 dry_tint : source_color = vec3(1.06, 0.98, 0.80);
 uniform vec3 cool_tint : source_color = vec3(0.68, 0.80, 0.68);
+// v0.66 局部地图分区地表：zone_tex 按世界 xz 采样（r=林地苔绿 g=采石灰粉 b=河滩泥），use_zone=0 时不参与
+uniform sampler2D zone_tex : filter_linear, repeat_disable;
+uniform float use_zone = 0.0;
+uniform float zone_half = 64.0;
 
 varying vec3 v_world;
 
@@ -65,6 +69,22 @@ void fragment() {
 	// 稀疏的暗渍点（油污/积水痕）：细噪声阈值化
 	float stain = smoothstep(0.66, 0.80, fbm(w * 0.55 + vec2(40.0, 9.0)));
 	col *= 1.0 - 0.22 * stain * variation;
+
+	// v0.66 分区地表混色（林地 / 采石坑 / 河滩泥滩），用噪声打散边界
+	if (use_zone > 0.5) {
+		vec2 zuv = (w + vec2(zone_half)) / (zone_half * 2.0);
+		vec4 zw = texture(zone_tex, zuv);
+		float n_fine2 = fbm(w * 1.1 + vec2(17.0, 29.0));
+		float ww = clamp(zw.r * (0.55 + 0.45 * n_mid), 0.0, 1.0);
+		vec3 woodc = col * vec3(0.58, 0.82, 0.52) * (0.84 + 0.30 * n_fine2);
+		col = mix(col, woodc, ww * 0.68);
+		float wq = clamp(zw.g * (0.70 + 0.30 * n_mid), 0.0, 1.0);
+		vec3 qcol = mix(vec3(0.33, 0.32, 0.30), col, 0.26) * (0.78 + 0.40 * n_fine2);
+		col = mix(col, qcol, wq * 0.88);
+		float wb = clamp(zw.b * (0.75 + 0.25 * n_mid), 0.0, 1.0);
+		vec3 mudc = col * vec3(0.50, 0.43, 0.34) * (0.88 + 0.22 * n_fine2);
+		col = mix(col, mudc, wb * 0.92);
+	}
 
 	ALBEDO = col;
 	ROUGHNESS = 1.0;

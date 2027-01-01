@@ -2,7 +2,7 @@ extends Node3D
 ## 《废土孤影》3D 原型 · 第一章试验场
 ## 俯视 3D 镜头，程序化低模角色与场景。加 `-- --demo` 走自动演示（配 --write-movie 录屏）。
 
-const WORLD_SIZE := 96.0
+const WORLD_SIZE := 128.0   # v0.66 局部地图「营地 + 周边」：尺寸与布置定义见 WorldMap3D
 const CAM_OFFSET := Vector3(0.0, 9.8, 8.0)
 const CorpseScript := preload("res://scripts/corpse3d.gd")
 const BuildSysScript := preload("res://scripts/build_system3d.gd")
@@ -13,10 +13,7 @@ const CAM_LOOK_Y := 1.1
 const CAM_LAG_ENABLED := true
 const CAM_LAG_TIME := 0.03
 
-const ROAD_PTS := [
-	Vector2(-48, 9), Vector2(-34, 6), Vector2(-22, 3.5), Vector2(-11, 2.2), Vector2(-3, 1.0), Vector2(4, -0.8),
-	Vector2(9, -5), Vector2(13, -11), Vector2(20, -19), Vector2(30, -27), Vector2(48, -36),
-]
+# v0.66 主公路折线改用 WorldMap3D.ROAD_PTS（沿用原折线并向东西两端延到地图边缘）
 
 const LootCrateScript = preload("res://scripts/loot_crate3d.gd")
 const WreckCarScript = preload("res://scripts/car_wreck3d.gd")
@@ -42,6 +39,7 @@ const WRECK_SPOTS := [
 	[3.2, -18.6, 3, 30.0, 112, 1.0],
 	[-24.6, -6.6, 1, 110.0, 113, 1.0],
 	[11.8, 13.6, 0, -70.0, 114, 1.0],
+	[50.9, -34.1, 4, 22.0, 216, 0.95],   # v0.66 加油站棚外烧毁车壳
 ]
 
 var rng := RandomNumberGenerator.new()
@@ -119,6 +117,14 @@ var cardemo_mode := false    # v0.61 废弃车验收演示（--cardemo）：5 �
 var _car_t := 0.0
 var lightdemo_mode := false  # v0.62 探照灯验收演示（--lightdemo）：正式俯视角 + 手机 HUD
 var _light_t := 0.0
+var mapsweep_mode := false   # v0.66 局部地图巡览演示（--mapsweep）：正式俯视角 + HUD 逐区走一遍
+var _ms_t := 0.0
+var _ms_idx := -1
+var mapoverview_mode := false  # v0.66 整图俯视截图（--mapoverview）：正交俯拍存 docs/map_v066_overview.png
+var _mo_t := 0.0
+var _mo_saved := false
+var _env: Environment = null
+var _fade_roofs: Array = []   # v0.66 会挡俯视角镜头的屋顶：玩家走到屋顶南侧/底下时自动变透明
 var searchlight: Node3D
 var _cd_t := 0.0
 var _atm_t := 0.0
@@ -251,8 +257,14 @@ func _ready() -> void:
 	cratedemo_mode = "--cratedemo" in OS.get_cmdline_user_args()
 	cardemo_mode = "--cardemo" in OS.get_cmdline_user_args()
 	lightdemo_mode = "--lightdemo" in OS.get_cmdline_user_args()
+	mapsweep_mode = "--mapsweep" in OS.get_cmdline_user_args()
+	mapoverview_mode = "--mapoverview" in OS.get_cmdline_user_args()
+	for _ma in OS.get_cmdline_user_args():
+		if String(_ma).begins_with("--msfrom="):
+			_ms_t = float(String(_ma).substr(9))
 	_build_env()
 	_build_ground()
+	_build_roads_river()
 	_build_grass()
 	if mobgun_close or sgdemo_close:
 		var gm := get_node_or_null("Grass")
@@ -262,6 +274,7 @@ func _ready() -> void:
 	_build_wrecks()
 	_build_searchlight()
 	_build_scatter()
+	_build_zone_places()
 	_spawn_player()
 	var _has_uf := false
 	for _ua in OS.get_cmdline_user_args():
@@ -270,6 +283,8 @@ func _ready() -> void:
 			break
 	if not _has_uf:
 		_build_ambient_corpses()
+	if not _has_uf or mapsweep_mode:
+		_build_zone_life()
 	if topkick_mode:
 		# 沿土路往西 4.6m 处放一只普通游荡丧尸（不强制追击，玩家跑过去它才察觉）
 		_topkick_z = spawn_zombie("walker", Vector3(-4.49, 0.0, -1.01), false)
@@ -399,7 +414,7 @@ func _ready() -> void:
 		player.demo_control = true
 		player.demo_move = Vector3.ZERO
 		player.demo_run = false
-	if atmoshot_mode or cratedemo_mode or cardemo_mode or lightdemo_mode:
+	if atmoshot_mode or cratedemo_mode or cardemo_mode or lightdemo_mode or mapsweep_mode or mapoverview_mode:
 		player.demo_control = true
 		player.demo_move = Vector3.ZERO
 		player.demo_run = false
@@ -412,8 +427,10 @@ func _ready() -> void:
 		_setup_mlock()
 	if mobgun_close or sgdemo_close or toolclose_mode:
 		hud.visible = false
-	if zomdemo_mode or mapdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode or gunpose_mode:
+	if zomdemo_mode or mapdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode or gunpose_mode or mapoverview_mode:
 		hud.visible = false
+	if mapoverview_mode:
+		_setup_mapoverview()
 	if not showcase_mode:
 		_sfx_pick = AudioStreamPlayer.new()
 		_sfx_pick.stream = load("res://assets/audio/pickup.wav")
@@ -477,7 +494,9 @@ func _build_env() -> void:
 	env.fog_density = 0.013
 	env.fog_sky_affect = 0.55
 	we.environment = env
+	we.name = "WorldEnv"
 	add_child(we)
+	_env = env
 
 	var sun := DirectionalLight3D.new()
 	sun.name = "Sun"
@@ -585,6 +604,10 @@ func _build_ground() -> void:
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://shaders/ground_waste.gdshader")
 	mat.set_shader_parameter("albedo_tex", load("res://assets/tex/ground.png"))
+	# v0.66 分区地表权重贴图（林地苔绿 / 采石灰粉 / 河滩泥）
+	mat.set_shader_parameter("zone_tex", _make_zone_tex())
+	mat.set_shader_parameter("use_zone", 1.0)
+	mat.set_shader_parameter("zone_half", WorldMap3D.HALF)
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
@@ -600,14 +623,11 @@ func _build_ground() -> void:
 
 
 func _dist_to_road(p: Vector2) -> float:
-	var best := 1e9
-	for i in range(ROAD_PTS.size() - 1):
-		var a: Vector2 = ROAD_PTS[i]
-		var b: Vector2 = ROAD_PTS[i + 1]
-		var ab := b - a
-		var t := clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
-		best = minf(best, p.distance_to(a + ab * t))
-	return best
+	return WorldMap3D.dist_to_road(p)
+
+
+func _dist_to_track(p: Vector2) -> float:
+	return WorldMap3D.dist_to_track(p)
 
 
 func _build_grass() -> void:
@@ -621,16 +641,20 @@ func _build_grass() -> void:
 	blade.radial_segments = 3
 	blade.rings = 1
 	mm.mesh = blade
-	mm.instance_count = 5600
+	mm.instance_count = 8600
 	var i := 0
 	var guard := 0
-	while i < mm.instance_count and guard < 60000:
+	while i < mm.instance_count and guard < 140000:
 		guard += 1
-		var x := rng.randf_range(-44.0, 44.0)
-		var z := rng.randf_range(-44.0, 36.0)
+		var x := rng.randf_range(-58.0, 58.0)
+		var z := rng.randf_range(-58.0, 52.0)
 		if _dist_to_road(Vector2(x, z)) < 2.6:
 			continue
+		if _dist_to_track(Vector2(x, z)) < 1.5:
+			continue
 		if _near_wreck(x, z, 3.0) or _near_searchlight(x, z, 2.4):
+			continue
+		if WorldMap3D.in_gas_pad(Vector2(x, z)) or WorldMap3D.quarry_weight(Vector2(x, z)) > 0.35:
 			continue
 		if x > -16.5 and x < -7.5 and z > -14.0 and z < -8.0:
 			continue
@@ -1101,19 +1125,7 @@ func _near_wreck(x: float, z: float, rad: float) -> bool:
 
 # 最近一段道路的切线方向（沿路摆车用）
 func _road_dir_at(x: float, z: float) -> Vector2:
-	var p := Vector2(x, z)
-	var best := 1e9
-	var bdir := Vector2(0.0, -1.0)
-	for i in range(ROAD_PTS.size() - 1):
-		var a: Vector2 = ROAD_PTS[i]
-		var b: Vector2 = ROAD_PTS[i + 1]
-		var ab := b - a
-		var t := clampf((p - a).dot(ab) / ab.length_squared(), 0.0, 1.0)
-		var d := p.distance_to(a + ab * t)
-		if d < best:
-			best = d
-			bdir = ab.normalized()
-	return bdir
+	return WorldMap3D.road_dir_at(x, z)
 
 
 func _spawn_wreck(pos: Vector3, style: int, yaw_deg: float, seed_v: int, s: float = 1.0) -> Node3D:
@@ -1180,6 +1192,8 @@ func _build_scatter() -> void:
 			var z := center.z + sin(ang) * rr
 			if absf(x) > 44.0 or absf(z) > 44.0 or _in_clearing(x, z) or _in_shack_zone(x, z) or _near_wreck(x, z, 3.7) or _near_searchlight(x, z, 3.2):
 				continue
+			if _dist_to_track(Vector2(x, z)) < 3.0:
+				continue
 			var p := Vector3(x, 0.0, z)
 			if not _far_from(_tree_positions, p, 2.7):
 				continue
@@ -1195,6 +1209,8 @@ func _build_scatter() -> void:
 		var x2 := rng.randf_range(-40.0, 40.0)
 		var z2 := rng.randf_range(-40.0, 30.0)
 		if _in_clearing(x2, z2) or _in_shack_zone(x2, z2) or _near_wreck(x2, z2, 3.5) or _near_searchlight(x2, z2, 3.2):
+			continue
+		if _dist_to_track(Vector2(x2, z2)) < 2.4:
 			continue
 		var dr := _dist_to_road(Vector2(x2, z2))
 		if dr < 3.2 or dr > 9.0:
@@ -1214,6 +1230,8 @@ func _build_scatter() -> void:
 		var x3 := rng.randf_range(-38.0, 38.0)
 		var z3 := rng.randf_range(-38.0, 30.0)
 		if _in_clearing(x3, z3) or _in_shack_zone(x3, z3) or _near_wreck(x3, z3, 3.0) or _near_searchlight(x3, z3, 3.0):
+			continue
+		if _dist_to_track(Vector2(x3, z3)) < 2.2:
 			continue
 		var p3 := Vector3(x3, 0.0, z3)
 		if not _far_from(_tree_positions, p3, 2.2) or not _far_from(_rock_positions, p3, 3.0):
@@ -1248,6 +1266,8 @@ func _spawn_player() -> void:
 	player.global_position = Vector3(0.0, 0.0, 0.0)
 	player.rotation.y = 0.0
 	player.yaw = 0.0
+	player.bound_min = WorldMap3D.BOUNDS_MIN
+	player.bound_max = WorldMap3D.BOUNDS_MAX
 	_cam_pos = player.global_position + CAM_OFFSET
 	if not demo_mode:
 		player.demo_control = true   # 非演示时不接管控制，这里只是占位；下面改回 false
@@ -2508,8 +2528,12 @@ func _mob_once(id: int, cond: bool, action: String) -> void:
 
 func _process(delta: float) -> void:
 	_time += delta
+	if mapoverview_mode:
+		_run_mapoverview(delta)
+		return
 	if player != null:
 		_update_occlusion()
+		_update_roof_fade(delta)
 	if showcase_mode and cam != null and player != null:
 		_run_showcase(delta)
 		return
@@ -2591,6 +2615,8 @@ func _process(delta: float) -> void:
 		_run_cardemo(delta)
 	if lightdemo_mode and cam != null and player != null:
 		_run_lightdemo(delta)
+	if mapsweep_mode and cam != null and player != null:
+		_run_mapsweep(delta)
 	if toolclose_mode and cam != null and player != null:
 		_run_toolclose_step(delta)
 	if hud != null and player != null and not showcase_mode:
@@ -3007,7 +3033,8 @@ func _setup_survival() -> void:
 		_spawn_crate_at(Vector3(3.4, 0.0, -2.8), 11)
 		_spawn_crate_at(Vector3(10.5, 0.0, 5.5), 23)
 	else:
-		var pts := [Vector2(3.2, -3.4), Vector2(-3.8, 4.8), Vector2(9.5, 2.8), Vector2(11.8, -8.2), Vector2(-6.5, -6.5), Vector2(-7.0, -15.5), Vector2(-18.5, -3.0), Vector2(15.5, 6.5), Vector2(-12.0, 12.5), Vector2(20.0, -15.0)]
+		var pts := [Vector2(3.2, -3.4), Vector2(-3.8, 4.8), Vector2(9.5, 2.8), Vector2(11.8, -8.2), Vector2(-6.5, -6.5), Vector2(-7.0, -15.5), Vector2(-18.5, -3.0), Vector2(15.5, 6.5), Vector2(-12.0, 12.5), Vector2(20.0, -15.0),
+			Vector2(53.2, -26.6), Vector2(57.4, -24.6), Vector2(52.1, -30.1), Vector2(45.4, -33.5)]   # v0.66 加油站的 4 只（店里 2 + 棚下 1 + 油罐旁 1）
 		for i in pts.size():
 			_spawn_crate_at(Vector3(pts[i].x, 0.0, pts[i].y), i + 3)
 	hud.crates_ref = _crates
@@ -4623,3 +4650,531 @@ func _run_lightdemo(delta: float) -> void:
 		player.facing = Vector3(0.0, 0.0, -1.0)
 		_cam_pos = player.global_position + CAM_OFFSET
 		hud.show_toast("灯头回转 · 体积光锥 · 光束里的浮尘 · 地面光斑左右扫")
+
+
+# ══════════════════════════════════════════════════════════════════
+# v0.66 局部地图「营地 + 周边」128×128m：道路/河、四个分区、两个出口、分区常驻丧尸
+# 数据都在 scripts/world_map3d.gd；这里只负责按数据把东西摆出来。
+# ══════════════════════════════════════════════════════════════════
+
+# 地表分区权重贴图（128×128 采样，覆盖整个地图）：r=林地苔绿 g=采石灰粉 b=河滩泥
+func _make_zone_tex() -> ImageTexture:
+	var n := 128
+	var img := Image.create(n, n, false, Image.FORMAT_RGBA8)
+	var cell := WorldMap3D.SIZE / float(n)
+	for j in n:
+		var z := -WorldMap3D.HALF + (float(j) + 0.5) * cell
+		for i in n:
+			var x := -WorldMap3D.HALF + (float(i) + 0.5) * cell
+			var w := WorldMap3D.ground_weights(Vector2(x, z))
+			img.set_pixel(i, j, Color(w.x, w.y, w.z, w.w))
+	return ImageTexture.create_from_image(img)
+
+
+# 沿折线生成贴地条带网格（每 2m 一段）：UV.x 横向 0..1，UV.y 沿路里程（米）
+func _make_ribbon(pts: Array, half_w: float, y: float) -> ArrayMesh:
+	var cs: Array[Vector2] = []
+	var ds: Array[float] = []
+	var acc := 0.0
+	for i in range(pts.size() - 1):
+		var a: Vector2 = pts[i]
+		var b: Vector2 = pts[i + 1]
+		var seg := a.distance_to(b)
+		if seg < 0.001:
+			continue
+		var steps: int = maxi(1, int(ceil(seg / 2.0)))
+		for k in range(steps + 1):
+			if i > 0 and k == 0:
+				continue
+			var u := float(k) / float(steps)
+			cs.append(a.lerp(b, u))
+			ds.append(acc + seg * u)
+		acc += seg
+	var n := cs.size()
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var idx := PackedInt32Array()
+	for j in n:
+		var pj: Vector2 = cs[j]
+		var pa: Vector2 = cs[maxi(j - 1, 0)]
+		var pb: Vector2 = cs[mini(j + 1, n - 1)]
+		var tan := pb - pa
+		if tan.length() < 0.0001:
+			tan = Vector2(0.0, -1.0)
+		tan = tan.normalized()
+		var perp := Vector2(-tan.y, tan.x)
+		var l := pj + perp * half_w
+		var r := pj - perp * half_w
+		verts.append(Vector3(l.x, y, l.y))
+		verts.append(Vector3(r.x, y, r.y))
+		norms.append(Vector3.UP)
+		norms.append(Vector3.UP)
+		uvs.append(Vector2(0.0, ds[j]))
+		uvs.append(Vector2(1.0, ds[j]))
+	for j in n - 1:
+		var a0 := j * 2
+		idx.append_array(PackedInt32Array([a0, a0 + 1, a0 + 2, a0 + 1, a0 + 3, a0 + 2]))
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = norms
+	arr[Mesh.ARRAY_TEX_UV] = uvs
+	arr[Mesh.ARRAY_INDEX] = idx
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return mesh
+
+
+func _build_roads_river() -> void:
+	var root := Node3D.new()
+	root.name = "Roads"
+	add_child(root)
+	# 主公路（沥青）
+	var rmat := ShaderMaterial.new()
+	rmat.shader = load("res://shaders/road_strip.gdshader")
+	var rd := MeshInstance3D.new()
+	rd.name = "MainRoad"
+	rd.mesh = _make_ribbon(WorldMap3D.ROAD_PTS, WorldMap3D.ROAD_HALF_W, 0.02)
+	rd.material_override = rmat
+	rd.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(rd)
+	# 土路支线
+	var tmat := ShaderMaterial.new()
+	tmat.shader = load("res://shaders/road_strip.gdshader")
+	tmat.set_shader_parameter("is_dirt", 1.0)
+	for i in WorldMap3D.TRACKS.size():
+		var td := MeshInstance3D.new()
+		td.name = "Track%d" % i
+		td.mesh = _make_ribbon(WorldMap3D.TRACKS[i], WorldMap3D.TRACK_HALF_W, 0.03)
+		td.material_override = tmat
+		td.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(td)
+	# 南侧河面
+	var wm := MeshInstance3D.new()
+	wm.name = "River"
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(WorldMap3D.SIZE + 12.0, 13.5)
+	wm.mesh = pm
+	wm.position = Vector3(0.0, 0.035, WorldMap3D.RIVER_NORTH_Z + 5.2)
+	var wmat := ShaderMaterial.new()
+	wmat.shader = load("res://shaders/river_water.gdshader")
+	wmat.set_shader_parameter("shore_z", WorldMap3D.RIVER_NORTH_Z)
+	wm.material_override = wmat
+	wm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(wm)
+
+
+func _build_zone_places() -> void:
+	var root := Node3D.new()
+	root.name = "ZonePlaces"
+	add_child(root)
+	_build_woods(root)
+	_build_quarry(root)
+	_build_gas_station(root)
+	_build_exits(root)
+	_build_border_rocks()
+
+
+# —— 西北林地：46 棵树 + 林边麻丛 + 散石 ——
+func _build_woods(root: Node3D) -> void:
+	var rg := RandomNumberGenerator.new()
+	rg.seed = 5151
+	var placed := 0
+	var tries := 0
+	while placed < 46 and tries < 700:
+		tries += 1
+		var ang := rg.randf_range(0.0, TAU)
+		var rr := sqrt(rg.randf()) * WorldMap3D.WOODS_R
+		var x: float = WorldMap3D.WOODS_C.x + cos(ang) * rr
+		var z: float = WorldMap3D.WOODS_C.y + sin(ang) * rr
+		if absf(x) > 56.5 or absf(z) > 56.5:
+			continue
+		if WorldMap3D.dist_to_track(Vector2(x, z)) < 3.3 or WorldMap3D.dist_to_road(Vector2(x, z)) < 4.2:
+			continue
+		var p := Vector3(x, 0.0, z)
+		if not _far_from(_tree_positions, p, 2.6):
+			continue
+		_spawn_tree(p, 4000 + placed, rg.randf_range(0.92, 1.36))
+		placed += 1
+	var hemp := 0
+	tries = 0
+	while hemp < 9 and tries < 240:
+		tries += 1
+		var ang2 := rg.randf_range(0.0, TAU)
+		var rr2 := rg.randf_range(WorldMap3D.WOODS_R * 0.60, WorldMap3D.WOODS_R + 1.5)
+		var hx: float = WorldMap3D.WOODS_C.x + cos(ang2) * rr2
+		var hz: float = WorldMap3D.WOODS_C.y + sin(ang2) * rr2
+		if absf(hx) > 56.0 or absf(hz) > 56.0:
+			continue
+		if WorldMap3D.dist_to_track(Vector2(hx, hz)) < 2.2:
+			continue
+		_spawn_hemp(Vector3(hx, 0.0, hz), 4500 + hemp, rg.randf_range(0.95, 1.2))
+		hemp += 1
+	var rocks := 0
+	tries = 0
+	while rocks < 5 and tries < 80:
+		tries += 1
+		var a3 := rg.randf_range(0.0, TAU)
+		var r3 := rg.randf_range(3.0, WorldMap3D.WOODS_R - 2.0)
+		var rx: float = WorldMap3D.WOODS_C.x + cos(a3) * r3
+		var rz: float = WorldMap3D.WOODS_C.y + sin(a3) * r3
+		if WorldMap3D.dist_to_track(Vector2(rx, rz)) < 2.4:
+			continue
+		_spawn_rock(Vector3(rx, 0.0, rz), 4700 + rocks, rg.randf_range(0.8, 1.3))
+		rocks += 1
+
+
+# —— 东北采石坑：半圈大孤石坑壁 + 16 块可采矿石 + 破木箱锈桶 ——
+func _build_quarry(root: Node3D) -> void:
+	var rg := RandomNumberGenerator.new()
+	rg.seed = 6262
+	var c := WorldMap3D.QUARRY_C
+	var stone_c := Color(0.37, 0.36, 0.345)
+	var stone_dk := Color(0.28, 0.275, 0.265)
+	var bang := [-100.0, -58.0, -16.0, 22.0, 78.0]
+	for i in bang.size():
+		var a := deg_to_rad(float(bang[i]))
+		var rr := rg.randf_range(1.75, 2.45)
+		var bx: float = c.x + cos(a) * 11.0
+		var bz: float = c.y + sin(a) * 11.0
+		var col: Color = stone_c.lerp(stone_dk, rg.randf_range(0.0, 0.8))
+		_pmesh(root, FX3D.faceted_sphere(rr, 6, 4, 0.3), col, Vector3(bx, rr * 0.52, bz),
+			Vector3(rg.randf_range(-0.2, 0.2), rg.randf_range(0.0, TAU), rg.randf_range(-0.15, 0.15)), Vector3(1.0, 0.74, 0.94), 0.98)
+		_psolid(Vector3(bx, rr * 0.6, bz), Vector3(rr * 1.6, rr * 1.3, rr * 1.6))
+	var placed := 0
+	var tries := 0
+	var pts: Array = []
+	while placed < 16 and tries < 600:
+		tries += 1
+		var ang := rg.randf_range(0.0, TAU)
+		var rd := sqrt(rg.randf()) * 9.2
+		var x: float = c.x + cos(ang) * rd
+		var z: float = c.y + sin(ang) * rd
+		if WorldMap3D.dist_to_track(Vector2(x, z)) < 2.5:
+			continue
+		var p := Vector3(x, 0.0, z)
+		if not _far_from(pts, p, 1.9) or not _far_from(_rock_positions, p, 2.4):
+			continue
+		_spawn_rock(p, 4800 + placed, rg.randf_range(1.1, 1.75))
+		pts.append(p)
+		placed += 1
+	_barrel(root, Vector3(31.3, 0.0, -41.1), 0.35, 0.96, Color(0.33, 0.21, 0.15), Color(0.20, 0.14, 0.10), Color(0.18, 0.15, 0.12))
+	_barrel(root, Vector3(37.8, 0.0, -39.6), 0.33, 0.92, Color(0.30, 0.20, 0.15), Color(0.19, 0.13, 0.10), Color(0.18, 0.15, 0.12))
+	_crate(root, Vector3(36.7, 0.0, -40.4), 0.82, 0.5, Color(0.38, 0.29, 0.20), Color(0.26, 0.19, 0.13))
+	_pbox(root, Vector3(1.6, 0.08, 0.85), Color(0.40, 0.31, 0.21), Vector3(35.2, 0.42, -40.0), Vector3(0.1, 0.7, 0.55), 0.014)
+	_pbox(root, Vector3(1.35, 0.07, 0.11), Color(0.33, 0.25, 0.17), Vector3(35.6, 0.08, -39.2), Vector3(0.02, -0.5, 0.04), 0.014)
+
+
+# —— 东侧加油站：水泥台 + 顶棚 + 两台油泵 + 可进人的便利店 + 两只卧式油罐 + 杂物 ——
+func _build_gas_station(root: Node3D) -> void:
+	var concrete := Color(0.40, 0.40, 0.385)
+	var concrete_dk := Color(0.29, 0.29, 0.28)
+	var steel := Color(0.36, 0.38, 0.40)
+	var steel_dk := Color(0.20, 0.22, 0.24)
+	var roof := Color(0.48, 0.47, 0.43)
+	var cream := Color(0.62, 0.58, 0.46)
+	var red_f := Color(0.50, 0.24, 0.20)
+	var glass_dk := Color(0.06, 0.07, 0.08)
+	var y0 := 0.10
+	_pbox(root, Vector3(15.6, 0.10, 11.4), concrete_dk, Vector3(51.6, 0.05, -28.9), Vector3.ZERO, 0.0, 0.98)
+
+	# 顶棚：四柱 + 屋面板 + 奶油/红条檐口
+	for cx in [46.8, 53.3]:
+		for cz in [-32.0, -27.3]:
+			_pbox(root, Vector3(0.34, 3.05, 0.34), steel, Vector3(cx, y0 + 1.525, cz), Vector3.ZERO, 0.03)
+			_psolid(Vector3(cx, 1.6, cz), Vector3(0.5, 3.2, 0.5))
+	var crect := Rect2(45.6, -32.8, 8.9, 6.3)
+	_fade_box(root, Vector3(8.6, 0.28, 5.9), roof, Vector3(50.05, 3.36, -29.65), Vector3(0.0, 0.0, 0.018), 0.03, 0.95, crect)
+	_fade_box(root, Vector3(8.7, 0.40, 0.12), cream, Vector3(50.05, 3.32, -26.68), Vector3.ZERO, 0.02, 0.95, crect)
+	_fade_box(root, Vector3(8.7, 0.11, 0.13), red_f, Vector3(50.05, 3.24, -26.67), Vector3.ZERO, 0.02, 0.95, crect)
+	for fx in [45.73, 54.37]:
+		_fade_box(root, Vector3(0.12, 0.40, 5.9), cream, Vector3(fx, 3.32, -29.65), Vector3.ZERO, 0.02, 0.95, crect)
+		_fade_box(root, Vector3(0.12, 0.11, 5.9), red_f, Vector3(fx, 3.24, -29.65), Vector3.ZERO, 0.02, 0.95, crect)
+	# 棚下熄掉的旧灯管（一根歪垂下来）
+	_fade_box(root, Vector3(1.5, 0.06, 0.20), Color(0.50, 0.52, 0.50), Vector3(51.6, 3.16, -29.4), Vector3.ZERO, 0.015, 0.95, crect)
+	_fade_box(root, Vector3(1.5, 0.06, 0.20), Color(0.46, 0.48, 0.47), Vector3(48.5, 3.02, -29.4), Vector3(0.0, 0.0, 0.42), 0.015, 0.95, crect)
+
+	# 加油岛 + 两台油泵（东边那台被打歪烧黑）
+	_pbox(root, Vector3(0.95, 0.16, 4.3), concrete, Vector3(50.0, y0 + 0.08, -29.6), Vector3.ZERO, 0.03)
+	_psolid(Vector3(50.0, 0.3, -29.6), Vector3(0.95, 0.5, 4.3))
+	for i in 2:
+		var pz := -30.9 + float(i) * 2.2
+		var body_c: Color = cream if i == 0 else red_f
+		var tilt := 0.0 if i == 0 else 0.10
+		_pbox(root, Vector3(0.56, 1.42, 0.42), body_c, Vector3(50.0, y0 + 0.16 + 0.71, pz), Vector3(0.0, 0.0, tilt), 0.035)
+		_pbox(root, Vector3(0.60, 0.12, 0.46), steel_dk, Vector3(50.0 - tilt * 0.7, y0 + 0.16 + 1.48, pz), Vector3(0.0, 0.0, tilt), 0.025)
+		_pbox(root, Vector3(0.32, 0.22, 0.03), glass_dk, Vector3(50.0 - tilt * 0.35, y0 + 0.16 + 1.12, pz + 0.22), Vector3(0.0, 0.0, tilt), 0.0, 0.4)
+		if i == 0:
+			_pbox(root, Vector3(0.05, 0.95, 0.05), steel_dk, Vector3(50.31, y0 + 0.9, pz), Vector3(0.08, 0.0, 0.0), 0.01)
+			_pbox(root, Vector3(0.07, 0.16, 0.22), steel_dk, Vector3(50.33, y0 + 0.42, pz + 0.16), Vector3.ZERO, 0.015)
+		_psolid(Vector3(50.0, 1.0, pz), Vector3(0.62, 1.6, 0.5))
+
+	# 便利店（可进人：南墙门洞 + 破窗）
+	var sx0 := 52.2
+	var sx1 := 58.2
+	var sz0 := -28.1
+	var sz1 := -23.6
+	var scx := 55.2
+	var scz := -25.85
+	var wh := 2.85
+	_pbox(root, Vector3(6.2, wh, 0.22), concrete, Vector3(scx, y0 + wh * 0.5, sz0), Vector3.ZERO, 0.025)
+	_psolid(Vector3(scx, wh * 0.5, sz0), Vector3(6.2, wh, 0.22))
+	_pbox(root, Vector3(0.22, wh, 4.7), concrete, Vector3(sx0, y0 + wh * 0.5, scz), Vector3.ZERO, 0.025)
+	_psolid(Vector3(sx0, wh * 0.5, scz), Vector3(0.22, wh, 4.7))
+	_pbox(root, Vector3(0.22, wh, 4.7), concrete, Vector3(sx1, y0 + wh * 0.5, scz), Vector3.ZERO, 0.025)
+	_psolid(Vector3(sx1, wh * 0.5, scz), Vector3(0.22, wh, 4.7))
+	# 南墙：门洞 x 54.3~55.5，破窗 x 56.0~57.3（窗台 1.05 窗顶 2.05）
+	_pbox(root, Vector3(2.1, wh, 0.22), concrete, Vector3(53.25, y0 + wh * 0.5, sz1), Vector3.ZERO, 0.025)
+	_psolid(Vector3(53.25, wh * 0.5, sz1), Vector3(2.1, wh, 0.22))
+	_pbox(root, Vector3(0.5, wh, 0.22), concrete, Vector3(55.75, y0 + wh * 0.5, sz1), Vector3.ZERO, 0.025)
+	_psolid(Vector3(55.75, wh * 0.5, sz1), Vector3(0.5, wh, 0.22))
+	_pbox(root, Vector3(1.3, 1.05, 0.22), concrete, Vector3(56.65, y0 + 0.525, sz1), Vector3.ZERO, 0.025)
+	_psolid(Vector3(56.65, 0.525, sz1), Vector3(1.3, 1.05, 0.22))
+	_pbox(root, Vector3(1.3, 0.80, 0.22), concrete, Vector3(56.65, y0 + 2.45, sz1), Vector3.ZERO, 0.025)
+	_pbox(root, Vector3(0.9, wh, 0.22), concrete, Vector3(57.75, y0 + wh * 0.5, sz1), Vector3.ZERO, 0.025)
+	_psolid(Vector3(57.75, wh * 0.5, sz1), Vector3(0.9, wh, 0.22))
+	for dx in [54.26, 55.54]:
+		_pbox(root, Vector3(0.14, 2.7, 0.28), steel_dk, Vector3(dx, y0 + 1.35, sz1), Vector3.ZERO, 0.02)
+	_pbox(root, Vector3(1.5, 0.24, 0.28), steel_dk, Vector3(54.9, y0 + 2.70, sz1), Vector3.ZERO, 0.02)
+	_pbox(root, Vector3(1.46, 0.08, 0.30), steel_dk, Vector3(56.65, y0 + 1.05, sz1), Vector3.ZERO, 0.02)
+	_pbox(root, Vector3(1.46, 0.08, 0.30), steel_dk, Vector3(56.65, y0 + 2.05, sz1), Vector3.ZERO, 0.02)
+	_pbox(root, Vector3(0.08, 0.92, 0.30), steel_dk, Vector3(55.96, y0 + 1.55, sz1), Vector3.ZERO, 0.02)
+	_pbox(root, Vector3(0.08, 0.92, 0.30), steel_dk, Vector3(57.34, y0 + 1.55, sz1), Vector3.ZERO, 0.02)
+	_pbox(root, Vector3(0.42, 0.50, 0.02), glass_dk, Vector3(56.2, y0 + 1.32, sz1 + 0.05), Vector3(0.0, 0.0, 0.5), 0.0, 0.3)
+	_pbox(root, Vector3(0.36, 0.42, 0.02), glass_dk, Vector3(57.12, y0 + 1.30, sz1 + 0.05), Vector3(0.0, 0.0, -0.35), 0.0, 0.3)
+	# 屋顶 + 招牌檐口 + 屋顶通风箱 + 半掩的店门板
+	var srect := Rect2(51.9, -28.5, 6.8, 5.4)
+	_fade_box(root, Vector3(6.8, 0.22, 5.0), roof, Vector3(scx, y0 + wh + 0.11, scz), Vector3.ZERO, 0.03, 0.95, srect)
+	_fade_box(root, Vector3(6.86, 0.34, 0.14), cream, Vector3(scx, y0 + wh + 0.02, sz1 + 0.14), Vector3.ZERO, 0.02, 0.95, srect)
+	_fade_box(root, Vector3(6.86, 0.11, 0.15), red_f, Vector3(scx, y0 + wh - 0.05, sz1 + 0.15), Vector3.ZERO, 0.02, 0.95, srect)
+	_fade_box(root, Vector3(1.1, 0.45, 0.8), steel, Vector3(56.6, y0 + wh + 0.45, -26.5), Vector3.ZERO, 0.03, 0.95, srect)
+	_pbox(root, Vector3(0.95, 1.9, 0.06), steel, Vector3(53.55, y0 + 0.96, sz1 + 0.36), Vector3(0.10, 0.30, 0.04), 0.02)
+	# 室内：柜台 + 倒架 + 碎杂物
+	_pbox(root, Vector3(3.0, 0.92, 0.55), Color(0.30, 0.26, 0.21), Vector3(55.9, y0 + 0.46, -27.5), Vector3.ZERO, 0.025)
+	_psolid(Vector3(55.9, 0.46, -27.5), Vector3(3.0, 0.92, 0.55))
+	_pbox(root, Vector3(0.5, 1.65, 0.42), Color(0.32, 0.33, 0.34), Vector3(52.62, y0 + 0.62, -25.4), Vector3(0.0, 0.0, 1.05), 0.02)
+	_pbox(root, Vector3(0.7, 0.16, 0.5), Color(0.42, 0.30, 0.20), Vector3(54.4, y0 + 0.09, -26.2), Vector3(0.0, 0.6, 0.0), 0.015)
+	_pbox(root, Vector3(0.5, 0.12, 0.4), Color(0.36, 0.30, 0.24), Vector3(57.1, y0 + 0.07, -25.0), Vector3(0.0, -0.3, 0.0), 0.015)
+
+	# 卧式储油罐两只（棚西侧）
+	var tank_cols := [Color(0.46, 0.40, 0.34), Color(0.50, 0.26, 0.21)]
+	for i in 2:
+		var tz := -27.4 - float(i) * 4.0
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.82
+		cm.bottom_radius = 0.82
+		cm.height = 3.2
+		cm.radial_segments = 14
+		_pmesh(root, cm, tank_cols[i], Vector3(44.9, y0 + 0.95, tz), Vector3(PI * 0.5, 0.0, 0.0), Vector3.ONE, 0.9)
+		_pbox(root, Vector3(0.4, 0.16, 0.5), steel_dk, Vector3(44.9, y0 + 1.86, tz), Vector3.ZERO, 0.02)
+		for dz in [-0.95, 0.95]:
+			_pbox(root, Vector3(1.9, 0.42, 0.38), concrete, Vector3(44.9, y0 + 0.21, tz + float(dz)), Vector3.ZERO, 0.02)
+		_psolid(Vector3(44.9, 1.0, tz), Vector3(1.75, 1.9, 3.3))
+
+	# 杂物：锈桶、歪倒价目牌
+	_barrel(root, Vector3(52.6, y0, -33.8), 0.34, 0.95, Color(0.34, 0.22, 0.15), Color(0.20, 0.14, 0.10), Color(0.18, 0.15, 0.12))
+	_barrel(root, Vector3(58.6, y0, -30.4), 0.32, 0.9, Color(0.31, 0.20, 0.15), Color(0.19, 0.13, 0.10), Color(0.18, 0.15, 0.12))
+	_pbox(root, Vector3(0.11, 2.9, 0.11), steel, Vector3(45.7, y0 + 1.45, -33.9), Vector3(0.0, 0.0, 0.06), 0.015)
+	_pbox(root, Vector3(1.35, 0.85, 0.08), cream, Vector3(45.9, y0 + 2.65, -33.8), Vector3(0.0, 0.55, 0.22), 0.02)
+	_pbox(root, Vector3(1.36, 0.16, 0.09), red_f, Vector3(45.93, y0 + 2.86, -33.78), Vector3(0.0, 0.55, 0.22), 0.02)
+
+
+# —— 两个出口：东边公路红白路障；北边断桥（隔离墩 + 断口 + 护栏）——
+func _build_exits(root: Node3D) -> void:
+	var concrete := Color(0.42, 0.42, 0.40)
+	var concrete_dk := Color(0.31, 0.31, 0.30)
+	var steel := Color(0.38, 0.39, 0.40)
+	var red_f := Color(0.52, 0.25, 0.21)
+	var white_f := Color(0.66, 0.63, 0.55)
+	var rp := RandomNumberGenerator.new()
+	rp.seed = 8484
+
+	# 东出口
+	var ec := WorldMap3D.EXIT_EAST
+	var edir := WorldMap3D.road_dir_at(ec.x, ec.y)
+	var eperp := Vector2(-edir.y, edir.x)
+	var yaw_along := atan2(-edir.y, edir.x)
+	var yaw_perp := atan2(-eperp.y, eperp.x)
+	for sgn in [-1.0, 1.0]:
+		var pp: Vector2 = ec + eperp * (3.45 * sgn)
+		for k in 4:
+			_pbox(root, Vector3(0.26, 0.34, 0.26), red_f if k % 2 == 0 else white_f, Vector3(pp.x, 0.17 + 0.34 * float(k), pp.y), Vector3(0.0, yaw_along, 0.0), 0.02)
+		_psolid(Vector3(pp.x, 0.7, pp.y), Vector3(0.34, 1.4, 0.34))
+	_pbox(root, Vector3(6.9, 0.30, 0.11), red_f, Vector3(ec.x, 0.98, ec.y), Vector3(0.0, yaw_perp, 0.03), 0.02)
+	_pbox(root, Vector3(6.9, 0.22, 0.10), white_f, Vector3(ec.x, 0.60, ec.y), Vector3(0.0, yaw_perp, -0.02), 0.02)
+	for k in 4:
+		var off: float = -2.55 + float(k) * 1.7
+		var q: Vector2 = ec + eperp * off
+		_pbox(root, Vector3(0.55, 0.31, 0.12), white_f, Vector3(q.x, 0.98, q.y), Vector3(0.0, yaw_perp, 0.03), 0.01)
+	_psolid(Vector3(ec.x, 0.85, ec.y), Vector3(7.0, 1.7, 0.42), Vector3(0.0, yaw_perp, 0.0))
+	var sp: Vector2 = ec - eperp * 4.3
+	_pbox(root, Vector3(0.12, 2.3, 0.12), steel, Vector3(sp.x, 1.15, sp.y), Vector3(0.0, 0.0, 0.05), 0.02)
+	_pbox(root, Vector3(1.7, 0.62, 0.08), white_f, Vector3(sp.x, 1.95, sp.y), Vector3(0.0, yaw_perp, 0.10), 0.02)
+	_pbox(root, Vector3(0.95, 0.12, 0.09), red_f, Vector3(sp.x, 1.95, sp.y), Vector3(0.0, yaw_perp, 0.62), 0.02)
+	_pbox(root, Vector3(0.95, 0.12, 0.09), red_f, Vector3(sp.x, 1.95, sp.y), Vector3(0.0, yaw_perp, -0.42), 0.02)
+
+	# 北出口：断桥
+	var nc := WorldMap3D.EXIT_NORTH
+	for k in 3:
+		var jx := -2.3 + float(k) * 2.3
+		_pbox(root, Vector3(2.25, 0.82, 0.46), concrete, Vector3(nc.x + jx, 0.41, nc.y), Vector3(0.0, rp.randf_range(-0.06, 0.06), 0.0), 0.03)
+		_psolid(Vector3(nc.x + jx, 0.45, nc.y), Vector3(2.25, 0.9, 0.46))
+	_pbox(root, Vector3(6.8, 0.50, 9.2), concrete_dk, Vector3(nc.x, 0.25, -62.1), Vector3.ZERO, 0.0, 0.98)
+	_pbox(root, Vector3(2.5, 0.22, 1.9), concrete_dk, Vector3(-8.4, 0.16, -56.2), Vector3(0.10, 0.3, 0.22), 0.03)
+	_pbox(root, Vector3(0.05, 0.05, 0.95), Color(0.30, 0.20, 0.15), Vector3(-14.5, 0.40, -57.0), Vector3(0.18, 0.0, 0.06), 0.0)
+	_pbox(root, Vector3(0.05, 0.05, 0.85), Color(0.30, 0.20, 0.15), Vector3(-13.0, 0.42, -56.95), Vector3(0.10, 0.2, -0.08), 0.0)
+	_pbox(root, Vector3(0.05, 0.05, 0.75), Color(0.30, 0.20, 0.15), Vector3(-10.7, 0.44, -57.0), Vector3(0.22, 0.0, 0.05), 0.0)
+	for side in [-1.0, 1.0]:
+		var rx: float = nc.x + 3.35 * side
+		for k in 4:
+			var rz := -58.6 - float(k) * 2.0
+			if side > 0.0 and k == 1:
+				continue
+			_pbox(root, Vector3(0.14, 1.05, 0.14), concrete, Vector3(rx, 1.02, rz), Vector3(0.0, 0.0, rp.randf_range(-0.10, 0.10)), 0.02)
+		_pbox(root, Vector3(0.13, 0.12, 6.5), concrete, Vector3(rx, 1.46, -61.6), Vector3.ZERO, 0.02)
+	_pbox(root, Vector3(0.11, 2.0, 0.11), steel, Vector3(-8.2, 1.0, -56.9), Vector3(0.0, 0.0, -0.08), 0.015)
+	_pbox(root, Vector3(1.2, 0.8, 0.08), white_f, Vector3(-8.35, 1.75, -56.85), Vector3(0.05, 0.25, -0.25), 0.02)
+	_pbox(root, Vector3(1.1, 0.12, 0.09), red_f, Vector3(-8.38, 1.72, -56.83), Vector3(0.05, 0.25, 0.05), 0.02)
+
+
+# —— 地图边缘的滚石带（可行走范围外，当自然边界；给东出口、北断桥、南河让开口）——
+func _build_border_rocks() -> void:
+	var rg := RandomNumberGenerator.new()
+	rg.seed = 9191
+	var pts: Array = []
+	for k in 15:
+		var z := -55.0 + float(k) * 7.2 + rg.randf_range(-1.4, 1.4)
+		pts.append(Vector3(-60.6 + rg.randf_range(-1.0, 0.8), 0.0, z))
+	for k in 15:
+		var z2 := -55.0 + float(k) * 7.2 + rg.randf_range(-1.4, 1.4)
+		if z2 > -49.0 and z2 < -33.0:
+			continue
+		pts.append(Vector3(60.6 + rg.randf_range(-0.8, 1.0), 0.0, z2))
+	for k in 15:
+		var x3 := -56.0 + float(k) * 7.4 + rg.randf_range(-1.4, 1.4)
+		if x3 > -18.0 and x3 < -6.0:
+			continue
+		pts.append(Vector3(x3, 0.0, -60.6 + rg.randf_range(-1.0, 0.8)))
+	for i in pts.size():
+		var p: Vector3 = pts[i]
+		if not _far_from(_rock_positions, p, 2.8):
+			continue
+		_spawn_rock(p, 4900 + i, rg.randf_range(1.5, 2.3))
+
+
+# 分区常驻丧尸（自由游玩 + 地图巡览演示时刷；营地 18m 内不刷）
+func _build_zone_life() -> void:
+	for s in WorldMap3D.ZOMBIE_SPAWNS:
+		var p: Vector2 = s["pos"]
+		spawn_zombie(String(s["kind"]), Vector3(p.x, 0.0, p.y), false)
+
+
+# —— v0.66 地图巡览（--mapsweep）：正式俯视角 + HUD，逐区走一遍，每段打区名 toast ——
+const MAPSWEEP_SHOTS := [
+	{"t": 2.6, "pos": Vector2(1.5, 5.2), "move": Vector2(0.0, -1.0), "run": false, "label": "营地 · 瞭望塔探照灯 · 安全区（不刷丧尸）"},
+	{"t": 2.4, "pos": Vector2(-31.3, 7.3), "move": Vector2(0.98, -0.20), "run": true, "label": "主公路 · 废弃车堵路，通向东西两端"},
+	{"t": 2.2, "pos": Vector2(-34.2, -18.5), "move": Vector2(-0.36, -0.93), "run": true, "label": "西北林地 · 密林采木 / 林边麻丛采布"},
+	{"t": 2.2, "pos": Vector2(29.5, -35.5), "move": Vector2(0.48, -0.88), "run": true, "label": "东北采石坑 · 乱石挖矿"},
+	{"t": 2.0, "pos": Vector2(56.3, -17.2), "move": Vector2(-0.214, -0.977), "run": true, "label": "东侧加油站 · 搜刮据点（丧尸最多）"},
+	{"t": 1.6, "pos": Vector2(49.0, -36.5), "move": Vector2(0.894, -0.447), "run": true, "label": "东出口 · 未开放（以后接新图）"},
+	{"t": 2.2, "pos": Vector2(-9.6, -46.0), "move": Vector2(-0.21, -0.98), "run": true, "label": "北出口 · 断桥（以后接新图）"},
+	{"t": 2.6, "pos": Vector2(-14.0, 51.4), "move": Vector2(1.0, 0.0), "run": true, "label": "南侧河岸 · 地图边界"},
+]
+
+
+func _run_mapsweep(delta: float) -> void:
+	_ms_t += delta
+	var t := _ms_t
+	var total := 0.0
+	var idx := 0
+	while idx < MAPSWEEP_SHOTS.size() - 1 and t >= total + float(MAPSWEEP_SHOTS[idx]["t"]):
+		total += float(MAPSWEEP_SHOTS[idx]["t"])
+		idx += 1
+	if idx != _ms_idx:
+		_ms_idx = idx
+		var s0: Dictionary = MAPSWEEP_SHOTS[idx]
+		var mp: Vector2 = s0["pos"]
+		player.global_position = Vector3(mp.x, 0.0, mp.y)
+		player.reset_motion()
+		player.demo_move = Vector3.ZERO
+		_cam_pos = player.global_position + CAM_OFFSET
+		pickup_fx_off()
+		hud.title_alpha = 0.0
+		hud.show_toast(String(s0["label"]))
+	player.demo_control = true
+	player.demo_crouch = false
+	var mv: Vector2 = MAPSWEEP_SHOTS[idx]["move"]
+	player.demo_move = Vector3(mv.x, 0.0, mv.y)
+	player.demo_run = bool(MAPSWEEP_SHOTS[idx]["run"])
+
+
+func pickup_fx_off() -> void:
+	pass
+
+
+# —— v0.66 整图俯视截图（--mapoverview）：正交俯拍，存 docs/map_v066_overview.png ——
+func _setup_mapoverview() -> void:
+	if _env != null:
+		_env.ambient_light_color = Color(0.74, 0.80, 0.88)
+		_env.ambient_light_energy = 1.30
+		_env.fog_density = 0.0015
+	var sun := get_node_or_null("Sun") as DirectionalLight3D
+	if sun != null:
+		sun.light_energy = 1.05
+	var g := get_node_or_null("PostFX/Grade") as ColorRect
+	if g != null and g.material is ShaderMaterial:
+		var gm := g.material as ShaderMaterial
+		gm.set_shader_parameter("tilt_strength", 0.0)
+		gm.set_shader_parameter("vignette_strength", 0.0)
+		gm.set_shader_parameter("grain", 0.0)
+		gm.set_shader_parameter("bloom_strength", 0.15)
+	if cam != null:
+		cam.projection = Camera3D.PROJECTION_ORTHOGONAL
+		cam.size = 132.0
+		cam.near = 0.5
+		cam.far = 200.0
+		cam.global_position = Vector3(0.0, 90.0, -2.5)
+		cam.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+		cam.h_offset = 0.0
+		cam.v_offset = 0.0
+
+
+func _run_mapoverview(delta: float) -> void:
+	_mo_t += delta
+	if _mo_t > 0.5 and not _mo_saved:
+		_mo_saved = true
+		var img := get_viewport().get_texture().get_image()
+		var out := ProjectSettings.globalize_path("res://docs/map_v066_overview.png")
+		img.save_png(out)
+		print("MAPOVERVIEW_SAVED ", out)
+
+
+# 屋顶遮挡淡出：顶部往下看的镜头里，玩家走到屋顶南侧/走进屋时，屋顶与檐口渐变透明露出屋里
+func _fade_box(parent: Node3D, size: Vector3, col: Color, pos: Vector3, rot: Vector3, bevel: float, rough: float, rect: Rect2) -> void:
+	var mi := _pbox(parent, size, col, pos, rot, bevel, rough)
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = rough
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mi.material_override = m
+	_fade_roofs.append({"mi": mi, "mat": m, "rect": rect, "a": 1.0, "col": col})
+
+
+func _update_roof_fade(delta: float) -> void:
+	if _fade_roofs.is_empty() or player == null:
+		return
+	# 俯视角镜头在玩家南侧 +z 8m、高 9.8m：屋顶高度处挡在镜头与玩家之间的采样点约在玩家南侧 2.25m
+	var sx := player.global_position.x
+	var sz := player.global_position.z + 2.25
+	for r in _fade_roofs:
+		var rc: Rect2 = r["rect"]
+		var hit: bool = sx > rc.position.x - 0.5 and sx < rc.end.x + 0.5 and sz > rc.position.y - 0.5 and sz < rc.end.y + 0.5
+		var tgt := 0.06 if hit else 1.0
+		var a: float = lerpf(float(r["a"]), tgt, 1.0 - exp(-9.0 * delta))
+		r["a"] = a
+		var m: StandardMaterial3D = r["mat"]
+		var col: Color = r["col"]
+		m.albedo_color = Color(col.r, col.g, col.b, a)
+		var mi: MeshInstance3D = r["mi"]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if a < 0.98 else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
