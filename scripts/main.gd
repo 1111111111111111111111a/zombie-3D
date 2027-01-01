@@ -135,6 +135,9 @@ var survival_mode := false   # 搜刮+回血+背包制作闭环验收（--surviv
 var lootclose_mode := false
 var toolb_mode := false          # 方案 B 正式俯视角验收：新武器+耐久+UZI+LDoE 采集键+背包重做（--toolb）
 var toolclose_mode := false      # 新工具/UZI/火把近景握持检查并自动存 PNG（--toolclose）
+var uidemo_mode := false         # v0.67 UI 演示：主/副武器切换 + 采集共享攻击键 + 背包主副武器页（--uidemo）
+var _ud_step := 0
+var _ud_t := 0.0
 var _tb_t := 0.0
 var _tb_stage := -1
 var _tb_done := false
@@ -247,6 +250,7 @@ func _ready() -> void:
 	lootclose_mode = "--lootclose" in OS.get_cmdline_user_args()
 	toolb_mode = "--toolb" in OS.get_cmdline_user_args()
 	toolclose_mode = "--toolclose" in OS.get_cmdline_user_args()
+	uidemo_mode = "--uidemo" in OS.get_cmdline_user_args()
 	topwalk_mode = "--topwalk" in OS.get_cmdline_user_args()
 	zomlife_mode = "--zomlife" in OS.get_cmdline_user_args()
 	builddemo_mode = "--builddemo" in OS.get_cmdline_user_args()
@@ -443,6 +447,8 @@ func _ready() -> void:
 		_setup_toolb()
 	if toolclose_mode:
 		_setup_toolclose()
+	if uidemo_mode:
+		_setup_uidemo()
 	if showcase_mode:
 		hud.visible = false
 		if "--gait" in OS.get_cmdline_user_args():
@@ -2314,6 +2320,20 @@ func _on_hud_action(action: String) -> void:
 		if not hud.build_open:
 			player.switch_weapon(sk)
 		return
+	# v0.67 主/副武器两格 +「换」+ 背包主副武器页
+	if action.begins_with("equip_slot:"):
+		if not hud.build_open and not hud.bag_open:
+			player.equip_slot(int(action.substr(11)))
+		return
+	if action == "swap_slots":
+		if not hud.build_open:
+			player.swap_weapon_slots()
+		return
+	if action.begins_with("set_slot:"):
+		var ps := action.substr(9).split(":")
+		if ps.size() == 2:
+			player.assign_slot(int(ps[0]), String(ps[1]))
+		return
 	if action == "toggle_build":
 		if hud.bag_open:
 			hud.close_bag()
@@ -2619,6 +2639,8 @@ func _process(delta: float) -> void:
 		_run_mapsweep(delta)
 	if toolclose_mode and cam != null and player != null:
 		_run_toolclose_step(delta)
+	if uidemo_mode and cam != null and player != null:
+		_run_uidemo(delta)
 	if hud != null and player != null and not showcase_mode:
 		hud.prompt = "" if hud.build_open else player.gather_prompt
 	if hud != null and player != null and not player.demo_control:
@@ -3307,8 +3329,7 @@ func _run_survival(delta: float) -> void:
 	if _sv_once("eat_food", t >= 23.4):
 		_click_bag_btn(hud._bag_use_rect(1).get_center(), 5)   # 点「罐头」卡片的食用按钮（自动收起面板开始吃 2.4s）
 	if _sv_once("slot_sg", t >= 26.8):
-		hud._touch_down(6, hud._slot_rect(3).get_center())
-		hud._touch_up(6)
+		hud.trigger_ui("slot_shotgun")
 		hud.show_toast("切猎枪验证：搜刮 + 制作的备弹已到账")
 	if _sv_once("report", t >= 28.8):
 		var ra := player.model.reserve_ammo
@@ -3486,9 +3507,20 @@ func _setup_toolb() -> void:
 func _tb_tap_slot(i: int) -> void:
 	if hud == null:
 		return
-	var c := hud._slot_rect(i).get_center()
-	hud._touch_down(60 + i, c)
-	hud._touch_up(60 + i)
+	var k: String = String(Player3D.TOOLBAR_KINDS[clampi(i, 0, Player3D.TOOLBAR_KINDS.size() - 1)])
+	# v0.67：底部只有主/副两格——若该武器已在某格就真实点那一格；否则经同一 UI 动作入口装上当前槽
+	var si := -1
+	if player != null:
+		if String(player.wep_slots[0]) == k:
+			si = 0
+		elif String(player.wep_slots[1]) == k:
+			si = 1
+	if si >= 0:
+		var c := hud._slot_rect(si).get_center()
+		hud._touch_down(60 + i, c)
+		hud._touch_up(60 + i)
+	else:
+		hud.trigger_ui("slot_" + k)
 
 func _tb_press_fire(on: bool) -> void:
 	if hud == null:
@@ -5178,3 +5210,192 @@ func _update_roof_fade(delta: float) -> void:
 		m.albedo_color = Color(col.r, col.g, col.b, a)
 		var mi: MeshInstance3D = r["mi"]
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if a < 0.98 else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+
+
+# ———————————————— v0.67 UI 演示：主/副武器两格 + 采集共享攻击键（--uidemo） ————————————————
+func _setup_uidemo() -> void:
+	player.demo_control = false
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.global_position = Vector3(0.0, 0.0, 3.0)
+	player.velocity = Vector3.ZERO
+	player.reset_motion()
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.facing = Vector3(0.0, 0.0, -1.0)
+	player.hp = player.MAX_HP
+	player.hp_changed.emit(player.hp, player.MAX_HP)
+	player.wep_slots = ["machete", "rifle"]
+	player.wep_slot = 0
+	player._auto_tool = ""
+	for wk in player.weapon_dur.keys():
+		player.weapon_dur[wk] = player.weapon_max_dur(String(wk))
+	player.weapon_broken.clear()
+	player.model.set_gun_aim(false)
+	player.model.equip_weapon("machete")
+	_ud_step = 0
+	_ud_t = 0.0
+	if hud != null:
+		hud.touch_ui = true
+		hud.visible = true
+		hud.title_alpha = 0.0
+		hud.show_toast("① 底部只剩「主武器 / 副武器」两格：柴刀 · 步枪")
+	_cam_pos = player.global_position + CAM_OFFSET
+	# 清理演示区（营地东南侧空地）原有树石/麻丛/丧尸，摆一棵树 + 一块矿
+	for r in get_tree().get_nodes_in_group("resources"):
+		if is_instance_valid(r) and (r as Node3D).global_position.distance_to(Vector3(0.5, 0.0, 0.5)) < 9.0:
+			r.queue_free()
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if is_instance_valid(z) and (z as Node3D).global_position.distance_to(Vector3(0.5, 0.0, 0.5)) < 30.0:
+			z.queue_free()
+	_spawn_tree(Vector3(-2.0, 0.0, -1.0), 9701, 1.0)
+	_spawn_rock(Vector3(3.2, 0.0, -0.6), 9702, 1.0)
+
+
+func _ud_tap_slot(i: int) -> void:
+	if hud == null:
+		return
+	var c := hud._slot_rect(i).get_center()
+	hud._touch_down(70 + i, c)
+	hud._touch_up(70 + i)
+
+
+func _ud_tap(pos: Vector2, id: int) -> void:
+	if hud == null:
+		return
+	hud._touch_down(id, pos)
+	hud._touch_up(id)
+
+
+func _ud_steer(goal: Vector3, mag: float = 0.55) -> bool:
+	var d := goal - player.global_position
+	d.y = 0.0
+	if d.length() < 0.10:
+		hud.move_vec = Vector2.ZERO
+		return true
+	hud.move_vec = Vector2(d.x, d.z).normalized() * mag
+	return false
+
+
+func _run_uidemo(delta: float) -> void:
+	_ud_t += delta
+	match _ud_step:
+		0:
+			if _ud_t >= 0.7:
+				_ud_step = 1
+				_ud_t = 0.0
+				_ud_tap_slot(1)
+				hud.show_toast("② 点「副」格（或按 2）→ 掏出步枪")
+		1:
+			if _ud_t >= 1.1:
+				_ud_step = 2
+				_ud_t = 0.0
+				_ud_tap_slot(0)
+				hud.show_toast("点「主」格（或按 1）→ 换回柴刀")
+		2:
+			if _ud_t >= 0.9:
+				_ud_step = 3
+				_ud_t = 0.0
+				hud.show_toast("③ 靠近树：不用换栏位，攻击键自动变「石斧 · 砍伐」")
+		3:
+			if _ud_steer(Vector3(-1.31, 0.0, 0.39)):
+				_ud_step = 4
+				_ud_t = 0.0
+				hud.move_vec = Vector2.ZERO
+		4:
+			if _ud_t >= 0.9:
+				_ud_step = 5
+				_ud_t = 0.0
+				hud._touch_down(71, hud._fire_c())
+				hud.show_toast("④ 按住攻击键 → 自动换上石斧砍伐（键下是石斧耐久）")
+		5:
+			if _ud_t >= 0.6 and not has_meta("udp5"):
+				set_meta("udp5", true)
+				var gb5: Dictionary = player.gather_button_info()
+				print("[UIDEMO] tree: held=%s auto=%s gathering=%s btn=%s/%s dur=%.0f" % [player.model.weapon_kind, player._auto_tool, str(player.gathering), String(gb5.get("kind", "")), String(gb5.get("action", "")), float(gb5.get("dur", 0.0))])
+			if _ud_t >= 1.5:
+				_ud_step = 6
+				_ud_t = 0.0
+				hud._touch_up(71)
+		6:
+			# 走离树（往南走），离开采集范围后工具自动换回柴刀
+			var away := player.global_position - Vector3(-2.0, 0.0, -1.0)
+			away.y = 0.0
+			if away.length() < 2.6:
+				_ud_steer(player.global_position + Vector3(0.55, 0.0, 0.84) * 2.0)
+			else:
+				hud.move_vec = Vector2.ZERO
+				_ud_step = 7
+				_ud_t = 0.0
+				hud.show_toast("⑤ 走开 → 自动换回主武器柴刀（临时石斧收起）")
+		7:
+			if _ud_t >= 0.9:
+				print("[UIDEMO] after_walk_away: held=%s auto=%s inv_wood=%d inv_stone=%d" % [player.model.weapon_kind, player._auto_tool, int(player.inv.get("wood", 0)), int(player.inv.get("stone", 0))])
+				_ud_step = 8
+				_ud_t = 0.0
+				hud.show_toast("⑥ 靠近矿 → 攻击键自动变「石镐 · 挖矿」")
+		8:
+			if _ud_steer(Vector3(2.0, 0.0, 0.6)):
+				_ud_step = 9
+				_ud_t = 0.0
+				hud.move_vec = Vector2.ZERO
+		9:
+			if _ud_t >= 0.9:
+				_ud_step = 10
+				_ud_t = 0.0
+				hud._touch_down(72, hud._fire_c())
+				hud.show_toast("⑦ 按住攻击键 → 自动换上石镐挖矿")
+		10:
+			if _ud_t >= 0.6 and not has_meta("udp10"):
+				set_meta("udp10", true)
+				var gb10: Dictionary = player.gather_button_info()
+				print("[UIDEMO] rock: held=%s auto=%s gathering=%s btn=%s/%s dur=%.0f" % [player.model.weapon_kind, player._auto_tool, str(player.gathering), String(gb10.get("kind", "")), String(gb10.get("action", "")), float(gb10.get("dur", 0.0))])
+			if _ud_t >= 1.4:
+				_ud_step = 11
+				_ud_t = 0.0
+				hud._touch_up(72)
+		11:
+			var away2 := player.global_position - Vector3(3.2, 0.0, -0.6)
+			away2.y = 0.0
+			if away2.length() < 2.6:
+				_ud_steer(player.global_position + Vector3(-0.6, 0.0, 0.8) * 2.0)
+			else:
+				hud.move_vec = Vector2.ZERO
+				_ud_step = 12
+				_ud_t = 0.0
+				hud.show_toast("⑧ 走开 → 又换回柴刀")
+		12:
+			if _ud_t >= 0.5:
+				_ud_step = 13
+				_ud_t = 0.0
+				_ud_tap(hud._bag_c(), 73)
+		13:
+			if _ud_t >= 0.5:
+				_ud_step = 14
+				_ud_t = 0.0
+				_ud_tap(hud._bag_tab_rect(2).get_center(), 74)
+				hud.show_toast("⑨ 背包新增「主副武器」页：任意武器都能装到主/副")
+		14:
+			if _ud_t >= 1.5:
+				print("[UIDEMO] bag_tab=%d slots=%s" % [hud.bag_tab, str(player.wep_slots)])
+				_ud_step = 15
+				_ud_t = 0.0
+				var uzi_row := int(hud.WEP_PICK_ORDER.find("uzi"))
+				_ud_tap(hud._bag_wep_btn_rect(uzi_row, 1).get_center(), 75)
+				hud.show_toast("把 UZI 装到「副」槽位")
+		15:
+			if _ud_t >= 1.3:
+				_ud_step = 16
+				_ud_t = 0.0
+				_ud_tap(hud._bag_close_rect().get_center(), 76)
+		16:
+			if _ud_t >= 0.5:
+				_ud_step = 17
+				_ud_t = 0.0
+				_ud_tap_slot(1)
+				hud.show_toast("⑩ 点「副」格 → 掏出 UZI")
+		17:
+			if _ud_t >= 2.4:
+				_ud_step = 18
+				_ud_t = 0.0
+				print("UIDEMO_RESULT slots=%s active_slot=%d held=%s auto_tool=%s hud_ok=true" % [str(player.wep_slots), player.wep_slot, player.model.weapon_kind, player._auto_tool])

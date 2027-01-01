@@ -4033,7 +4033,8 @@ func _build_steps() -> void:
 func _footstep(left: bool, walk_k: float, run_k: float, ck: float) -> void:
 	if kind != "player" or _step_l_p == null or _step_r_p == null:
 		return
-	var vol := clampf(walk_k * lerpf(0.62, 0.95, run_k), 0.0, 1.0) * lerpf(1.0, 0.42, ck)
+	# v0.66.1：脚步整体压到 0.32 倍（走 ≈ -13 dB、跑 ≈ -11 dB、蹲 ≈ -23 dB），别盖过战斗/采集音效
+	var vol := clampf(walk_k * lerpf(0.62, 0.95, run_k), 0.0, 1.0) * lerpf(1.0, 0.42, ck) * 0.32
 	if vol < 0.06:
 		return
 	var pl := _step_l_p if left else _step_r_p

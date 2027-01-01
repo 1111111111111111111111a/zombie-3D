@@ -38,6 +38,19 @@ const MELEE_DEFS := {
 const TOOLBAR_KINDS := ["machete", "rifle", "pistol", "shotgun", "uzi", "stone_axe", "stone_pickaxe", "crowbar", "shovel", "torch"]
 var weapon_dur := {"machete":80.0, "crowbar":100.0, "shovel":90.0, "torch":80.0, "stone_axe":65.0, "stone_pickaxe":65.0}
 var weapon_broken := {}
+# —— v0.67：底部 HUD 只留主/副武器两格；采集工具不占栏位——靠近树/矿时右下攻击键自动换成石斧/石镐（麻→徒手），走开自动换回 ——
+var wep_slots: Array = ["machete", "rifle"]   # [0]=主武器 [1]=副武器
+var wep_slot := 0                              # 当前手持槽位 0=主 1=副
+var _auto_tool := ""                           # 采集时临时换上的工具（结束/走离后换回主副武器）
+const GATHER_TOOL_PREF := {
+	"tree": ["stone_axe", "shovel", "machete", "crowbar", "torch"],
+	"rock": ["stone_pickaxe", "shovel", "crowbar", "machete", "stone_axe"],
+}
+# 「手里已经是专用采集工具就沿用」的白名单（柴刀/撬棍/火把算通用近战，靠近树/矿会自动换成石斧/石镐）
+const GATHER_TOOL_KEEP := {
+	"tree": ["stone_axe", "shovel"],
+	"rock": ["stone_pickaxe", "shovel"],
+}
 var last_craft_text := ""
 var stats_b := {"melee_hits":0, "res_hits":0, "broken":0, "repairs":0, "tools_crafted":0, "burns_applied":0}
 # v0.18 踢击 + 后空翻退两步（K 键 / 演示触发）：1.20s 一套
@@ -198,12 +211,14 @@ func _physics_process(delta: float) -> void:
 		want_crouch = crouched
 		running = (Input.is_key_pressed(KEY_SHIFT) or touch_move.length() > 0.86) and not want_crouch
 
-				# 快捷栏快捷键 1–9、0 对应两行共 10 格；R 换弹（背包面板打开时锁定不切）
-		var key_list := [KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9, KEY_0]
+				# v0.67：1 主武器 / 2 副武器 / Q 切换主副；R 换弹（背包面板打开时锁定不切）
 		if not ui_menu_open and not build_mode:
-			for ki in key_list.size():
-				if _key_just(int(key_list[ki])):
-					switch_weapon(TOOLBAR_KINDS[ki])
+			if _key_just(KEY_1):
+				equip_slot(0)
+			if _key_just(KEY_2):
+				equip_slot(1)
+			if _key_just(KEY_Q):
+				toggle_weapon()
 		if _key_just(KEY_R) and not ui_menu_open and not build_mode:
 			request_reload()
 
@@ -388,10 +403,13 @@ func _physics_process(delta: float) -> void:
 			_swing_t = -1.0
 			_melee_locked = null
 
-		# LDoE 采集键提示：靠近可采集物且周围 2.6m 内无怪时，右下大圆键显示当前工具图标 + 砍伐/挖矿/挖掘/采麻 + 耐久条
+		# v0.67：采集完/走离后把临时工具换回主副武器
+	_update_auto_tool()
+	# LDoE 采集键提示：靠近可采集物且周围 2.6m 内无怪时，右下大圆键显示当前工具图标 + 砍伐/挖矿/挖掘/采麻 + 耐久条
 	var near := get_gather_hint_target()
 	if near != null and not gathering:
-		var kn := cur_melee_name()
+		var tool_k := gather_tool_for_kind(near.kind)
+		var kn := "徒手" if tool_k == "unarmed" else _wep_cn(tool_k)
 		if near.kind == "tree":
 			gather_prompt = "点击「砍伐」采木材 · 当前工具：%s" % kn
 		elif near.kind == "hemp":
@@ -410,8 +428,66 @@ func _key_just(key: int) -> bool:
 	_keys_down[key] = now
 	return now and not was
 
-# 切换武器（手机切枪栏 / 键盘 1·2·3 统一入口）
-func switch_weapon(kind: String) -> void:
+func slot_weapon(slot: int) -> String:
+	return String(wep_slots[clampi(slot, 0, wep_slots.size() - 1)])
+
+
+func _wep_cn(k: String) -> String:
+	return String(Humanoid.WEAPON_CN.get(k, k))
+
+
+# 点按底部主/副武器格（或按 1 / 2）：掏出该槽武器
+func equip_slot(slot: int) -> void:
+	if slot < 0 or slot > 1:
+		return
+	if wep_slot == slot and model != null and model.weapon_kind == slot_weapon(slot) and not model.is_switching():
+		return
+	wep_slot = slot
+	switch_weapon(slot_weapon(slot), slot)
+
+
+# Q / 「换」：主副来回切
+func toggle_weapon() -> void:
+	equip_slot(1 - wep_slot)
+
+
+# 交换主副两格位置（继续拿着手里那把，槽位对调）
+func swap_weapon_slots() -> void:
+	var a := String(wep_slots[0])
+	wep_slots[0] = wep_slots[1]
+	wep_slots[1] = a
+	wep_slot = 1 - wep_slot
+	_auto_tool = ""
+	if gathering:
+		_end_gather(true)
+	model.notice.emit("主副已交换：主 %s · 副 %s" % [_wep_cn(String(wep_slots[0])), _wep_cn(String(wep_slots[1]))])
+	if model != null and model.weapon_kind != slot_weapon(wep_slot) and not (MELEE_DEFS.has(slot_weapon(wep_slot)) and is_weapon_broken(slot_weapon(wep_slot))):
+		model.equip_weapon(slot_weapon(wep_slot))
+
+
+# 背包「主副武器」页：把某把武器装进指定槽位（已在另一槽则两槽互换）
+func assign_slot(slot: int, kind: String) -> void:
+	if slot < 0 or slot > 1 or not Humanoid.is_valid_weapon_kind(kind):
+		return
+	var other := 1 - slot
+	if String(wep_slots[slot]) == kind:
+		if wep_slot != slot:
+			equip_slot(slot)
+		return
+	if String(wep_slots[other]) == kind:
+		wep_slots[other] = wep_slots[slot]
+	wep_slots[slot] = kind
+	if slot == wep_slot:
+		_auto_tool = ""
+		if model != null and model.weapon_kind != kind:
+			switch_weapon(kind, slot)
+			return
+	model.notice.emit("%s武器已装为「%s」" % ["主" if slot == 0 else "副", _wep_cn(kind)])
+
+
+# 切换武器（手机主副武器格 / 键盘 1·2 Q / 背包 / 演示统一入口）
+# slot >= 0：装进指定槽位；slot < 0：已在主/副槽→切到那个槽，否则放进当前槽（老接口兼容）
+func switch_weapon(kind: String, slot: int = -1) -> void:
 	if model == null:
 		return
 	if not Humanoid.is_valid_weapon_kind(kind):
@@ -419,6 +495,19 @@ func switch_weapon(kind: String) -> void:
 	if MELEE_DEFS.has(kind) and is_weapon_broken(kind):
 		model.notice.emit("「%s」已损坏，打开背包在「工具修理」页重做" % String(MELEE_DEFS[kind]["name"]))
 		return
+	if slot == 0 or slot == 1:
+		var other := 1 - slot
+		if String(wep_slots[other]) == kind and String(wep_slots[slot]) != kind:
+			wep_slots[other] = wep_slots[slot]
+		wep_slots[slot] = kind
+		wep_slot = slot
+	elif String(wep_slots[0]) == kind:
+		wep_slot = 0
+	elif String(wep_slots[1]) == kind:
+		wep_slot = 1
+	else:
+		wep_slots[wep_slot] = kind
+	_auto_tool = ""
 	if model.weapon_kind == kind and not model.is_switching():
 		return
 	if gathering:
@@ -430,6 +519,39 @@ func switch_weapon(kind: String) -> void:
 	_melee_locked = null
 	attack_cd = maxf(attack_cd, 0.1)
 	model.switch_weapon(kind)
+
+
+# 这次采集该用哪把工具：手里已是合适工具（未损坏）就沿用（如特意拿工兵铲来「挖掘」）；
+# 否则按偏好顺序取第一把没坏的；全坏 → 徒手
+func gather_tool_for_kind(rk: String) -> String:
+	if rk == "hemp":
+		return "unarmed"
+	var kk := "tree" if rk == "tree" else "rock"
+	var pref: Array = GATHER_TOOL_PREF.get(kk, [])
+	var keep: Array = GATHER_TOOL_KEEP.get(kk, [])
+	var cur: String = model.weapon_kind if model != null else "machete"
+	if keep.has(cur) and not is_weapon_broken(cur):
+		return cur
+	for tk in pref:
+		if not is_weapon_broken(String(tk)):
+			return String(tk)
+	return "unarmed"
+
+
+# 采集结束/走离资源点后：把临时换上的工具换回当前主/副武器
+func _update_auto_tool() -> void:
+	if _auto_tool == "" or model == null:
+		return
+	if gathering or _swing_t > 0.0 or model.is_switching():
+		return
+	if get_gather_hint_target() != null:
+		return
+	_auto_tool = ""
+	var back := slot_weapon(wep_slot)
+	if MELEE_DEFS.has(back) and is_weapon_broken(back):
+		return
+	if model.weapon_kind != back:
+		model.equip_weapon(back)
 
 func request_reload() -> void:
 	if model != null and model.is_gun_equipped():
@@ -753,6 +875,12 @@ func try_attack() -> void:
 			gather_target = r
 			gather_kind = mode
 			gathering = true
+			# v0.67：采集工具自动选并换到手里（树→石斧 / 矿→石镐 / 手里已是合适工具就沿用 / 麻→徒手）
+			if r.kind != "hemp" and model != null:
+				var tool_k := gather_tool_for_kind(r.kind)
+				if tool_k != model.weapon_kind:
+					_auto_tool = tool_k
+					model.equip_weapon(tool_k)
 			face_pos(r.global_position)
 			rotation.y = yaw
 			facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
@@ -971,14 +1099,19 @@ func _break_melee(k: String) -> void:
 	FX3D.burst(get_parent(), global_position + Vector3(0.0, 1.05, 0.0), Color(0.68, 0.66, 0.60), 22, 4.2, 0.05, 0.6, -10.0, Vector3.UP, 90.0)
 	FX3D.spawn_number(get_parent(), global_position + Vector3(0.0, 2.25, 0.0), cn + " 损坏！", Color(1.0, 0.42, 0.30), null, 76)
 	model._play_sfx("rock_break", -2.0, 1.28)
-	# 后备顺序：柴刀 → 其他未损坏近战 → 步枪 → 徒手
-	var order := ["machete", "crowbar", "stone_axe", "shovel", "stone_pickaxe", "torch", "rifle"]
+	# 后备顺序：坏的是采集中临时换上的工具 → 换回当前主/副武器；否则 柴刀 → 其他未损坏近战 → 步枪 → 徒手
 	var fallback := "unarmed"
-	for fk in order:
-		if fk != k and (not MELEE_DEFS.has(fk) or not is_weapon_broken(fk)):
-			fallback = fk
-			break
-	model.notice.emit("「%s」耐久耗尽损坏！自动换为%s（背包可重做）" % [cn, String(MELEE_DEFS.get(fallback, {"name":"步枪"})["name"])])
+	if k == _auto_tool:
+		_auto_tool = ""
+		var back := slot_weapon(wep_slot)
+		if back != k and (not MELEE_DEFS.has(back) or not is_weapon_broken(back)):
+			fallback = back
+	if fallback == "unarmed":
+		for fk in ["machete", "crowbar", "stone_axe", "shovel", "stone_pickaxe", "torch", "rifle"]:
+			if fk != k and (not MELEE_DEFS.has(fk) or not is_weapon_broken(fk)):
+				fallback = fk
+				break
+	model.notice.emit("「%s」耐久耗尽损坏！自动换为%s（背包可重做）" % [cn, _wep_cn(fallback)])
 	switch_weapon(fallback)
 
 # LDoE 采集键目标：手持近战/工具、周围 2.45m 有可采资源且 2.6m 内无丧尸抢战斗优先级
@@ -995,8 +1128,10 @@ func get_gather_hint_target() -> ResourceNode3D:
 	return scan_resource()
 
 func gather_button_info() -> Dictionary:
-	var k := model.weapon_kind if model != null else "machete"
+	var held: String = model.weapon_kind if model != null else "machete"
 	var r := get_gather_hint_target()
+	# 靠近资源时按钮显示的是「将要自动换上的工具」图标与耐久（不占 HUD 栏位）
+	var k := gather_tool_for_kind(r.kind) if r != null else held
 	var label := "挥砍"
 	if r != null:
 		if r.kind == "tree":
@@ -1005,7 +1140,7 @@ func gather_button_info() -> Dictionary:
 			label = "采麻"
 		else:
 			label = "挖掘" if k == "shovel" else "挖矿"
-	elif k == "unarmed":
+	elif held == "unarmed":
 		label = "挥拳"
 	return {
 		"active": r != null,
