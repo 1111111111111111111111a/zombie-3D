@@ -334,6 +334,9 @@ assets/audio/tree_fall.wav   树倒地重响
 assets/audio/rock_break.wav  矿石崩裂
 assets/audio/pickup.wav      掉落拾取“叮”
 assets/fonts/game_sans.ttf   中文字体
+assets/mixamo/zombie_motion.json  丧尸 Mixamo 重定向关节角曲线（v0.65，步态/追击/扑咬）
+assets/mixamo/player_motion.json  主角走/跑 Mixamo 重定向曲线（v0.69，walk=Walk、run=Standard_Run）
+tools/mixamo/                     主角 Mixamo 离线重定向脚本 retarget_player.py + 源 GLB（Walk/Standard_Run/Slow_Run）
 tools/gen_ground.py          地面贴图生成器
 tools/gen_footsteps.py       脚步声生成器（v0.14）
 tools/gen_gather_sfx.py      采集音效生成器（v0.15）

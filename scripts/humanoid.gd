@@ -201,6 +201,10 @@ const ZM_PATH := "res://assets/mixamo/zombie_motion.json"
 static var _zm_bank: Dictionary = {}
 var _zm_ph_w := 0.0
 var _zm_ph_c := 0.0
+# —— v0.69 主角走/跑 Mixamo 重定向曲线（assets/mixamo/player_motion.json，由 tools/mixamo/retarget_player.py 离线生成）——
+const PM_PATH := "res://assets/mixamo/player_motion.json"
+static var _pm_bank: Dictionary = {}
+var _pm_w := 0.0               # Mixamo 步态权重：0=程序步态 → 1=Mixamo 曲线（平滑过渡）
 # 丧尸站立/行走（v0.21）：不对称拖步、卡顿节奏、站↔走缓冲
 var _z_init := false
 var _z_asym := 1.0
@@ -1578,7 +1582,7 @@ const CROUCH_DUTY := 0.56
 # v0.68 军人站姿：不再「立正并腿笔直」——左脚在前略外撇、右脚在后外八，双膝微软下沉约 2.5cm，重心略沉
 const PACK_LEAN := 0.115
 const IDLE_LEAN := 0.085        # 待机前倾（约 4.9°）：胸背挺住、上身前压一线，不塌不僵
-const IDLE_WALK_LEAN := 0.020   # 走路时背包负重前倾保留量（走路总前倾 = 步态 0.03 + 本值 ≈ 2.9°，身姿挺）
+const IDLE_WALK_LEAN := 0.030   # 走路时前倾保留量（走路总前倾 = 步态 0.045 + 本值 ≈ 4.3°，立身但不僵）
 const IDLE_HIP_L := 0.30
 const IDLE_KNEE_L := 0.46
 const IDLE_HIP_R := -0.12
@@ -4828,10 +4832,21 @@ func _process(delta: float) -> void:
 		var rk0 := clampf((r - 0.45) / 0.55, 0.0, 1.0)
 		var ck0 := clampf(crouch_ratio, 0.0, 1.0)
 		var nominal := lerpf(lerpf(3.4, 5.8, rk0), 1.8, ck0)
-		phase_speed = lerpf(lerpf(15.5, 14.8, rk0), 12.4, ck0) * clampf(move_speed / maxf(nominal, 0.1), 0.0, 1.1)
+		# v0.69：走/跑改由 Mixamo 曲线驱动时，相位速率按「真实移速 / 一个步态周期脚走过的距离」算（不走样也不滑步）：
+		#   Walk 一循环 1.69m、Standard_Run 一循环 3.13m；倒走/横移/蹲伏仍走原程序步态
+		var w8p := _dir8_weights(move_dir)
+		var cosd0: float = float(w8p[0]) - float(w8p[4]) + (float(w8p[1]) + float(w8p[7]) - float(w8p[3]) - float(w8p[5])) * 0.70710678
+		var sind0: float = float(w8p[2]) - float(w8p[6]) + (float(w8p[1]) + float(w8p[3]) - float(w8p[5]) - float(w8p[7])) * 0.70710678
+		var pm_ok := _pm_ready() and ck0 < 0.02 and cosd0 > 0.55 and absf(sind0) < 0.45
+		if pm_ok:
+			var loop_m := lerpf(float(_pm_bank["walk"]["loop_m"]), float(_pm_bank["run"]["loop_m"]), rk0)
+			phase_speed = TAU * move_speed / maxf(loop_m, 0.2)
+		else:
+			phase_speed = lerpf(lerpf(15.5, 14.8, rk0), 12.4, ck0) * clampf(move_speed / maxf(nominal, 0.1), 0.0, 1.1)
 		if _mstate == "start":
-			# 起步过渡前段压着步频：先蹬地前压，0.12s 后接上进循环
-			phase_speed *= lerpf(0.25, 1.0, clampf(_mtrans_t / START_T, 0.0, 1.0))
+			# 起步过渡前段压着步频：先蹬地前压，0.12s 后接上进循环（Mixamo 曲线按真实移速推相位，不再叠这层压速）
+			if not pm_ok:
+				phase_speed *= lerpf(0.25, 1.0, clampf(_mtrans_t / START_T, 0.0, 1.0))
 			run_phase += delta * phase_speed
 		elif _mstate == "stop":
 			pass   # 停步：冻住循环收脚
@@ -4975,13 +4990,11 @@ func _process(delta: float) -> void:
 			foot_l.rotation.y = lerpf(IDLE_FOOT_YAW, 0.04, walk_k)
 			foot_r.rotation.y = -lerpf(IDLE_FOOT_YAW, 0.04, walk_k)
 		# 躯干：前倾（跑步更大）+ 每步轻微点头 + 肩反向扭转 + 重心侧倾
-		# v0.68 军人气质：走路把上身立起来（总前倾约 2.9°：步态 0.03 + 负重 0.02），胸背平、肩线稳；跑步前倾 10.3°
-		run_lean = -(0.030 + 0.130 * run_k) * walk_k - cos(2.0 * TAU * (u - 0.08)) * (0.006 + 0.022 * run_k) * walk_k
-		# 待机前倾 4.9°（IDLE_LEAN），走路换成轻负重前倾（IDLE_WALK_LEAN），蹲伏由 crouch 接管
+		# v0.69：走路回到 v0.67 口径（v0.68 把上身压得太直只剩 2.9°，俯视看像被拎着走）；前倾约 4.3°，跑步 10.3°
+		run_lean = -(0.045 + 0.105 * run_k) * walk_k - cos(2.0 * TAU * (u - 0.08)) * (0.008 + 0.024 * run_k) * walk_k
 		run_lean -= lerpf(IDLE_LEAN, IDLE_WALK_LEAN, walk_k) * (1.0 - ck)
-		# 肩反向扭转加大（走路 7°→9°，带出军人甩臂的肩线劲儿）；侧倾收小（腰胯稳、不左右乱晃）
-		run_twist = -cos(TAU * (u - 0.03)) * (0.110 + 0.085 * run_k) * walk_k
-		torso_roll = -sin(TAU * u) * (0.019 - 0.004 * run_k) * walk_k
+		run_twist = -cos(TAU * (u - 0.03)) * (0.085 + 0.105 * run_k) * walk_k
+		torso_roll = -sin(TAU * u) * (0.030 - 0.008 * run_k) * walk_k
 		# 俯视角适配（v0.14）：腿被上身挡住，把肩臂摆动和身体左右晃动放大 TOPDOWN_AMP 倍
 		run_twist *= 1.15
 		torso_roll *= TOPDOWN_AMP
@@ -4995,25 +5008,22 @@ func _process(delta: float) -> void:
 		# 幅度分「前摆 A_f / 后摆 A_b」两段，用 s*(mid + dif*s) 过渡（s=1 → A_f、s=−1 → −A_b，处处连续）
 		# 左臂：走 前 0.52 / 后 0.44 → 跑 前 1.02 / 后 0.74 rad；右臂持刀略小：走 0.44 / 0.38 → 跑 0.88 / 0.64 rad
 		# （v0.17 收：原来 1.32/0.96 的大幅摆臂在俯视角下甩得太急、像抽风，幅度收回约三成；同时跑步步频也降到 14.8，见 GAIT_RUN 注释）
-		# v0.68 军人走路摆臂：走路不再垂着钟摆——肘屈住（走路 41–54°）、上臂前摆更有劲、拳头带到身前腰线，后摆干脆收在体侧
-		var af_l := lerpf(0.50, 1.02, run_k)   # 左臂前摆幅度
-		var ab_l := lerpf(0.34, 0.74, run_k)   # 左臂后摆幅度
-		var af_r := lerpf(0.42, 0.88, run_k)   # 右臂持刀比左臂略小
-		var ab_r := lerpf(0.26, 0.64, run_k)
+		# v0.69：走路手臂回收成自然垂摆（v0.68 把肘屈到 50°+ 手抬到胸口，柴刀被顶到胸前斜指，像端枪/拳击架）
+		var af_l := lerpf(0.36, 1.02, run_k)   # 左臂前摆幅度
+		var ab_l := lerpf(0.32, 0.74, run_k)   # 左臂后摆幅度
+		var af_r := lerpf(0.28, 0.88, run_k)   # 右臂持刀比左臂略小
+		var ab_r := lerpf(0.24, 0.64, run_k)
 		var am_l := 0.5 * (af_l + ab_l)
 		var ad_l := 0.5 * (af_l - ab_l)
 		var am_r := 0.5 * (af_r + ab_r)
 		var ad_r := 0.5 * (af_r - ab_r)
-		a_l = lerpf(a_l, 0.06, walk_k) + sl_e * (am_l + ad_l * sl_e)
-		a_r = lerpf(a_r, 0.09, walk_k) + sr_e * (am_r + ad_r * sr_e) * walk_k   # 只在走/跑时摆臂，站立时=POSE_IDLE 的右臂
-		# 屈肘：走路也把肘支起来（左 0.70–0.94、右 0.78–0.98 rad），肘的相位比上臂滞后约 1/9 拍——小臂被带着甩，不是整条胳膊一根棍
-		# 跑仍用 1.34±0.16 / 1.26±0.14（68–86° / 64–80°）
-		var s_le := -cos(TAU * (u - 0.17)) * fwdc
-		var s_re := cos(TAU * (u - 0.09)) * fwdc
-		var fl_walk := 0.70 + 0.24 * (0.5 + 0.5 * s_le)
+		a_l = lerpf(a_l, 0.04, walk_k) + sl_e * (am_l + ad_l * sl_e)
+		a_r = lerpf(a_r, 0.05, walk_k) + sr_e * (am_r + ad_r * sr_e) * walk_k   # 只在走/跑时摆臂，站立时=POSE_IDLE 的右臂
+		# v0.69：走路肘弯收回自然垂摆（左 0.20–0.30、右 0.32–0.42 rad，小臂几乎贴在身侧前后摆）；跑步才屈肘 68–86°/64–80°
+		var fl_walk := 0.20 + 0.10 * (0.5 + 0.5 * s_l)
 		var fl_run := 1.34 + 0.16 * s_l
 		f_l = lerpf(f_l, lerpf(fl_walk, fl_run, run_k), walk_k)
-		var fr_walk := 0.78 + 0.20 * (0.5 + 0.5 * s_re)
+		var fr_walk := 0.32 + 0.10 * (0.5 + 0.5 * s_r)
 		var fr_run := 1.26 + 0.14 * s_r
 		f_r = lerpf(f_r, lerpf(fr_walk, fr_run, run_k), walk_k)
 		# 横向内收（不随脚步放大）：肘贴肋侧，前摆时整条手臂往身前中线收（拳头到胸前中线），后摆回体侧只留一点外展
@@ -5027,9 +5037,9 @@ func _process(delta: float) -> void:
 		var sh_k := walk_k * (0.45 + 0.55 * run_k)
 		arm_l.position = Vector3(-0.254, 0.446 + 0.012 * sl_e * sh_k, -0.020 * sl_e * sh_k)
 		arm_r.position = Vector3(0.254, 0.446 + 0.012 * sr_e * sh_k, -0.020 * sr_e * sh_k)
-		# 两腿略分开（v0.68：步道加宽到 ±6–8.5cm——左脚在自己左边、右脚在自己右边，不再像踩钢丝交叉）；站立按跨立外展
-		leg_l_z = lerpf(IDLE_LEG_L_Z, -(0.060 + 0.025 * run_k), walk_k)
-		leg_r_z = lerpf(IDLE_LEG_R_Z, (0.060 + 0.025 * run_k), walk_k)
+		# 两腿略分开（v0.69 回到窄步道 ±2.5–5.5cm，v0.68 的 ±6–8.5cm 外八太宽像企鹅）；站立仍按跨立外展
+		leg_l_z = lerpf(IDLE_LEG_L_Z, -(0.025 + 0.030 * run_k), walk_k)
+		leg_r_z = lerpf(IDLE_LEG_R_Z, (0.025 + 0.030 * run_k), walk_k)
 		# 侧移：摆动腿往移动方向外展（左移时两腿依次往左迈，不是原地前后摆）
 		if side_abs > 0.001:
 			var wl_s := clampf((pl.y - 0.12) / 0.7, 0.0, 1.0)
@@ -5052,10 +5062,9 @@ func _process(delta: float) -> void:
 		# 停步刹车：身子微后仰抵消惯性
 		run_lean += 0.07 * stop_ws
 		# 重心随支撑腿左右挪（左腿支撑时重心偏左）+ 俯视角放大
-		root_x = -sin(TAU * u) * (0.016 - 0.006 * run_k) * walk_k * TOPDOWN_AMP
-		# 骨盆摆动（v0.68 军人）：腰胯收住——左右倾倒压小、骨盆前后拧略加大反衬肩线
-		pelvis_roll = -sin(TAU * u) * (0.028 + 0.03 * run_k) * walk_k
-		pelvis_yaw = cos(TAU * (u - 0.03)) * (0.065 + 0.05 * run_k) * walk_k
+		root_x = -sin(TAU * u) * (0.022 - 0.010 * run_k) * walk_k * TOPDOWN_AMP
+		pelvis_roll = -sin(TAU * u) * (0.040 + 0.03 * run_k) * walk_k
+		pelvis_yaw = cos(TAU * (u - 0.03)) * (0.050 + 0.05 * run_k) * walk_k
 		# 柴刀随步伐滞后轻晃
 		# 手腕稳定（v0.68）：直接按「刀身世界俯仰目标」反解手腕——待机/走 刀垂身侧略向前（约 21–23°），跑 收得更垂（约 17°，刀贴腿侧不乱甩）
 		# 手臂俯仰之和（上臂+前臂）+ 躯干前倾是手当前的指向，手腕反向补齐到目标俯仰；限幅防止极端帧手腕反折
@@ -5090,6 +5099,43 @@ func _process(delta: float) -> void:
 		run_twist += sin(_t * TAU / 7.3) * 0.028 * idle_w      # 慢速上身微转（像在打量四周）
 		a_l += sin(_t * TAU / 7.3 + 0.6) * 0.030 * idle_w
 		f_l += sin(_t * TAU / 7.3 + 0.9) * 0.035 * idle_w
+		# —— v0.69 主角步态 Mixamo 覆盖（Walk/Standard_Run 离线重定向曲线）——
+		# 只在「向前走/跑、不蹲、不倒走不横移、不在停步收脚」时生效（权重平滑过渡）；驱动腿、脚掌、骨盆起伏、躯干起伏；
+		# 摆臂/持刀/持枪/采集/挥砍等上肢姿态不受影响（仍是程序 IK/关键帧，刀口、枪口、命中时机全保持不变）
+		if _pm_ready():
+			var dir_ok := smoothstep(0.60, 0.80, cosd) * (1.0 - smoothstep(0.45, 0.75, side_abs))
+			var pm_t := walk_k * dir_ok * (1.0 - ck) * (1.0 - stop_ws)
+			if _mstate == "stop":
+				pm_t = 0.0
+			_pm_w = move_toward(_pm_w, pm_t, delta / 0.09)
+		else:
+			_pm_w = 0.0
+		if _pm_w > 0.001:
+			var php := fposmod(run_phase / TAU, 1.0)
+			var vw := _pm_eval("walk", php)
+			var vr := _pm_eval("run", php)
+			var pw := _pm_w
+			root_y = lerpf(root_y, lerpf(vw[0], vr[0], run_k), pw)
+			leg_l_x = lerpf(leg_l_x, lerpf(vw[13], vr[13], run_k), pw)
+			leg_l_z = lerpf(leg_l_z, lerpf(vw[14], vr[14], run_k), pw)
+			shin_l_x = lerpf(shin_l_x, lerpf(vw[15], vr[15], run_k), pw)
+			fl_a = lerpf(fl_a, lerpf(vw[16], vr[16], run_k), pw)
+			leg_r_x = lerpf(leg_r_x, lerpf(vw[17], vr[17], run_k), pw)
+			leg_r_z = lerpf(leg_r_z, lerpf(vw[18], vr[18], run_k), pw)
+			shin_r_x = lerpf(shin_r_x, lerpf(vw[19], vr[19], run_k), pw)
+			fr_a = lerpf(fr_a, lerpf(vw[20], vr[20], run_k), pw)
+			if foot_l != null:
+				foot_l.rotation.x = fl_a
+				foot_r.rotation.x = fr_a
+			# 躯干：胸前倾/拧转/侧倾吃 Mixamo 曲线（拧转/侧倾按俯视角增益放大一点，肩线晃动看得见）；
+			# 跑步：Standard_Run 原片是冲刺——躯干前压 30–38°、扭转 ±25°，俯视角下像弓背猛冲盖住腿，
+			# 按 run_k 把躯干量收回到军人跑姿口径（前倾约 11–13°、拧转 ±13°、侧倾减半），腿仍完全吃 Mixamo
+			var run_trim := lerpf(1.0, 0.34, run_k)
+			var run_trim_tw := lerpf(1.0, 0.45, run_k)
+			var run_trim_rl := lerpf(1.0, 0.45, run_k)
+			run_lean = lerpf(run_lean, lerpf(vw[1], vr[1] * run_trim, run_k), pw)
+			run_twist = lerpf(run_twist, lerpf(vw[2], vr[2] * run_trim_tw, run_k) * 1.15, pw)
+			torso_roll = lerpf(torso_roll, lerpf(vw[3], vr[3] * run_trim_rl, run_k) * TOPDOWN_AMP, pw)
 		# 接触阴影随步伐轻微变化（v0.14）：支撑相略大略实、换步/腾空略小略虚；跟着重心左右挪
 		var pulse := sin(2.0 * TAU * u)
 		_sh_x = root_x * 0.85
@@ -5379,9 +5425,8 @@ func _process(delta: float) -> void:
 		torso.rotation.y = twist
 		torso.rotation.z = torso_roll
 		if kind == "player":
-			# 头：v0.68 军人——站/走都把下巴收住、头端平（以前只补 35% 前倾，头跟着俯、像挨训低头）；跑仍略埋头
-			var hk := clampf(r / 0.45, 0.0, 1.0) * clampf(1.0 - (r - 0.45) / 0.55, 0.0, 1.0)   # 纯走路权重（待机 0 / 走 1 / 跑 0）
-			head.rotation.x = -lean * (0.45 + 0.40 * hk) - 0.045 * (1.0 - clampf(r / 0.30, 0.0, 1.0)) + crouch_head - run_head * RUN_HEAD_DOWN - sin(2.0 * ph) * 0.015 * r
+			# 头：走/站保持 v0.67 的 35% 前倾补偿（v0.68 的 85% 把头抬得像梗着脖子）；待机扫视保留
+			head.rotation.x = -lean * 0.35 + crouch_head - run_head * RUN_HEAD_DOWN - sin(2.0 * ph) * 0.015 * r
 			# 待机巡逻：头慢慢左右扫视（±6° 慢扫 + ±4° 次频），跟着重心微偏；走路时收掉、只留随步伐的轻微稳定
 			var idle_h := 1.0 - minf(1.0, r / 0.30)
 			var scan_h := sin(_t * 0.34) * 0.105 + sin(_t * 0.19 + 1.1) * 0.065
@@ -5467,6 +5512,39 @@ func _zm_ready() -> bool:
 
 func _zm_eval(clip: String, phase: float) -> PackedFloat32Array:
 	var data: Array = (_zm_bank[clip] as Dictionary)["data"]
+	var n: int = data.size() - 1
+	var x := fposmod(phase, 1.0) * float(n)
+	var i0 := clampi(int(floor(x)), 0, maxi(n - 1, 0))
+	var u := clampf(x - float(i0), 0.0, 1.0)
+	var i1 := i0 + 1
+	if i1 > n:
+		i1 = 0
+	var a: Array = data[i0]
+	var b: Array = data[i1]
+	var out := PackedFloat32Array()
+	out.resize(21)
+	for k in range(21):
+		out[k] = lerpf(float(a[k]), float(b[k]), u)
+	return out
+
+
+func _pm_ready() -> bool:
+	if not _pm_bank.is_empty():
+		return true
+	if not FileAccess.file_exists(PM_PATH):
+		return false
+	var f := FileAccess.open(PM_PATH, FileAccess.READ)
+	if f == null:
+		return false
+	var j = JSON.parse_string(f.get_as_text())
+	if typeof(j) != TYPE_DICTIONARY or not (j as Dictionary).has("walk") or not (j as Dictionary).has("run"):
+		return false
+	_pm_bank = j
+	return true
+
+
+func _pm_eval(clip: String, phase: float) -> PackedFloat32Array:
+	var data: Array = (_pm_bank[clip] as Dictionary)["data"]
 	var n: int = data.size() - 1
 	var x := fposmod(phase, 1.0) * float(n)
 	var i0 := clampi(int(floor(x)), 0, maxi(n - 1, 0))
