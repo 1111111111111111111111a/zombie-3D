@@ -67,10 +67,16 @@ const ARENA_LIMIT := 40.0
 # v0.66 局部地图可行走范围（矩形 bounds，主场景按 WorldMap3D 设置；默认仍是旧的 ±40 方形）
 var bound_min := Vector2(-ARENA_LIMIT, -ARENA_LIMIT)
 var bound_max := Vector2(ARENA_LIMIT, ARENA_LIMIT)
-# 移动手感（v0.13）：起步 0.15s ease-in、停步 0.12s ease-out；转向限速 10 rad/s；转身时身体向内倾 3°~8°
+# 移动手感（v0.13）：起步 0.15s ease-in、停步 0.12s ease-out；转身时身体向内倾 3°~8°
 const ACCEL_TIME := 0.15
 const DECEL_TIME := 0.12
-const TURN_RATE := 10.0
+# v0.71 转身手感（用户：转身不能秒转，要像正常人转身）：原来 10 rad/s 线性限速，90° 只要 2 帧、180° 6 帧，看着是一瞬间转过去。
+# 改成「起转角加速度 → 峰值限速 → 临近目标自动收速落位」的加减速曲线：约 180° 半秒多、90° 0.3s 出头，
+# 起步那一下慢、中间快、最后稳稳对上方向；同时大角度转身时先减速迈步（见 _process 速度与 pivot_w）
+const TURN_RATE := 10.0         # 仅作转身内倾角度的归一化基准（不再是角速度硬限）
+const TURN_MAX := 7.6           # 转身峰值角速度 rad/s
+const TURN_ACCEL := 38.0        # 起转角加速度 rad/s²（先慢后快，有「腰先带、脚跟上」的起步感）
+const TURN_DECEL := 62.0        # 落位减速度 rad/s²（离目标越近上限越低：√(2·a·d)）
 const TURN_LEAN_MIN_DEG := 3.0
 const TURN_LEAN_MAX_DEG := 8.0
 
@@ -156,6 +162,8 @@ var _ramp_t := 0.0
 var _ramp_v0 := 0.0
 var _ramp_vt := 0.0
 var _turn_omega := 0.0       # 本帧实际转过的角速度（rad/s，左转为正）
+var _turn_vel := 0.0         # v0.71 转身角速度积分量（rad/s，左为正；带起转加速/落位减速）
+var _pivot_w := 0.0          # v0.71 转身迈步权重 0~1（输入方向与朝向夹角大时 → 腿改走正向迈步循环带转身）
 var turn_lean := 0.0         # 当前身体内倾角（rad，左倾为正）
 var _turn_rem := 0.0         # 离目标朝向还差的夹角（rad）
 var _look_yaw := 0.0
@@ -319,6 +327,8 @@ func _physics_process(delta: float) -> void:
 
 	# 目标速度：无输入 0（进减速），蹲=蹲速，Shift=跑速，否则走速；挥砍中压到 35%
 	var vt := 0.0
+	var in_yaw := atan2(-mv.x, -mv.z)
+	var in_diff := absf(wrapf(in_yaw - yaw, -PI, PI))   # 输入方向离当前朝向还差多少（0=正前、PI=正后）
 	if has_input and not gathering:
 		vt = RUN_SPEED if running else WALK_SPEED
 		if want_crouch:
@@ -337,39 +347,58 @@ func _physics_process(delta: float) -> void:
 	else:
 		model.run_ratio = move_toward(model.run_ratio, 0.0, delta * 4.5)
 
-	# 朝向：限速 10 rad/s 朝目标方向平滑转（不再一帧到位）；挥砍/采集期间锁朝向
+	# 朝向：v0.71 正常人转身（起转角加速 → 峰值限速 → 临近目标按制动曲线收速落位）；挥砍/采集期间锁朝向
 	var face_yaw := yaw
 	var want_face := false
 	if has_input and not _aim_face_lock:
-		face_yaw = atan2(-mv.x, -mv.z)
+		face_yaw = in_yaw
 		want_face = true
 	elif _has_look:
 		face_yaw = _look_yaw
 		want_face = true
 	elif has_input:
-		face_yaw = atan2(-mv.x, -mv.z)
+		face_yaw = in_yaw
 		want_face = true
 	_has_look = false
 	_turn_omega = 0.0
 	_turn_rem = 0.0
 	if want_face and _swing_t <= 0.0:
 		var diff := wrapf(face_yaw - yaw, -PI, PI)
-		var step := clampf(diff, -TURN_RATE * delta, TURN_RATE * delta)
+		var ad := absf(diff)
+		var s := signf(diff)
+		# 允许的最大角速度随剩余夹角下降：√(2·TURN_DECEL·d)，接近目标自动减速「轻稳对上」
+		var want_v := s * minf(TURN_MAX, sqrt(2.0 * TURN_DECEL * ad))
+		var same_dir := _turn_vel * s >= 0.0
+		var rate := TURN_ACCEL if (same_dir and absf(_turn_vel) < absf(want_v)) else TURN_DECEL
+		_turn_vel = move_toward(_turn_vel, want_v, rate * delta)
+		var step := _turn_vel * delta
+		if ad <= absf(step) + 0.002:
+			step = diff
+			_turn_vel = 0.0
 		yaw = wrapf(yaw + step, -PI, PI)
 		_turn_omega = step / maxf(delta, 0.0001)
 		_turn_rem = wrapf(face_yaw - yaw, -PI, PI)
-	# 转身时身体向内侧倾斜 3°~8°（随角速度线性变化），不转时平滑回正
+	else:
+		_turn_vel = 0.0
+	# 转身时身体向内侧倾斜 3°~8°（随角速度变化），不转时平滑回正；起倾稍慢半拍（先迈脚再压身）
 	var lean_t := 0.0
 	if absf(_turn_omega) > 0.2:
-		lean_t = signf(_turn_omega) * deg_to_rad(lerpf(TURN_LEAN_MIN_DEG, TURN_LEAN_MAX_DEG, clampf(absf(_turn_omega) / TURN_RATE, 0.0, 1.0)))
-	turn_lean = lerpf(turn_lean, lean_t, 1.0 - exp(-14.0 * delta))
+		lean_t = signf(_turn_omega) * deg_to_rad(lerpf(TURN_LEAN_MIN_DEG, TURN_LEAN_MAX_DEG, clampf(absf(_turn_omega) / TURN_MAX, 0.0, 1.0)))
+	turn_lean = lerpf(turn_lean, lean_t, 1.0 - exp(-10.0 * delta))
 	model.turn_lean = turn_lean
 	# 动画状态（v0.14）：有没有方向输入 / 相对朝向的移动方向（8 方向 blend space）/ 转身角速度与剩余夹角
 	model.move_input = has_input
 	if has_input:
-		model.move_dir = wrapf(atan2(-mv.x, -mv.z) - yaw, -PI, PI)
+		model.move_dir = wrapf(in_yaw - yaw, -PI, PI)
 	else:
 		model.move_dir = 0.0
+	# v0.71 转身迈步权重：输入方向和朝向夹角 35°→110° 渐入到满（反向转身=1）。腿改走正向步行循环、脚步按转过角度推进，
+	# 不再用倒走/侧滑步态去凑转身——观感就是「先挪脚、身子拧过来、再迈步走开」
+	var pivot_t := 0.0
+	if has_input and not gathering and not _aim_face_lock and _swing_t <= 0.0:
+		pivot_t = smoothstep(deg_to_rad(35.0), deg_to_rad(110.0), in_diff)
+	_pivot_w = move_toward(_pivot_w, pivot_t, delta / 0.08)
+	model.pivot_w = _pivot_w
 	model.turn_omega = _turn_omega
 	model.turn_rem = _turn_rem
 
@@ -666,6 +695,8 @@ func reset_motion() -> void:
 	_ramp_v0 = 0.0
 	_ramp_vt = 0.0
 	_turn_omega = 0.0
+	_turn_vel = 0.0
+	_pivot_w = 0.0
 	_turn_rem = 0.0
 	turn_lean = 0.0
 	_has_look = false
@@ -673,6 +704,7 @@ func reset_motion() -> void:
 	if model != null:
 		model.move_speed = 0.0
 		model.turn_lean = 0.0
+		model.pivot_w = 0.0
 		model.reset_gait_state()
 
 

@@ -124,6 +124,7 @@ var move_input := false  # 玩家是否正按着方向（起步/停步过渡状�
 var move_dir := 0.0      # 相对朝向的移动方向（rad：0=正前、+左、PI=正后），给 8 方向 blend space
 var turn_omega := 0.0    # 当前转身角速度（rad/s，左正）——头/肩/骨盆滞后的跟随通道
 var turn_rem := 0.0      # 离目标朝向还差多少（rad）
+var pivot_w := 0.0       # v0.71 转身迈步权重 0~1（Player3D 给：输入方向与朝向夹角大时 → 腿走正向迈步循环带转身）
 const START_T := 0.12    # 起步过渡：3 个姿势帧，共约 0.12s（@60fps ≈ 7 帧，重心前压蹬地→前脚落步→接循环）
 const STOP_T := 0.12     # 停步过渡：3 个姿势帧，收脚缓冲（并脚 + 屈膝下沉 + 微微后仰刹车）
 const RUN_HEAD_DOWN := 0.16   # 跑时头往下压（rad，约 9°）：原来头靠 -lean*0.35 一直抬平，俯视角下像平着头跑
@@ -4835,13 +4836,17 @@ func _process(delta: float) -> void:
 	# 步频（v0.13）：玩家动画速率 = 当前移速 / 该步态满速（speed-matched：跑满速 1.0、走满速 0.8、蹲走满速 1.0），
 	# 起步/减速时随瞬时速度按比例降下来，脚和地面对得上、不滑步
 	var phase_speed := 8.5 + 9.5 * r
+	# v0.71 转身迈步：转身时把相对移动方向按 pivot_w 收回正前（腿走正向步行循环，不再用倒走/侧滑凑转身）
+	var md_gait := move_dir
+	if kind == "player" and pivot_w > 0.001:
+		md_gait = lerpf(move_dir, 0.0, clampf(pivot_w, 0.0, 1.0))
 	if kind == "player":
 		var rk0 := clampf((r - 0.45) / 0.55, 0.0, 1.0)
 		var ck0 := clampf(crouch_ratio, 0.0, 1.0)
 		var nominal := lerpf(lerpf(3.4, 5.8, rk0), 1.8, ck0)
 		# v0.69：走/跑改由 Mixamo 曲线驱动时，相位速率按「真实移速 / 一个步态周期脚走过的距离」算（不走样也不滑步）：
 		#   Walk 一循环 1.69m、Standard_Run 一循环 3.13m；倒走/横移/蹲伏仍走原程序步态
-		var w8p := _dir8_weights(move_dir)
+		var w8p := _dir8_weights(md_gait)
 		var cosd0: float = float(w8p[0]) - float(w8p[4]) + (float(w8p[1]) + float(w8p[7]) - float(w8p[3]) - float(w8p[5])) * 0.70710678
 		var sind0: float = float(w8p[2]) - float(w8p[6]) + (float(w8p[1]) + float(w8p[3]) - float(w8p[5]) - float(w8p[7])) * 0.70710678
 		var pm_ok := _pm_ready() and ck0 < 0.02 and cosd0 > 0.55 and absf(sind0) < 0.45
@@ -4850,6 +4855,9 @@ func _process(delta: float) -> void:
 			phase_speed = TAU * move_speed / maxf(loop_m, 0.2)
 		else:
 			phase_speed = lerpf(lerpf(15.5, 14.8, rk0), 12.4, ck0) * clampf(move_speed / maxf(nominal, 0.1), 0.0, 1.1)
+		if pivot_w > 0.001:
+			# 转身迈步节拍：每转 1 rad 推进约 2.2 rad 步态相位（180° ≈ 一个双步周期 = 两步），脚随转身交替迈步、不钉在地上滑
+			phase_speed = lerpf(phase_speed, maxf(phase_speed, absf(turn_omega) * 2.2), clampf(pivot_w, 0.0, 1.0))
 		if _mstate == "start":
 			# 起步过渡前段压着步频：先蹬地前压，0.12s 后接上进循环（Mixamo 曲线按真实移速推相位，不再叠这层压速）
 			if not pm_ok:
@@ -4908,7 +4916,7 @@ func _process(delta: float) -> void:
 		run_head = run_k * walk_k
 		var u_raw := fposmod(ph / TAU, 1.0)
 		# —— 8 方向 blend space：把本地移动方向分到 8 个方向通道，取加权后的前后/左右分量 ——
-		var w8 := _dir8_weights(move_dir)
+		var w8 := _dir8_weights(md_gait)
 		var cosd: float = float(w8[0]) - float(w8[4]) + (float(w8[1]) + float(w8[7]) - float(w8[3]) - float(w8[5])) * 0.70710678
 		var sind: float = float(w8[2]) - float(w8[6]) + (float(w8[1]) + float(w8[3]) - float(w8[5]) - float(w8[7])) * 0.70710678
 		var back_k := clampf(-cosd, 0.0, 1.0)      # 倒走：相位错半拍 + 髋反摆
@@ -5443,11 +5451,11 @@ func _process(delta: float) -> void:
 			var idle_h := 1.0 - minf(1.0, r / 0.30)
 			var scan_h := sin(_t * 0.34) * 0.105 + sin(_t * 0.19 + 1.1) * 0.065
 			head.rotation.y = scan_h * idle_h - sway * 0.020 * idle_h - twist * 0.55
-			# 转向跟随（v0.14）：头先转（当前角速度 + 剩余夹角预览），肩（躯干）晚 1 帧，骨盆晚 2 帧
-			head.rotation.y += clampf(turn_rem, -0.6, 0.6) * 0.32 + turn_omega * 0.05
-			torso.rotation.y += float(_om_hist[0]) * 0.06
+			# 转向跟随（v0.14 / v0.71）：眼头先看过去（turn_rem 领先）→ 胸肩带一点（≈7° 领转）→ 骨盆最后跟上（_om_hist 滞后）
+			head.rotation.y += clampf(turn_rem, -0.9, 0.9) * 0.42 + turn_omega * 0.05
+			torso.rotation.y += clampf(turn_rem, -0.8, 0.8) * 0.16 + float(_om_hist[0]) * 0.07
 			if pelvis != null:
-				pelvis.rotation = Vector3(0.0, pelvis_yaw - float(_om_hist[1]) * 0.07, pelvis_roll)
+				pelvis.rotation = Vector3(0.0, pelvis_yaw - float(_om_hist[1]) * 0.08, pelvis_roll)
 		else:
 			# 丧尸：头颈前伸（靠驼背）+ 歪斜 + 随步晃动；下巴略低
 			head.rotation.x = -lean * 0.28 + z_head_pitch
