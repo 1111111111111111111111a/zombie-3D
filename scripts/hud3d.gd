@@ -35,6 +35,13 @@ var bag_filter := 0            # 0 全部 1 耗材 2 材料 3 装备
 var bag_sel := ""              # 当前选中的物品 id（"" = 未选）
 var bag_discard_arm := ""      # 已点过一次「丢弃」等待二次确认的 id
 var bag_discard_arm_t := 0.0   # 剩余确认时间（按游戏 delta 走，录像慢放也不失准）
+# v0.83 照《明日之后》实机：左 4 列格位 + 点格子弹详情浮层 + 左下整理/筛选 + 右人物模型与 8 装备槽 + 主副武器选择浮层
+var bag_detail_open := false
+var bag_filter_open := false
+var bag_wep_open := false
+var bag_wep_slot := -1
+var _bag_pv_vp: SubViewport = null
+var _bag_pv_model: Humanoid = null
 var _bag_cell_sbs := {}        # 品质底色缓存 q -> StyleBoxFlat
 var _sb_bag_empty: StyleBoxFlat
 var _sb_bag_sel: StyleBoxFlat
@@ -162,6 +169,7 @@ func _ready() -> void:
 	_sb_bag_sel.border_color = Color(1.0, 0.86, 0.42, 1.0)
 	_sb_bag_sel.set_border_width_all(3)
 	_sb_bag_sel.set_corner_radius_all(6)
+	_setup_bag_preview()
 	set_process(true)
 	set_process_input(true)
 
@@ -191,6 +199,8 @@ func _process(delta: float) -> void:
 		_w = vs.x
 		_h = vs.y
 		canvas.size = Vector2(_w, _h)
+	if _bag_pv_vp != null:
+		_bag_pv_vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS if (bag_open and bag_tab == 0) else SubViewport.UPDATE_DISABLED
 	canvas.queue_redraw()
 
 # ———————————————— 触屏交互与命中（触屏多点触控 + 桌面鼠标点击共用）————————————————
@@ -848,102 +858,186 @@ func _bag_c() -> Vector2:
 	return Vector2(_w - 260.0, _h - 138.0)
 
 func _bag_panel_rect() -> Rect2:
-	return Rect2(_w * 0.5 - 530.0, _h * 0.5 - 290.0, 1060.0, 580.0)
+	return Rect2(_w * 0.5 - 550.0, _h * 0.5 - 320.0, 1100.0, 640.0)
 
 func _bag_close_rect() -> Rect2:
 	var pr := _bag_panel_rect()
-	return Rect2(pr.position.x + pr.size.x - 118.0, pr.position.y + 20.0, 94.0, 42.0)
+	return Rect2(pr.position.x + pr.size.x - 104.0, pr.position.y + 16.0, 80.0, 40.0)
 
-func _bag_sort_rect() -> Rect2:
-	var pr := _bag_panel_rect()
-	return Rect2(pr.position.x + pr.size.x - 232.0, pr.position.y + 20.0, 104.0, 42.0)
-
-func _bag_cap_rect() -> Rect2:
-	var pr := _bag_panel_rect()
-	return Rect2(pr.position.x + pr.size.x - 456.0, pr.position.y + 20.0, 212.0, 42.0)
-
+## 顶部箱子页签：0 道具（物品格 + 人物装备） / 1 制作（就地配方卡片）
 func _bag_tab_rect(i: int) -> Rect2:
 	var pr := _bag_panel_rect()
-	return Rect2(pr.position.x + 28.0 + float(i) * 208.0, pr.position.y + 56.0, 198.0, 36.0)
+	return Rect2(pr.position.x + 24.0 + float(i) * 176.0, pr.position.y + 56.0, 168.0, 36.0)
 
-# —— v0.82 物品页（明日之后式）：左 5×4 格位网格 + 分类筛选，右 详情 / 随身制作 ——
-func _bag_filter_rect(i: int) -> Rect2:
-	var pr := _bag_panel_rect()
-	return Rect2(pr.position.x + 28.0 + float(i) * 90.0, pr.position.y + 102.0, 84.0, 30.0)
-
+# —— 左侧：4 列 × 5 行物品格 ——
 func _bag_grid_rect() -> Rect2:
 	var pr := _bag_panel_rect()
-	return Rect2(pr.position.x + 28.0, pr.position.y + 142.0, 492.0, 392.0)
+	return Rect2(pr.position.x + 24.0, pr.position.y + 104.0, 392.0, 492.0)
 
 func _bag_cell_rect(i: int) -> Rect2:
 	var pr := _bag_panel_rect()
-	var col := i % 5
-	var row := int(i / 5)
-	return Rect2(pr.position.x + 28.0 + float(col) * 100.0, pr.position.y + 142.0 + float(row) * 100.0, 92.0, 92.0)
+	var col := i % 4
+	var row := int(i / 4)
+	return Rect2(pr.position.x + 24.0 + float(col) * 100.0, pr.position.y + 104.0 + float(row) * 100.0, 92.0, 92.0)
 
+func _bag_sort_rect() -> Rect2:
+	var pr := _bag_panel_rect()
+	return Rect2(pr.position.x + 24.0, pr.position.y + 604.0, 116.0, 32.0)
+
+func _bag_filter_btn_rect() -> Rect2:
+	var pr := _bag_panel_rect()
+	return Rect2(pr.position.x + 148.0, pr.position.y + 604.0, 108.0, 32.0)
+
+func _bag_cap_rect() -> Rect2:
+	var pr := _bag_panel_rect()
+	return Rect2(pr.position.x + 264.0, pr.position.y + 604.0, 152.0, 32.0)
+
+# —— 选中物品的详情浮层（盖在左格区上，照实机） ——
 func _bag_detail_rect() -> Rect2:
 	var pr := _bag_panel_rect()
-	return Rect2(pr.position.x + 544.0, pr.position.y + 102.0, 488.0, 276.0)
+	return Rect2(pr.position.x + 24.0, pr.position.y + 104.0, 392.0, 492.0)
 
-## 详情卡底部按钮：0 主操作（使用 / 装备 / 脱下），1 丢弃
 func _bag_detail_btn_rect(which: int) -> Rect2:
 	var dc := _bag_detail_rect()
-	var y := dc.position.y + dc.size.y - 58.0
+	var x := dc.position.x + 22.0
 	if which == 0:
-		return Rect2(dc.position.x + 20.0, y, 218.0, 42.0)
-	return Rect2(dc.position.x + 252.0, y, 216.0, 42.0)
+		return Rect2(x, dc.position.y + dc.size.y - 124.0, dc.size.x - 44.0, 46.0)
+	return Rect2(x, dc.position.y + dc.size.y - 68.0, dc.size.x - 44.0, 46.0)
 
-func _bag_craft_card_rect() -> Rect2:
-	var pr := _bag_panel_rect()
-	return Rect2(pr.position.x + 544.0, pr.position.y + 388.0, 488.0, 170.0)
+func _bag_detail_close_rect() -> Rect2:
+	var dc := _bag_detail_rect()
+	return Rect2(dc.position.x + dc.size.x - 84.0, dc.position.y + 12.0, 70.0, 30.0)
 
-## 配方行：物品页 = 右下「随身制作」两行；工具制作页 = 2×3 配方卡片
+# —— 筛选浮层 ——
+func _bag_filter_popup_rect() -> Rect2:
+	return _bag_detail_rect()
+
+func _bag_filter_rect(i: int) -> Rect2:
+	var fp := _bag_filter_popup_rect()
+	return Rect2(fp.position.x + 20.0, fp.position.y + 66.0 + float(i) * 88.0, fp.size.x - 40.0, 76.0)
+
+func _bag_filter_close_rect() -> Rect2:
+	var fp := _bag_filter_popup_rect()
+	return Rect2(fp.position.x + fp.size.x - 84.0, fp.position.y + 12.0, 70.0, 30.0)
+
+# —— 制作页：整面板 2 列 × 4 行配方卡片（随身绷带/弹药箱 + 6 个工具/保养配方） ——
+func _bag_recipes() -> Array:
+	if player == null:
+		return []
+	var out: Array = []
+	out.append_array(Player3D.CRAFT_RECIPES)
+	out.append_array(Player3D.TOOL_RECIPES)
+	return out
+
 func _bag_recipe_rect(i: int) -> Rect2:
 	var pr := _bag_panel_rect()
-	if bag_tab == 1:
-		var col := i % 2
-		var row := int(i / 2)
-		return Rect2(pr.position.x + 28.0 + float(col) * 492.0, pr.position.y + 132.0 + float(row) * 116.0, 480.0, 108.0)
-	return Rect2(pr.position.x + 556.0, pr.position.y + 420.0 + float(i) * 64.0, 464.0, 58.0)
+	var col := i % 2
+	var row := int(i / 2)
+	return Rect2(pr.position.x + 24.0 + float(col) * 524.0, pr.position.y + 124.0 + float(row) * 122.0, 512.0, 112.0)
 
 func _bag_craft_btn_rect(i: int) -> Rect2:
 	var r := _bag_recipe_rect(i)
-	if bag_tab == 1:
-		return Rect2(r.position.x + r.size.x - 110.0, r.position.y + r.size.y - 46.0, 98.0, 34.0)
-	return Rect2(r.position.x + r.size.x - 104.0, r.position.y + 10.0, 94.0, 38.0)
+	return Rect2(r.position.x + r.size.x - 112.0, r.position.y + r.size.y - 44.0, 100.0, 34.0)
 
-func _bag_wep_row_rect(i: int) -> Rect2:
+# —— 右侧：人物实时预览 + 8 个装备槽（左列 头盔/护甲/鞋子/裤子，右列 主武器/副武器/背包/挂饰） ——
+func _bag_char_panel_rect() -> Rect2:
 	var pr := _bag_panel_rect()
-	return Rect2(pr.position.x + 28.0, pr.position.y + 100.0 + float(i) * 36.0, 402.0, 32.0)
+	return Rect2(pr.position.x + 430.0, pr.position.y + 56.0, 646.0, 530.0)
 
-func _bag_wep_btn_rect(i: int, s: int) -> Rect2:
-	var r := _bag_wep_row_rect(i)
-	return Rect2(r.position.x + r.size.x - 124.0 + float(s) * 62.0, r.position.y + 2.0, 58.0, 28.0)
-
-# v0.73 背包「穿戴装备」页
-func _bag_gear_row_rect(i: int) -> Rect2:
+func _bag_preview_rect() -> Rect2:
 	var pr := _bag_panel_rect()
-	return Rect2(pr.position.x + 28.0, pr.position.y + 104.0 + float(i) * 74.0, 402.0, 66.0)
+	return Rect2(pr.position.x + 624.0, pr.position.y + 92.0, 270.0, 430.0)
 
 func _bag_gear_equip_slot(gid: String) -> String:
 	return "armor" if String(Player3D.GEAR_DEFS[gid]["slot"]) == "vest" else "pants"
 
-# v0.77 8 个装备格子（2D 版人物装备栏口径：左列 头盔/护甲/鞋子/裤子，右列 主武器/副武器/背包/挂饰）
 func _bag_equip_slot_rect(slot: String) -> Rect2:
 	var pr := _bag_panel_rect()
-	var col := 0
 	var row: int = Player3D.EQUIP_LEFT.find(slot)
+	var xoff := 446.0
 	if row < 0:
-		col = 1
 		row = Player3D.EQUIP_RIGHT.find(slot)
+		xoff = 922.0
 	if row < 0:
 		row = 0
-	return Rect2(pr.position.x + 28.0 + float(col) * 204.0, pr.position.y + 104.0 + float(row) * 78.0, 190.0, 70.0)
+	return Rect2(pr.position.x + xoff, pr.position.y + 150.0 + float(row) * 78.0, 150.0, 70.0)
 
 func _bag_gear_btn_rect(i: int) -> Rect2:
 	var gid := String(Player3D.GEAR_ORDER[i])
 	var r := _bag_equip_slot_rect(_bag_gear_equip_slot(gid))
-	return Rect2(r.position.x + r.size.x - 80.0, r.position.y + 36.0, 74.0, 28.0)
+	return Rect2(r.position.x + r.size.x - 86.0, r.position.y + 38.0, 80.0, 28.0)
+
+# —— 主 / 副武器选择浮层（点主武器/副武器槽或底栏「主副武器」打开） ——
+func _bag_wep_popup_rect() -> Rect2:
+	var pr := _bag_panel_rect()
+	return Rect2(pr.position.x + 24.0, pr.position.y + 100.0, 1052.0, 496.0)
+
+func _bag_wep_open_rect() -> Rect2:
+	var pr := _bag_panel_rect()
+	return Rect2(pr.position.x + 430.0, pr.position.y + 604.0, 132.0, 32.0)
+
+func _bag_attr_rect() -> Rect2:
+	var pr := _bag_panel_rect()
+	return Rect2(pr.position.x + 574.0, pr.position.y + 604.0, 110.0, 32.0)
+
+func _bag_wep_row_rect(i: int) -> Rect2:
+	var pp := _bag_wep_popup_rect()
+	var col := i % 2
+	var row := int(i / 2)
+	return Rect2(pp.position.x + 20.0 + float(col) * 512.0, pp.position.y + 64.0 + float(row) * 84.0, 500.0, 76.0)
+
+func _bag_wep_btn_rect(i: int, s: int) -> Rect2:
+	var r := _bag_wep_row_rect(i)
+	return Rect2(r.position.x + r.size.x - 144.0 + float(s) * 68.0, r.position.y + 22.0, 62.0, 32.0)
+
+func _bag_wep_close_rect() -> Rect2:
+	var pp := _bag_wep_popup_rect()
+	return Rect2(pp.position.x + pp.size.x - 106.0, pp.position.y + 12.0, 92.0, 34.0)
+
+
+# v0.83 背包右侧人物预览：独立 SubViewport 渲染一个与主角同款的 Humanoid，穿脱装备实时同步
+func _setup_bag_preview() -> void:
+	_bag_pv_vp = SubViewport.new()
+	_bag_pv_vp.name = "BagPreviewVP"
+	_bag_pv_vp.size = Vector2i(270, 430)
+	_bag_pv_vp.own_world_3d = true
+	_bag_pv_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	_bag_pv_vp.transparent_bg = false
+	add_child(_bag_pv_vp)
+	var we := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.050, 0.058, 0.054)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.84, 0.82, 0.78)
+	env.ambient_light_energy = 1.0
+	we.environment = env
+	_bag_pv_vp.add_child(we)
+	var dl := DirectionalLight3D.new()
+	dl.light_energy = 1.3
+	dl.rotation_degrees = Vector3(-32.0, 24.0, 0.0)
+	_bag_pv_vp.add_child(dl)
+	var cam := Camera3D.new()
+	cam.fov = 30.0
+	cam.position = Vector3(0.0, 1.04, 3.95)
+	_bag_pv_vp.add_child(cam)
+	cam.look_at(Vector3(0.0, 0.90, 0.0))
+	cam.current = true
+	_bag_pv_model = Humanoid.new()
+	_bag_pv_model.name = "PreviewSurvivor"
+	_bag_pv_vp.add_child(_bag_pv_model)
+	_bag_pv_model.hide_backpack = true
+	_bag_pv_model.build("player")
+	_bag_pv_model.rotation.y = PI   # 游戏里主角面朝 -Z，预览转 180° 面向镜头看正面
+	if _bag_pv_model._shadow != null:
+		_bag_pv_model._shadow.visible = false
+
+
+func _bag_preview_sync() -> void:
+	if _bag_pv_model == null or player == null:
+		return
+	_bag_pv_model.set_gear("vest", String(player.gear_on.get("vest", "")))
+	_bag_pv_model.set_gear("shorts", String(player.gear_on.get("shorts", "")))
 
 
 func open_bag() -> void:
@@ -956,11 +1050,16 @@ func open_bag() -> void:
 	bag_tab = 0
 	bag_filter = 0
 	bag_discard_arm = ""
+	bag_discard_arm_t = 0.0
+	bag_detail_open = false
+	bag_filter_open = false
+	bag_wep_open = false
+	bag_wep_slot = -1
 	bag_sel = ""
 	if player != null:
 		var es: Array = player.bag_entries()
-		if es.size() > 0:
-			bag_sel = String(es[0]["id"])
+		bag_sel = String(es[0]["id"]) if es.size() > 0 else ""
+	_bag_preview_sync()
 	move_vec = Vector2.ZERO
 	fire_held = false
 	_joy_id = -99
@@ -971,7 +1070,12 @@ func open_bag() -> void:
 func close_bag() -> void:
 	bag_open = false
 	bag_discard_arm = ""
+	bag_discard_arm_t = 0.0
 	bag_sel = ""
+	bag_detail_open = false
+	bag_filter_open = false
+	bag_wep_open = false
+	bag_wep_slot = -1
 	move_vec = Vector2.ZERO
 	fire_held = false
 	_joy_id = -99
@@ -1137,44 +1241,77 @@ func _bag_click(pos: Vector2) -> bool:
 	if _bag_close_rect().has_point(pos) or not _bag_panel_rect().has_point(pos):
 		close_bag()
 		return true
-	for bi in 4:
+	for bi in 2:
 		if _bag_tab_rect(bi).has_point(pos):
 			bag_tab = bi
 			bag_discard_arm = ""
-			if bi != 0:
-				bag_sel = ""
+			bag_discard_arm_t = 0.0
+			bag_detail_open = false
+			bag_filter_open = false
+			bag_wep_open = false
 			return true
-	if bag_tab == 3:
-		# 穿戴装备页：点按钮 = 未拥有→制作并穿上 / 已拥有→穿上↔脱下
-		for gi in Player3D.GEAR_ORDER.size():
-			if _bag_gear_btn_rect(gi).has_point(pos):
-				var gid := String(Player3D.GEAR_ORDER[gi])
-				flash_button("gear_" + gid, 0.24)
-				if player != null and bool(player.gear_owned.get(gid, false)):
-					trigger_ui("gear_toggle:" + gid)
-				else:
-					trigger_ui("gear_craft:" + gid)
+	if bag_tab == 1:
+		# 制作页：8 张配方卡片（随身绷带/弹药箱 + 6 个工具/保养）
+		var recipes := _bag_recipes()
+		for j in recipes.size():
+			if _bag_craft_btn_rect(j).has_point(pos):
+				var rid := String(recipes[j]["id"])
+				flash_button("craft_" + rid, 0.24)
+				trigger_ui("craft:" + rid)
 				return true
 		return true
-	if bag_tab == 2:
-		# 主副武器页：点每行的「主」「副」把该武器装进对应槽位
+
+	# —— 道具页（左格位 + 右人物与装备槽） ——
+	if bag_wep_open:
+		if _bag_wep_close_rect().has_point(pos) or not _bag_wep_popup_rect().has_point(pos):
+			bag_wep_open = false
+			return true
 		for wi in WEP_PICK_ORDER.size():
 			for si in 2:
 				if _bag_wep_btn_rect(wi, si).has_point(pos):
 					var wk := String(WEP_PICK_ORDER[wi])
 					flash_button("wep_%s_%d" % [wk, si], 0.24)
+					bag_wep_open = false
 					trigger_ui("set_slot:%d:%s" % [si, wk])
 					return true
 		return true
-	if bag_tab == 0:
-		if _bag_sort_rect().has_point(pos):
-			flash_button("bag_sort", 0.24)
-			trigger_ui("bag_sort")
+	if bag_detail_open:
+		if _bag_detail_close_rect().has_point(pos) or not _bag_detail_rect().has_point(pos):
+			bag_detail_open = false
+			bag_discard_arm = ""
+			bag_discard_arm_t = 0.0
 			return true
+		var de := _bag_entry_by_id(bag_sel)
+		if de.is_empty():
+			bag_detail_open = false
+			return true
+		if bool(de["usable"]) and _bag_detail_btn_rect(0).has_point(pos):
+			var uk := bag_sel
+			close_bag()
+			trigger_ui("use_bandage" if uk == "bandage" else "use_food")
+			return true
+		if bool(de["equip"]) and _bag_detail_btn_rect(0).has_point(pos):
+			flash_button("bag_primary", 0.24)
+			trigger_ui("gear_toggle:" + bag_sel)
+			return true
+		if not bool(de["equip"]) and _bag_detail_btn_rect(1).has_point(pos):
+			if bag_discard_arm == bag_sel and bag_discard_arm_t > 0.0:
+				bag_discard_arm = ""
+				bag_discard_arm_t = 0.0
+				bag_detail_open = false
+				flash_button("bag_discard_ok", 0.24)
+				trigger_ui("bag_discard:" + bag_sel)
+			else:
+				bag_discard_arm = bag_sel
+				bag_discard_arm_t = 2.5
+				show_toast("再点一次确认丢弃「%s」×%d" % [String(de["name"]), int(de["count"])])
+			return true
+		return true
+	if bag_filter_open:
 		for fi in BAG_FILTER_NAMES.size():
 			if _bag_filter_rect(fi).has_point(pos):
 				bag_filter = fi
-				bag_discard_arm = ""
+				bag_filter_open = false
 				flash_button("bag_filter_%d" % fi, 0.20)
 				var cur_vis := _bag_visible_entries()
 				var still := false
@@ -1184,53 +1321,55 @@ func _bag_click(pos: Vector2) -> bool:
 				if not still:
 					bag_sel = String(cur_vis[0]["id"]) if cur_vis.size() > 0 else ""
 				return true
-		var vis := _bag_visible_entries()
-		for i in vis.size():
-			if i >= Player3D.BAG_CAPACITY:
-				break
-			if _bag_cell_rect(i).has_point(pos):
-				var cid := String(vis[i]["id"])
-				if bag_sel != cid:
-					bag_discard_arm = ""
-				bag_sel = cid
-				flash_button("bag_cell", 0.18)
-				return true
-		if bag_sel != "":
-			var de := _bag_entry_by_id(bag_sel)
-			if not de.is_empty():
-				if bool(de["usable"]) and _bag_detail_btn_rect(0).has_point(pos):
-					var uk := bag_sel
-					close_bag()
-					trigger_ui("use_bandage" if uk == "bandage" else "use_food")
-					return true
-				if bool(de["equip"]) and _bag_detail_btn_rect(0).has_point(pos):
-					flash_button("bag_primary", 0.24)
-					trigger_ui("gear_toggle:" + bag_sel)
-					return true
-				if not bool(de["equip"]) and _bag_detail_btn_rect(1).has_point(pos):
-					if bag_discard_arm == bag_sel and bag_discard_arm_t > 0.0:
-						bag_discard_arm = ""
-						bag_discard_arm_t = 0.0
-						flash_button("bag_discard_ok", 0.24)
-						trigger_ui("bag_discard:" + bag_sel)
-					else:
-						bag_discard_arm = bag_sel
-						bag_discard_arm_t = 2.5
-						show_toast("再点一次确认丢弃「%s」×%d" % [String(de["name"]), int(de["count"])])
-					return true
-		for j in Player3D.CRAFT_RECIPES.size():
-			if _bag_craft_btn_rect(j).has_point(pos):
-				var rid0 := String(Player3D.CRAFT_RECIPES[j]["id"])
-				flash_button("craft_" + rid0, 0.24)
-				trigger_ui("craft:" + rid0)
-				return true
+		if _bag_filter_close_rect().has_point(pos) or not _bag_filter_popup_rect().has_point(pos):
+			bag_filter_open = false
 		return true
-	var recipes: Array = Player3D.TOOL_RECIPES if bag_tab == 1 else Player3D.CRAFT_RECIPES
-	for j in recipes.size():
-		if _bag_craft_btn_rect(j).has_point(pos):
-			var rid := String(recipes[j]["id"])
-			flash_button("craft_" + rid, 0.24)
-			trigger_ui("craft:" + rid)
+
+	if _bag_sort_rect().has_point(pos):
+		flash_button("bag_sort", 0.24)
+		trigger_ui("bag_sort")
+		return true
+	if _bag_filter_btn_rect().has_point(pos):
+		flash_button("bag_filter_btn", 0.20)
+		bag_filter_open = true
+		return true
+	if _bag_wep_open_rect().has_point(pos):
+		bag_wep_open = true
+		bag_wep_slot = -1
+		return true
+	if _bag_attr_rect().has_point(pos):
+		flash_button("attr", 0.22)
+		toggle_attr()
+		return true
+	# 8 装备槽上的「制作 / 穿上 / 脱下」按钮
+	for gi in Player3D.GEAR_ORDER.size():
+		if _bag_gear_btn_rect(gi).has_point(pos):
+			var gid := String(Player3D.GEAR_ORDER[gi])
+			flash_button("gear_" + gid, 0.24)
+			if player != null and bool(player.gear_owned.get(gid, false)):
+				trigger_ui("gear_toggle:" + gid)
+			else:
+				trigger_ui("gear_craft:" + gid)
+			return true
+	# 点主武器 / 副武器槽 → 打开武器选择浮层
+	for si in 2:
+		var sl := "weapon_main" if si == 0 else "weapon_sub"
+		if _bag_equip_slot_rect(sl).has_point(pos):
+			bag_wep_open = true
+			bag_wep_slot = si
+			return true
+	# 点物品格 → 选中并弹出详情浮层
+	var vis_list := _bag_visible_entries()
+	for i in vis_list.size():
+		if i >= Player3D.BAG_CAPACITY:
+			break
+		if _bag_cell_rect(i).has_point(pos):
+			var cid := String(vis_list[i]["id"])
+			bag_sel = cid
+			bag_discard_arm = ""
+			bag_discard_arm_t = 0.0
+			bag_detail_open = true
+			flash_button("bag_cell", 0.18)
 			return true
 	return true
 
@@ -1454,45 +1593,22 @@ func _draw_recipe_icon(c: Control, rec: Dictionary, p: Vector2, sc: float = 0.9)
 		_draw_surv_icon(c, ic_kind, p, sc)
 
 
-func _draw_bag_weapon_footer(c: Control, x0: float, y0: float, wline: float) -> void:
-	if player != null and player.model != null and not player.model.is_gun_equipped():
-		var ck: String = player.model.weapon_kind
-		var mx: float = player.weapon_max_dur(ck)
-		if mx > 0.0:
-			var ratio: float = player.weapon_dur_ratio(ck)
-			c.draw_string(font, Vector2(x0, y0), "当前近战：%s  耐久 %d/%d" % [String(WEP_NAMES.get(ck, ck)), int(player.weapon_cur_dur(ck)), int(mx)], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.86, 0.94, 0.84))
-			c.draw_rect(Rect2(x0, y0 + 8.0, wline, 8.0), Color(0.16, 0.16, 0.14))
-			c.draw_rect(Rect2(x0, y0 + 8.0, wline * ratio, 8.0), Color(0.42, 0.88, 0.40) if ratio > 0.5 else (Color(0.96, 0.76, 0.22) if ratio > 0.2 else Color(0.96, 0.30, 0.24)))
-		else:
-			c.draw_string(font, Vector2(x0, y0), "当前为徒手 · 16 伤害保底防身", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.82, 0.86, 0.80))
-	else:
-		c.draw_string(font, Vector2(x0, y0), "枪械不掉耐久 · 近战/工具每命中 1 次扣 1 耐久", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.78, 0.84, 0.78))
-
-
+# v0.83 背包面板 —— 照《明日之后》实机布局：
+# 左 4 列物品格 + 顶部箱子页签（道具 / 制作）+ 左下「物品整理 / 筛选」+ 容量；
+# 右 实时人物模型 + 8 个装备槽（点穿脱，主副武器槽点开选武器）+ 底栏「主副武器 / 属性」；
+# 点格子 → 左侧弹物品详情浮层（大图标 / 品质色名称 / 描述 / 使用·装备·丢弃）
 func _draw_bag_panel(c: Control) -> void:
 	c.draw_rect(Rect2(0.0, 0.0, _w, _h), Color(0.02, 0.025, 0.02, 0.58))
 	var pr := _bag_panel_rect()
 	c.draw_style_box(_sb_panel, pr)
-	_draw_outlined(c, pr.position + Vector2(28.0, 42.0), "背包", 26, Color(0.99, 0.93, 0.78), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
-	c.draw_string(font, pr.position + Vector2(92.0, 40.0), "物资 · 装备 · 随身制作", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.70, 0.76, 0.70))
-
-	# 顶部右侧：背包容量 / 整理 / 关闭
-	var cr := _bag_cap_rect()
-	c.draw_style_box(_sb_card, cr)
-	var used: int = player.bag_used_slots() if player != null else 0
-	var cap: int = Player3D.BAG_CAPACITY
-	var full := used >= cap
-	_draw_outlined(c, Vector2(cr.position.x, cr.position.y + 28.0), "背包容量 %d/%d" % [used, cap], 17, Color(1.0, 0.56, 0.46) if full else Color(1.0, 0.90, 0.64), HORIZONTAL_ALIGNMENT_CENTER, cr.size.x, 4)
-	var sr := _bag_sort_rect()
-	c.draw_style_box(_sb_btn_ok if _flash.has("bag_sort") else _sb_card, sr)
-	_draw_outlined(c, Vector2(sr.position.x, sr.position.y + 28.0), "整理", 18, Color(1.0, 0.94, 0.74), HORIZONTAL_ALIGNMENT_CENTER, sr.size.x, 4)
+	_draw_outlined(c, pr.position + Vector2(24.0, 42.0), "背包", 26, Color(0.99, 0.93, 0.78), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
 	var clr := _bag_close_rect()
 	c.draw_style_box(_sb_card, clr)
 	_draw_outlined(c, Vector2(clr.position.x, clr.position.y + 29.0), "关闭", 20, Color(1.0, 0.86, 0.62), HORIZONTAL_ALIGNMENT_CENTER, clr.size.x, 4)
 
-	# 页签（v0.82 改为「物品 / 工具制作 / 主副武器 / 穿戴装备」）
-	var tab_names := ["物品", "工具制作", "主副武器", "穿戴装备"]
-	for bi in 4:
+	# 顶部箱子页签：0 道具 / 1 制作
+	var tab_names := ["道具", "制作"]
+	for bi in 2:
 		var tr := _bag_tab_rect(bi)
 		var on := (bag_tab == bi)
 		c.draw_rect(tr, Color(0.34, 0.28, 0.12, 0.96) if on else Color(0.12, 0.13, 0.12, 0.96))
@@ -1500,29 +1616,25 @@ func _draw_bag_panel(c: Control) -> void:
 		if on:
 			c.draw_rect(Rect2(tr.position.x + 12.0, tr.position.y + tr.size.y - 4.0, tr.size.x - 24.0, 3.0), Color(1.0, 0.84, 0.40, 0.95))
 		_draw_outlined(c, Vector2(tr.position.x, tr.position.y + 25.0), String(tab_names[bi]), 18, Color(1.0, 0.92, 0.66) if on else Color(0.80, 0.80, 0.76), HORIZONTAL_ALIGNMENT_CENTER, tr.size.x, 3)
-	if bag_tab == 2:
-		_draw_bag_weapons(c, pr)
-		return
-	if bag_tab == 3:
-		_draw_bag_gear(c, pr)
-		return
+
 	if bag_tab == 1:
-		_draw_bag_toolcraft(c, pr)
+		_draw_bag_craft_page(c, pr)
 		return
-	_draw_bag_items(c, pr)
+
+	_bag_preview_sync()
+	_draw_bag_cells(c, pr)
+	_draw_bag_bottom_left(c)
+	_draw_bag_char_panel(c, pr)
+	_draw_bag_bottom_right(c)
+	if bag_filter_open:
+		_draw_bag_filter_popup(c)
+	elif bag_detail_open:
+		_draw_bag_detail_popup(c)
+	if bag_wep_open:
+		_draw_bag_wep_popup(c)
 
 
-# v0.82 背包「物品」页：照《明日之后》—— 左分类筛选 + 5×4 格位网格（品质底色/数量/已装备标记），
-# 右选中物品详情（大图标/品质/说明/使用·装备·丢弃）+ 右下「随身制作」；顶部容量与「整理」
-func _draw_bag_items(c: Control, pr: Rect2) -> void:
-	for fi in BAG_FILTER_NAMES.size():
-		var fr := _bag_filter_rect(fi)
-		var on := bag_filter == fi
-		c.draw_style_box(_sb_btn_ok if on else _sb_card, fr)
-		if _flash.has("bag_filter_%d" % fi):
-			c.draw_rect(fr, Color(1.0, 0.86, 0.42, 0.7 * clampf(float(_flash["bag_filter_%d" % fi]) / 0.20, 0.0, 1.0)), false, 2.0)
-		_draw_outlined(c, Vector2(fr.position.x, fr.position.y + 21.0), String(BAG_FILTER_NAMES[fi]), 15, Color(1.0, 0.94, 0.74) if on else Color(0.80, 0.82, 0.78), HORIZONTAL_ALIGNMENT_CENTER, fr.size.x, 3)
-
+func _draw_bag_cells(c: Control, pr: Rect2) -> void:
 	var es := _bag_visible_entries()
 	for slot in Player3D.BAG_CAPACITY:
 		var r := _bag_cell_rect(slot)
@@ -1541,253 +1653,237 @@ func _draw_bag_items(c: Control, pr: Rect2) -> void:
 		if bool(e.get("equipped", false)):
 			c.draw_rect(Rect2(r.position.x + 4.0, r.position.y + 4.0, 46.0, 18.0), Color(0.16, 0.40, 0.20, 0.96))
 			c.draw_string(font, r.position + Vector2(6.0, 18.0), "已装备", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.78, 1.0, 0.80))
-		if id == bag_sel:
+		if id == bag_sel and not bag_detail_open:
 			c.draw_style_box(_sb_bag_sel, r)
 			if _flash.has("bag_cell"):
 				c.draw_rect(r.grow(1.5), Color(1.0, 0.95, 0.72, 0.55 * clampf(float(_flash["bag_cell"]) / 0.18, 0.0, 1.0)), false, 2.0)
 
-	_draw_bag_weapon_footer(c, pr.position.x + 28.0, pr.position.y + 558.0, 460.0)
-	_draw_bag_detail(c)
-	_draw_bag_craft_card(c)
+func _draw_bag_bottom_left(c: Control) -> void:
+	var sr := _bag_sort_rect()
+	c.draw_style_box(_sb_btn_ok if _flash.has("bag_sort") else _sb_card, sr)
+	_draw_outlined(c, Vector2(sr.position.x, sr.position.y + 23.0), "物品整理", 15, Color(1.0, 0.94, 0.74), HORIZONTAL_ALIGNMENT_CENTER, sr.size.x, 3)
+	var fr := _bag_filter_btn_rect()
+	c.draw_style_box(_sb_btn_ok if (bag_filter_open or bag_filter != 0) else (_sb_btn_ok if _flash.has("bag_filter_btn") else _sb_card), fr)
+	_draw_outlined(c, Vector2(fr.position.x, fr.position.y + 23.0), "筛选" if bag_filter == 0 else String(BAG_FILTER_NAMES[bag_filter]), 15, Color(1.0, 0.94, 0.74), HORIZONTAL_ALIGNMENT_CENTER, fr.size.x, 3)
+	var cr := _bag_cap_rect()
+	var used: int = player.bag_used_slots() if player != null else 0
+	var cap: int = Player3D.BAG_CAPACITY
+	var full := used >= cap
+	c.draw_style_box(_sb_card, cr)
+	_draw_outlined(c, Vector2(cr.position.x, cr.position.y + 23.0), "容量 %d/%d" % [used, cap], 15, Color(1.0, 0.56, 0.46) if full else Color(1.0, 0.90, 0.64), HORIZONTAL_ALIGNMENT_CENTER, cr.size.x, 3)
 
 
-func _draw_bag_detail(c: Control) -> void:
+func _draw_bag_bottom_right(c: Control) -> void:
+	var wr := _bag_wep_open_rect()
+	c.draw_style_box(_sb_card, wr)
+	_draw_outlined(c, Vector2(wr.position.x, wr.position.y + 23.0), "主副武器", 15, Color(1.0, 0.94, 0.74), HORIZONTAL_ALIGNMENT_CENTER, wr.size.x, 3)
+	var ar := _bag_attr_rect()
+	c.draw_style_box(_sb_btn_ok if _flash.has("attr") else _sb_card, ar)
+	_draw_outlined(c, Vector2(ar.position.x, ar.position.y + 23.0), "属性", 15, Color(1.0, 0.94, 0.74), HORIZONTAL_ALIGNMENT_CENTER, ar.size.x, 3)
+
+
+func _draw_bag_char_panel(c: Control, pr: Rect2) -> void:
+	var cp := _bag_char_panel_rect()
+	var vr := _bag_preview_rect()
+	c.draw_style_box(_sb_card, cp)
+	# 人物实时预览
+	c.draw_rect(vr, Color(0.050, 0.058, 0.054, 1.0))
+	if _bag_pv_vp != null:
+		c.draw_texture_rect(_bag_pv_vp.get_texture(), vr, false)
+	c.draw_rect(vr, Color(1.0, 0.96, 0.86, 0.10), false, 1.0)
+	c.draw_string(font, Vector2(cp.position.x, cp.position.y + cp.size.y - 18.0), "当前穿戴 · 实时预览", HORIZONTAL_ALIGNMENT_CENTER, cp.size.x, 12, Color(0.60, 0.66, 0.60))
+	for sl in Player3D.EQUIP_SLOTS:
+		_draw_bag_equip_slot(c, String(sl))
+
+
+func _draw_bag_equip_slot(c: Control, slot: String) -> void:
+	var r := _bag_equip_slot_rect(slot)
+	var snap: Dictionary = player.equip_snapshot() if player != null else {}
+	var id := String(snap.get(slot, ""))
+	var nm := String(Player3D.EQUIP_NAMES.get(slot, slot))
+	var gid := ""
+	if slot == "armor":
+		gid = "hemp_vest"
+	elif slot == "pants":
+		gid = "hemp_shorts"
+	var ic := r.position + Vector2(30.0, 40.0)
+	c.draw_style_box(_sb_card, r)
+	c.draw_string(font, r.position + Vector2(12.0, 17.0), nm + "槽", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.86, 0.74, 0.44))
+	if slot == "weapon_main" or slot == "weapon_sub":
+		if id != "":
+			var broken: bool = Player3D.MELEE_DEFS.has(id) and player != null and player.is_weapon_broken(id)
+			_draw_weapon_icon(c, id, ic + Vector2(0.0, 2.0), 0.58, Color(0.90, 0.88, 0.80) if not broken else Color(0.46, 0.44, 0.42))
+			_draw_outlined(c, r.position + Vector2(54.0, 36.0), String(WEP_NAMES.get(id, id)), 14, Color(0.98, 0.94, 0.84) if not broken else Color(0.78, 0.50, 0.44), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+			var tag := "当前手持" if (player != null and String(player.wep_slots[player.wep_slot]) == id) else ("主" if slot == "weapon_main" else "副")
+			_draw_outlined(c, Vector2(r.position.x, r.position.y + 17.0), tag, 11, Color(1.0, 0.86, 0.50), HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 12.0, 3)
+			c.draw_rect(r.grow(-1.0), Color(0.96, 0.76, 0.34, 0.45), false, 1.5)
+		else:
+			_draw_empty_slot_box(c, ic, Color(0.45, 0.45, 0.40, 0.6))
+			c.draw_string(font, r.position + Vector2(54.0, 36.0), "未装备", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.62, 0.66, 0.60))
+		return
+	if gid != "":
+		var owned: bool = player != null and bool(player.gear_owned.get(gid, false))
+		var worn: bool = owned and id != ""
+		if gid == "hemp_vest":
+			_draw_hemp_vest_icon(c, ic, 0.92)
+		else:
+			_draw_hemp_shorts_icon(c, ic, 0.92)
+		if not worn:
+			c.draw_rect(Rect2(ic.x - 16.0, ic.y - 18.0, 32.0, 36.0), Color(0.08, 0.09, 0.09, 0.45))
+		_draw_outlined(c, r.position + Vector2(54.0, 36.0), String(Player3D.GEAR_DEFS[gid]["name"]), 14, Color(0.98, 0.94, 0.84) if worn else Color(0.78, 0.80, 0.74), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+		var st := "已穿戴" if worn else ("已拥有" if owned else "未拥有")
+		_draw_outlined(c, Vector2(r.position.x, r.position.y + 17.0), st, 11, Color(1.0, 0.86, 0.50) if worn else (Color(0.56, 0.90, 0.58) if owned else Color(0.66, 0.68, 0.62)), HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 12.0, 3)
+		var gi2: int = Player3D.GEAR_ORDER.find(gid)
+		var br := _bag_gear_btn_rect(gi2)
+		c.draw_style_box(_sb_btn_ok if (worn or _flash.has("gear_" + gid)) else _sb_card, br)
+		if worn:
+			_draw_outlined(c, Vector2(br.position.x, br.position.y + 20.0), "脱下", 13, Color(1.0, 0.94, 0.74), HORIZONTAL_ALIGNMENT_CENTER, br.size.x, 3)
+		elif owned:
+			_draw_outlined(c, Vector2(br.position.x, br.position.y + 20.0), "穿上", 13, Color(1.0, 0.94, 0.74), HORIZONTAL_ALIGNMENT_CENTER, br.size.x, 3)
+		else:
+			var gd: Dictionary = Player3D.GEAR_DEFS[gid]
+			var cst: Dictionary = gd["cost"]
+			var need: int = int(cst.get("cloth", 1))
+			_draw_outlined(c, Vector2(br.position.x, br.position.y + 20.0), "制作 布×%d" % need, 12, Color(1.0, 0.88, 0.60), HORIZONTAL_ALIGNMENT_CENTER, br.size.x, 3)
+		if worn:
+			c.draw_rect(r.grow(-1.0), Color(0.96, 0.76, 0.34, 0.50), false, 1.5)
+		return
+	if id != "":
+		_draw_empty_slot_box(c, ic, Color(0.86, 0.74, 0.40, 0.85))
+		_draw_outlined(c, r.position + Vector2(54.0, 36.0), id, 13, Color(0.96, 0.92, 0.80), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	else:
+		_draw_empty_slot_box(c, ic, Color(0.45, 0.45, 0.40, 0.6))
+		c.draw_string(font, r.position + Vector2(54.0, 36.0), "未装备", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.62, 0.66, 0.60))
+
+
+func _draw_bag_detail_popup(c: Control) -> void:
 	var dc := _bag_detail_rect()
-	c.draw_style_box(_sb_card, dc)
+	c.draw_rect(dc, Color(0.045, 0.052, 0.050, 0.985))
+	c.draw_rect(dc, Color(0.96, 0.80, 0.40, 0.85), false, 2.0)
+	var br := _bag_detail_close_rect()
+	c.draw_style_box(_sb_card, br)
+	_draw_outlined(c, Vector2(br.position.x, br.position.y + 22.0), "返回", 14, Color(1.0, 0.88, 0.64), HORIZONTAL_ALIGNMENT_CENTER, br.size.x, 3)
 	var e := _bag_entry_by_id(bag_sel)
 	if e.is_empty():
-		_draw_outlined(c, Vector2(dc.position.x, dc.position.y + dc.size.y * 0.5), "点选左侧格子查看物品详情", 17, Color(0.70, 0.74, 0.68), HORIZONTAL_ALIGNMENT_CENTER, dc.size.x, 3)
+		_draw_outlined(c, Vector2(dc.position.x, dc.position.y + dc.size.y * 0.5), "物品已不存在", 17, Color(0.70, 0.74, 0.68), HORIZONTAL_ALIGNMENT_CENTER, dc.size.x, 3)
 		return
 	var id := String(e["id"])
 	var q := int(e.get("q", 0))
 	var qc: Color = BAG_Q_COLORS[clampi(q, 0, BAG_Q_COLORS.size() - 1)]
-	c.draw_string(font, dc.position + Vector2(20.0, 18.0), "物品详情", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.62, 0.66, 0.60))
-	var ir := Rect2(dc.position.x + 20.0, dc.position.y + 32.0, 88.0, 88.0)
+	# 大图标 + 品质色名称 + 数量
+	var ir := Rect2(dc.position.x + 22.0, dc.position.y + 22.0, 96.0, 96.0)
 	c.draw_style_box(_bag_cell_sb(q), ir)
-	_draw_bag_item_icon(c, id, ir.position + Vector2(44.0, 44.0), 1.45)
-	_draw_outlined(c, Vector2(dc.position.x + 124.0, dc.position.y + 66.0), String(e["name"]), 23, qc.lightened(0.25), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+	c.draw_rect(Rect2(ir.position.x + 8.0, ir.position.y + ir.size.y - 10.0, ir.size.x - 16.0, 4.0), qc)
+	_draw_bag_item_icon(c, id, ir.position + Vector2(48.0, 48.0), 1.5)
+	_draw_outlined(c, Vector2(dc.position.x + 132.0, dc.position.y + 64.0), String(e["name"]), 24, qc.lightened(0.25), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
 	var tag := "%s · %s" % [String(BAG_Q_NAMES[clampi(q, 0, BAG_Q_NAMES.size() - 1)]), String(BAG_CAT_NAMES.get(String(e["cat"]), "物品"))]
-	c.draw_string(font, Vector2(dc.position.x + 124.0, dc.position.y + 92.0), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.72, 0.78, 0.74))
 	if bool(e.get("equipped", false)):
-		c.draw_string(font, Vector2(dc.position.x + 244.0, dc.position.y + 92.0), "已装备", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.62, 0.96, 0.66))
-	_draw_outlined(c, Vector2(dc.position.x, dc.position.y + 68.0), "×%d" % int(e["count"]), 22, Color(1.0, 0.90, 0.62), HORIZONTAL_ALIGNMENT_RIGHT, dc.size.x - 24.0, 4)
-	c.draw_line(Vector2(dc.position.x + 20.0, dc.position.y + 134.0), Vector2(dc.position.x + dc.size.x - 20.0, dc.position.y + 134.0), Color(1.0, 1.0, 1.0, 0.10), 1.2)
-	var def: Dictionary = Player3D.BAG_ITEM_DEFS.get(id, {})
-	var desc := String(def.get("desc", ""))
-	var lines := _wrap_cn(desc, 27)
-	for li in mini(lines.size(), 3):
-		c.draw_string(font, Vector2(dc.position.x + 22.0, dc.position.y + 162.0 + float(li) * 23.0), String(lines[li]), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.86, 0.88, 0.82))
-
-	var p_rect := _bag_detail_btn_rect(0)
-	var s_rect := _bag_detail_btn_rect(1)
-	var usable := bool(e.get("usable", false))
-	var equip := bool(e.get("equip", false))
-	if usable:
-		c.draw_style_box(_sb_btn_ok, p_rect)
-		_draw_outlined(c, Vector2(p_rect.position.x, p_rect.position.y + 28.0), "使用", 19, Color(0.88, 1.0, 0.90), HORIZONTAL_ALIGNMENT_CENTER, p_rect.size.x, 4)
-	elif equip:
-		c.draw_style_box(_sb_btn_ok, p_rect)
-		_draw_outlined(c, Vector2(p_rect.position.x, p_rect.position.y + 28.0), "脱下" if bool(e.get("equipped", false)) else "装备", 19, Color(0.88, 1.0, 0.90), HORIZONTAL_ALIGNMENT_CENTER, p_rect.size.x, 4)
-		if _flash.has("bag_primary"):
-			c.draw_rect(p_rect.grow(2.0), Color(0.45, 1.0, 0.55, 0.35 * clampf(float(_flash["bag_primary"]) / 0.24, 0.0, 1.0)), false, 2.5)
+		tag += " · 已装备"
+	c.draw_string(font, Vector2(dc.position.x + 134.0, dc.position.y + 90.0), tag, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.72, 0.78, 0.74))
+	_draw_outlined(c, Vector2(dc.position.x, dc.position.y + 68.0), "×%d" % int(e.get("count", 1)), 22, Color(0.98, 0.95, 0.86), HORIZONTAL_ALIGNMENT_RIGHT, dc.size.x - 22.0, 3)
+	c.draw_rect(Rect2(dc.position.x + 18.0, dc.position.y + 136.0, dc.size.x - 36.0, 1.0), Color(1.0, 0.92, 0.70, 0.18))
+	# 描述
+	var lines := _wrap_cn(String(e.get("desc", "")), 21)
+	var ty := dc.position.y + 166.0
+	for ln in lines:
+		if ty > dc.position.y + dc.size.y - 150.0:
+			break
+		c.draw_string(font, Vector2(dc.position.x + 24.0, ty), String(ln), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.84, 0.86, 0.80))
+		ty += 24.0
+	# 部件归属提示（装备）
+	if bool(e.get("equip", false)):
+		var gslot := ""
+		if Player3D.GEAR_DEFS.has(id):
+			var sd := String(Player3D.GEAR_DEFS[id]["slot"])
+			gslot = "护甲槽" if sd == "vest" else "裤子槽"
+		elif id == "machete" or id == "crowbar" or id == "stone_axe" or id == "stone_pickaxe" or id == "shovel" or id == "torch" or id == "rifle" or id == "pistol" or id == "shotgun" or id == "uzi":
+			gslot = "主 / 副武器槽（点右侧槽位选择）"
+		if gslot != "":
+			c.draw_string(font, Vector2(dc.position.x + 24.0, dc.position.y + dc.size.y - 140.0), "装备槽位：" + gslot, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.66, 0.70, 0.62))
+	# 主按钮
+	var b0 := _bag_detail_btn_rect(0)
+	var b1 := _bag_detail_btn_rect(1)
+	if bool(e.get("usable", false)):
+		c.draw_style_box(_sb_btn_ok, b0)
+		var lbl0 := "使用 · 包扎" if id == "bandage" else ("使用 · 吃下" if id == "food" else "使用")
+		_draw_outlined(c, Vector2(b0.position.x, b0.position.y + 30.0), lbl0, 19, Color(0.18, 0.14, 0.06), HORIZONTAL_ALIGNMENT_CENTER, b0.size.x, 3)
+	elif bool(e.get("equip", false)):
+		c.draw_style_box(_sb_btn_ok, b0)
+		_draw_outlined(c, Vector2(b0.position.x, b0.position.y + 30.0), "从装备栏脱下" if bool(e.get("equipped", false)) else "穿上", 19, Color(0.18, 0.14, 0.06), HORIZONTAL_ALIGNMENT_CENTER, b0.size.x, 3)
 	else:
-		c.draw_string(font, Vector2(p_rect.position.x + 8.0, p_rect.position.y + 27.0), "材料 · 不可直接使用", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.62, 0.64, 0.60))
-	if equip:
-		c.draw_style_box(_sb_btn_dim, s_rect)
-		_draw_outlined(c, Vector2(s_rect.position.x, s_rect.position.y + 27.0), "不可丢弃", 16, Color(0.58, 0.58, 0.56), HORIZONTAL_ALIGNMENT_CENTER, s_rect.size.x, 3)
+		c.draw_style_box(_sb_btn_dim, b0)
+		c.draw_string(font, Vector2(b0.position.x, b0.position.y + 29.0), "材料 · 不可直接使用", HORIZONTAL_ALIGNMENT_CENTER, b0.size.x, 15, Color(0.72, 0.74, 0.68))
+	# 副按钮：丢弃（非装备，整格丢弃，2.5s 二次确认）
+	if bool(e.get("equip", false)):
+		c.draw_style_box(_sb_btn_dim, b1)
+		c.draw_string(font, Vector2(b1.position.x, b1.position.y + 29.0), "已绑定装备栏 · 不可丢弃", HORIZONTAL_ALIGNMENT_CENTER, b1.size.x, 14, Color(0.66, 0.68, 0.62))
 	else:
 		var armed := bag_discard_arm == id and bag_discard_arm_t > 0.0
-		if armed:
-			c.draw_rect(s_rect, Color(0.36, 0.10, 0.08, 0.96))
-			c.draw_rect(s_rect, Color(1.0, 0.44, 0.36, 0.95), false, 2.0)
-		else:
-			c.draw_style_box(_sb_card, s_rect)
-			c.draw_rect(s_rect, Color(1.0, 0.5, 0.4, 0.35), false, 1.5)
-		_draw_outlined(c, Vector2(s_rect.position.x, s_rect.position.y + 28.0), "再点确认丢弃" if armed else "丢弃 ×%d" % int(e["count"]), 17, Color(1.0, 0.72, 0.62) if armed else Color(0.92, 0.78, 0.70), HORIZONTAL_ALIGNMENT_CENTER, s_rect.size.x, 4)
+		c.draw_style_box(_sb_btn_ok if armed else _sb_btn_dim, b1)
+		var lbl1 := "确认丢弃 ×%d（不可恢复）" % int(e.get("count", 1)) if armed else "丢弃 ×%d" % int(e.get("count", 1))
+		_draw_outlined(c, Vector2(b1.position.x, b1.position.y + 30.0), lbl1, 17, Color(0.20, 0.12, 0.08) if armed else Color(0.92, 0.86, 0.78), HORIZONTAL_ALIGNMENT_CENTER, b1.size.x, 3)
+		if armed and _flash.has("bag_discard_ok"):
+			c.draw_rect(b1.grow(3.0), Color(0.55, 1.0, 0.60, 0.55 * clampf(float(_flash["bag_discard_ok"]) / 0.24, 0.0, 1.0)), false, 3.0)
 
 
-func _draw_bag_craft_card(c: Control) -> void:
-	var cc := _bag_craft_card_rect()
-	c.draw_style_box(_sb_card, cc)
-	_draw_outlined(c, cc.position + Vector2(14.0, 25.0), "随身制作", 17, Color(1.0, 0.90, 0.64), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-	c.draw_string(font, cc.position + Vector2(100.0, 24.0), "绷带 · 弹药箱（弹药不分枪型）", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.72, 0.78, 0.72))
-	for j in Player3D.CRAFT_RECIPES.size():
-		var rec: Dictionary = Player3D.CRAFT_RECIPES[j]
-		var rr := _bag_recipe_rect(j)
-		c.draw_rect(rr, Color(0.15, 0.165, 0.155, 0.95))
-		c.draw_rect(rr, Color(1.0, 1.0, 1.0, 0.08), false, 1.0)
-		_draw_recipe_icon(c, rec, rr.position + Vector2(26.0, 29.0), 0.85)
-		_draw_outlined(c, rr.position + Vector2(48.0, 25.0), String(rec["name"]), 16, Color(0.98, 0.94, 0.84), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-		var cs := _bag_cost_text(rec["cost"])
-		c.draw_string(font, rr.position + Vector2(48.0, 46.0), String(cs[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.55, 0.98, 0.62) if not bool(cs[1]) else Color(1.0, 0.58, 0.42))
-		var br := _bag_craft_btn_rect(j)
-		var can_c: bool = player.can_craft(String(rec["id"])) if player != null else false
-		c.draw_style_box(_sb_btn_ok if can_c else _sb_btn_dim, br)
-		_draw_outlined(c, Vector2(br.position.x, br.position.y + 25.0), "制作", 17, Color(0.88, 1.0, 0.90) if can_c else Color(0.58, 0.58, 0.56), HORIZONTAL_ALIGNMENT_CENTER, br.size.x, 4)
-		if _flash.has("craft_" + String(rec["id"])):
-			c.draw_rect(rr, Color(0.45, 1.0, 0.55, 0.35), false, 2.5)
+func _draw_bag_filter_popup(c: Control) -> void:
+	var fp := _bag_filter_popup_rect()
+	c.draw_rect(fp, Color(0.045, 0.052, 0.050, 0.985))
+	c.draw_rect(fp, Color(0.96, 0.80, 0.40, 0.85), false, 2.0)
+	_draw_outlined(c, fp.position + Vector2(22.0, 38.0), "筛选 · 物品分类", 18, Color(1.0, 0.92, 0.68), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	var br := _bag_filter_close_rect()
+	c.draw_style_box(_sb_card, br)
+	_draw_outlined(c, Vector2(br.position.x, br.position.y + 22.0), "返回", 14, Color(1.0, 0.88, 0.64), HORIZONTAL_ALIGNMENT_CENTER, br.size.x, 3)
+	var all_e := _bag_entries_all()
+	var descs := ["显示背包里全部物品（默认）", "绷带、罐头等可使用的消耗品", "木头、石头、布料、零件、弹药等制作材料", "背心、短裤与可装备的武器工具"]
+	for fi in BAG_FILTER_NAMES.size():
+		var fr := _bag_filter_rect(fi)
+		var on := bag_filter == fi
+		c.draw_style_box(_sb_btn_ok if on else _sb_card, fr)
+		var cnt := 0
+		for e in all_e:
+			var cat := String(e["cat"])
+			if String(BAG_FILTER_CATS[fi]) == "" or cat == String(BAG_FILTER_CATS[fi]):
+				cnt += 1
+		_draw_outlined(c, fr.position + Vector2(18.0, 30.0), String(BAG_FILTER_NAMES[fi]), 19, Color(1.0, 0.94, 0.72) if on else Color(0.90, 0.90, 0.84), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+		_draw_outlined(c, Vector2(fr.position.x, fr.position.y + 30.0), "%d 件" % cnt, 15, Color(0.86, 0.80, 0.56) if on else Color(0.66, 0.70, 0.64), HORIZONTAL_ALIGNMENT_RIGHT, fr.size.x - 16.0, 3)
+		c.draw_string(font, fr.position + Vector2(18.0, 56.0), descs[fi], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.58, 0.62, 0.56) if not on else Color(0.20, 0.17, 0.08))
 
 
-# v0.82 背包「工具制作」页：2×3 配方卡片（图标/名称/说明/材料/制作·保养按钮）
-func _draw_bag_toolcraft(c: Control, pr: Rect2) -> void:
-	c.draw_string(font, Vector2(pr.position.x + 28.0, pr.position.y + 120.0), "坏掉的工具点配方重做；磨损未坏的点「保养」回满", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.84, 0.88, 0.78))
-	for j in Player3D.TOOL_RECIPES.size():
-		var rec: Dictionary = Player3D.TOOL_RECIPES[j]
+func _draw_bag_craft_page(c: Control, pr: Rect2) -> void:
+	c.draw_string(font, Vector2(pr.position.x + 26.0, pr.position.y + 116.0), "就地制作 · 无需工作台（工具类需靠近对应工作台或野外直接做）", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.66, 0.70, 0.62))
+	var recipes := _bag_recipes()
+	for j in recipes.size():
+		var rec: Dictionary = recipes[j]
+		var rid := String(rec["id"])
 		var r := _bag_recipe_rect(j)
 		c.draw_style_box(_sb_card, r)
-		_draw_recipe_icon(c, rec, r.position + Vector2(48.0, 46.0), 1.2)
-		_draw_outlined(c, r.position + Vector2(90.0, 38.0), String(rec["name"]), 19, Color(0.98, 0.94, 0.84), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
-		c.draw_string(font, r.position + Vector2(90.0, 64.0), String(rec["sub"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.76, 0.82, 0.74))
-		var cs := _bag_cost_text(rec["cost"])
-		c.draw_string(font, r.position + Vector2(90.0, 90.0), "材料 " + String(cs[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.55, 0.98, 0.62) if not bool(cs[1]) else Color(1.0, 0.58, 0.42))
-		var br := _bag_craft_btn_rect(j)
-		var can_c: bool = player.can_craft(String(rec["id"])) if player != null else false
-		c.draw_style_box(_sb_btn_ok if can_c else _sb_btn_dim, br)
-		_draw_outlined(c, Vector2(br.position.x, br.position.y + 23.0), "保养" if bool(rec.get("repair_current", false)) else "制作", 17, Color(0.88, 1.0, 0.90) if can_c else Color(0.58, 0.58, 0.56), HORIZONTAL_ALIGNMENT_CENTER, br.size.x, 4)
-		if _flash.has("craft_" + String(rec["id"])):
-			c.draw_rect(r.grow(2.0), Color(0.45, 1.0, 0.55, 0.35), false, 3.0)
-	_draw_bag_weapon_footer(c, pr.position.x + 28.0, pr.position.y + pr.size.y - 30.0, 460.0)
+		_draw_recipe_icon(c, rec, r.position + Vector2(46.0, 48.0), 1.18)
+		_draw_outlined(c, r.position + Vector2(88.0, 34.0), String(rec["name"]), 19, Color(1.0, 0.92, 0.72), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+		c.draw_string(font, Vector2(r.position.x + 88.0, r.position.y + 58.0), String(rec.get("sub", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.70, 0.74, 0.68))
+		var ct := _bag_cost_text(rec["cost"])
+		c.draw_string(font, Vector2(r.position.x + 22.0, r.position.y + 94.0), "材料：" + String(ct[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0, 0.52, 0.42) if bool(ct[1]) else Color(0.80, 0.96, 0.80))
+		var btn := _bag_craft_btn_rect(j)
+		c.draw_style_box(_sb_btn_ok, btn)
+		_draw_outlined(c, Vector2(btn.position.x, btn.position.y + 24.0), "制作", 17, Color(0.18, 0.14, 0.06), HORIZONTAL_ALIGNMENT_CENTER, btn.size.x, 3)
+		if _flash.has("craft_" + rid):
+			c.draw_rect(btn.grow(2.0), Color(0.55, 1.0, 0.62, 0.6 * clampf(float(_flash["craft_" + rid]) / 0.24, 0.0, 1.0)), false, 3.0)
 
 
-# v0.73 背包「穿戴装备」页：左侧粗麻短裤 / 粗麻背心（制作 → 穿上 ↔ 脱下），右侧说明
-func _draw_bag_gear(c: Control, pr: Rect2) -> void:
-	# v0.77：8 个装备格子（从 2D 版《废土孤影》人物装备栏搬来）
-	# 左列 头盔 / 护甲 / 鞋子 / 裤子；右列 主武器 / 副武器 / 背包 / 挂饰
-	var snap: Dictionary = player.equip_snapshot() if player != null else {}
-	for sl in Player3D.EQUIP_SLOTS:
-		var slot := String(sl)
-		var r := _bag_equip_slot_rect(slot)
-		var id := String(snap.get(slot, ""))
-		var nm := String(Player3D.EQUIP_NAMES[slot])
-		var gid := ""
-		if slot == "armor":
-			gid = "hemp_vest"
-		elif slot == "pants":
-			gid = "hemp_shorts"
-		var filled := id != ""
-		c.draw_style_box(_sb_card, r)
-		if filled and gid != "" and player != null and player.is_gear_on(gid):
-			c.draw_rect(r.grow(-1.0), Color(0.96, 0.76, 0.34, 0.55), false, 2.0)
-		elif filled:
-			c.draw_rect(r.grow(-1.0), Color(0.72, 0.66, 0.46, 0.45), false, 2.0)
-		var ic := r.position + Vector2(26.0, 35.0)
-		if gid == "hemp_vest":
-			var owned_v: bool = player != null and bool(player.gear_owned.get("hemp_vest", false))
-			var col_v := Color(0.64, 0.54, 0.37) if (owned_v and filled) else Color(0.40, 0.36, 0.30)
-			c.draw_rect(Rect2(ic.x - 11.0, ic.y - 13.0, 22.0, 26.0), col_v)
-			c.draw_rect(Rect2(ic.x - 5.0, ic.y - 13.0, 10.0, 8.0), Color(0.12, 0.13, 0.12))
-			c.draw_rect(Rect2(ic.x - 16.0, ic.y - 2.0, 5.0, 9.0), col_v)
-			c.draw_rect(Rect2(ic.x + 11.0, ic.y - 2.0, 5.0, 9.0), col_v)
-			c.draw_rect(Rect2(ic.x - 11.0, ic.y + 3.0, 22.0, 4.0), Color(0.48, 0.38, 0.22))
-			for li in 3:
-				c.draw_line(Vector2(ic.x - 12.0, ic.y - 2.0 + li * 5.0), Vector2(ic.x + 12.0, ic.y - 2.0 + li * 5.0), Color(0.28, 0.22, 0.13, 0.8), 1.4)
-		elif gid == "hemp_shorts":
-			var owned_s: bool = player != null and bool(player.gear_owned.get("hemp_shorts", false))
-			var col_s := Color(0.59, 0.495, 0.33) if (owned_s and filled) else Color(0.40, 0.36, 0.30)
-			c.draw_rect(Rect2(ic.x - 12.0, ic.y - 8.0, 24.0, 18.0), col_s)
-			c.draw_rect(Rect2(ic.x - 12.0, ic.y - 12.0, 24.0, 5.0), Color(0.50, 0.40, 0.24))
-			for li in 3:
-				c.draw_line(Vector2(ic.x - 12.0, ic.y - 2.0 + li * 5.0), Vector2(ic.x + 12.0, ic.y - 2.0 + li * 5.0), Color(0.28, 0.22, 0.13, 0.8), 1.4)
-		elif slot == "weapon_main" or slot == "weapon_sub":
-			if id != "":
-				_draw_weapon_icon(c, id, ic, 0.72, Color(0.90, 0.88, 0.78))
-			else:
-				_draw_empty_slot_box(c, ic)
-		else:
-			if filled:
-				_draw_empty_slot_box(c, ic, Color(0.62, 0.58, 0.44, 0.85))
-			else:
-				_draw_empty_slot_box(c, ic)
-		# 槽名
-		c.draw_string(font, r.position + Vector2(44.0, 18.0), nm + "槽", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.74, 0.68, 0.50))
-		if gid != "":
-			var def: Dictionary = Player3D.GEAR_DEFS[gid]
-			var owned: bool = player != null and bool(player.gear_owned.get(gid, false))
-			var worn: bool = player != null and player.is_gear_on(gid)
-			var st := "未拥有"
-			var stc := Color(0.80, 0.64, 0.54)
-			if worn:
-				st = "已穿戴"
-				stc = Color(0.99, 0.86, 0.46)
-			elif owned:
-				st = "已拥有 · 未穿"
-				stc = Color(0.74, 0.92, 0.70)
-			_draw_outlined(c, r.position + Vector2(44.0, 42.0), String(def["name"]), 15, Color(0.98, 0.94, 0.84) if worn else Color(0.82, 0.80, 0.74), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-			c.draw_string(font, r.position + Vector2(44.0, 60.0), st, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, stc)
-			var gi: int = Player3D.GEAR_ORDER.find(gid)
-			var cost: Dictionary = def["cost"]
-			var br := _bag_gear_btn_rect(gi)
-			var label := ""
-			var ok := false
-			if not owned:
-				label = "制作 布×%d" % int(cost.get("cloth", 0))
-				ok = player != null and player.gear_can_craft(gid)
-			elif worn:
-				label = "脱下"
-				ok = true
-			else:
-				label = "穿上"
-				ok = true
-			c.draw_style_box(_sb_btn_ok if ok else _sb_btn_dim, br)
-			_draw_outlined(c, Vector2(br.position.x, br.position.y + 21.0), label, 15, Color(0.88, 1.0, 0.90) if ok else Color(0.58, 0.58, 0.56), HORIZONTAL_ALIGNMENT_CENTER, br.size.x, 4)
-			if _flash.has("gear_" + gid):
-				c.draw_rect(r.grow(2.0), Color(0.45, 1.0, 0.55, 0.35), false, 3.0)
-		elif slot == "weapon_main" or slot == "weapon_sub":
-			var wname := String(WEP_NAMES.get(id, id)) if id != "" else "未装备"
-			var cur: bool = player != null and ((slot == "weapon_main" and player.wep_slot == 0) or (slot == "weapon_sub" and player.wep_slot == 1))
-			_draw_outlined(c, r.position + Vector2(44.0, 42.0), wname, 15, Color(0.96, 0.94, 0.86), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-			c.draw_string(font, r.position + Vector2(44.0, 60.0), "当前手持" if cur else "待机备用", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.99, 0.86, 0.46) if cur else Color(0.74, 0.78, 0.70))
-		else:
-			c.draw_string(font, r.position + Vector2(44.0, 42.0), "未装备", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.68, 0.68, 0.62))
-			c.draw_string(font, r.position + Vector2(44.0, 60.0), "预留槽位", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.54, 0.54, 0.48))
-	# 底部：8 槽穿戴汇总
-	var cur_txt := "当前装备：%s" % _equip_summary_line(snap)
-	_draw_outlined(c, Vector2(pr.position.x + 30.0, pr.position.y + pr.size.y - 44.0), cur_txt, 14, Color(0.92, 0.90, 0.78), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-	# 右侧说明
-	var nx := pr.position.x + 448.0
-	var ny := pr.position.y + 108.0
-	var lines := [
-		["装备格子 · 8 槽（2D 版人物装备栏口径）", Color(1.0, 0.90, 0.64), 19],
-		["左列：头盔 / 护甲 / 鞋子 / 裤子", Color(0.86, 0.90, 0.84), 15],
-		["右列：主武器 / 副武器 / 背包 / 挂饰", Color(0.86, 0.90, 0.84), 15],
-		["", Color(0.86, 0.90, 0.84), 8],
-		["· 粗麻背心 → 穿在「护甲」槽（布料×4）", Color(0.86, 0.90, 0.84), 15],
-		["· 粗麻短裤 → 穿在「裤子」槽（布料×3）", Color(0.86, 0.90, 0.84), 15],
-		["· 主 / 副武器槽跟底部两格同步（背包「主副武器」页换）", Color(0.86, 0.90, 0.84), 15],
-		["· 头盔 / 鞋子 / 背包 / 挂饰 槽位已预留，后续装备直接填", Color(0.86, 0.90, 0.84), 15],
-		["", Color(0.86, 0.90, 0.84), 8],
-		["穿脱时按 GEAR_MODS 自动写人物属性词条 attr_flat / attr_pct", Color(0.78, 0.86, 0.78), 14],
-	]
-	for li in lines.size():
-		var ln: Array = lines[li]
-		if String(ln[0]) == "":
-			ny += float(ln[2])
-			continue
-		_draw_outlined(c, Vector2(nx, ny), String(ln[0]), int(ln[2]), ln[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-		ny += float(ln[2]) + 13.0
-
-
-func _draw_empty_slot_box(c: Control, p: Vector2, col: Color = Color(0.45, 0.45, 0.40, 0.8)) -> void:
-	c.draw_rect(Rect2(p.x - 11.0, p.y - 12.0, 22.0, 24.0), Color(0.15, 0.16, 0.15, 0.95), true)
-	c.draw_rect(Rect2(p.x - 11.0, p.y - 12.0, 22.0, 24.0), col, false, 1.5)
-	c.draw_line(Vector2(p.x - 5.0, p.y), Vector2(p.x + 5.0, p.y), col, 1.4)
-	c.draw_line(Vector2(p.x, p.y - 5.0), Vector2(p.x, p.y + 5.0), col, 1.4)
-
-
-func _equip_summary_line(snap: Dictionary) -> String:
-	if player == null:
-		return ""
-	var parts := PackedStringArray()
-	for sl in ["helmet", "armor", "pants", "shoes", "bag", "accessory", "weapon_main", "weapon_sub"]:
-		var id := String(snap.get(sl, ""))
-		var nm: String = player.equip_item_name(sl) if id != "" else "空"
-		parts.append("%s %s" % [String(Player3D.EQUIP_NAMES[sl]), nm])
-	return " · ".join(parts)
-
-
-# v0.67 背包「主副武器」页：左侧 10 把武器逐行 [主][副]，右侧操作说明
-func _draw_bag_weapons(c: Control, pr: Rect2) -> void:
-	var slots: Array = ["machete", "rifle"]
+func _draw_bag_wep_popup(c: Control) -> void:
+	var pp := _bag_wep_popup_rect()
+	c.draw_rect(pp, Color(0.040, 0.048, 0.045, 0.985))
+	c.draw_rect(pp, Color(0.96, 0.80, 0.40, 0.85), false, 2.0)
+	var title := "主副武器 · 点「主」或「副」装到对应槽位"
+	if bag_wep_slot == 0:
+		title = "主武器 · 选一把武器装到「主武器」槽"
+	elif bag_wep_slot == 1:
+		title = "副武器 · 选一把武器装到「副武器」槽"
+	_draw_outlined(c, pp.position + Vector2(20.0, 36.0), title, 18, Color(1.0, 0.92, 0.68), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	var br := _bag_wep_close_rect()
+	c.draw_style_box(_sb_card, br)
+	_draw_outlined(c, Vector2(br.position.x, br.position.y + 24.0), "返回", 16, Color(1.0, 0.88, 0.64), HORIZONTAL_ALIGNMENT_CENTER, br.size.x, 3)
+	var slots := ["machete", "rifle"]
 	var cur_slot := 0
 	if player != null:
 		slots = player.wep_slots
@@ -1802,8 +1898,8 @@ func _draw_bag_weapons(c: Control, pr: Rect2) -> void:
 		c.draw_style_box(_sb_card, r)
 		if in_main or in_sub:
 			c.draw_rect(r.grow(-1.0), Color(0.96, 0.76, 0.34, 0.55 if ((in_main and cur_slot == 0) or (in_sub and cur_slot == 1)) else 0.28), false, 2.0)
-		_draw_weapon_icon(c, k, r.position + Vector2(22.0, 16.0), 0.56, Color(0.90, 0.88, 0.80) if not broken else Color(0.46, 0.44, 0.42))
-		_draw_outlined(c, r.position + Vector2(46.0, 22.0), String(WEP_NAMES.get(k, k)), 16, Color(0.98, 0.94, 0.84) if not broken else Color(0.78, 0.50, 0.44), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+		_draw_weapon_icon(c, k, r.position + Vector2(26.0, 22.0), 0.60, Color(0.90, 0.88, 0.80) if not broken else Color(0.46, 0.44, 0.42))
+		_draw_outlined(c, r.position + Vector2(64.0, 30.0), String(WEP_NAMES.get(k, k)), 18, Color(0.98, 0.94, 0.84) if not broken else Color(0.78, 0.50, 0.44), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
 		var st := ""
 		var stc := Color(0.78, 0.84, 0.74)
 		if mm != null and Humanoid.is_gun_kind(k):
@@ -1812,42 +1908,23 @@ func _draw_bag_weapons(c: Control, pr: Rect2) -> void:
 		elif player != null and Player3D.MELEE_DEFS.has(k):
 			st = "损坏" if broken else "耐久 %d/%d" % [int(round(player.weapon_cur_dur(k))), int(round(player.weapon_max_dur(k)))]
 			stc = Color(1.0, 0.48, 0.38) if broken else Color(0.72, 0.94, 0.68)
-		c.draw_string(font, r.position + Vector2(132.0, 22.0), st, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, stc)
+		c.draw_string(font, r.position + Vector2(64.0, 58.0), st, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, stc)
 		for si in 2:
-			var br := _bag_wep_btn_rect(i, si)
+			var b := _bag_wep_btn_rect(i, si)
 			var on: bool = (String(slots[si]) == k)
-			c.draw_style_box(_sb_btn_ok if on else _sb_btn_dim, br)
-			_draw_outlined(c, Vector2(br.position.x, br.position.y + 20.0), "主" if si == 0 else "副", 15, Color(0.18, 0.14, 0.06) if on else Color(0.86, 0.84, 0.78), HORIZONTAL_ALIGNMENT_CENTER, br.size.x, 3)
+			c.draw_style_box(_sb_btn_ok if on else _sb_btn_dim, b)
+			_draw_outlined(c, Vector2(b.position.x, b.position.y + 21.0), "主" if si == 0 else "副", 15, Color(0.18, 0.14, 0.06) if on else Color(0.86, 0.84, 0.78), HORIZONTAL_ALIGNMENT_CENTER, b.size.x, 3)
 			if _flash.has("wep_%s_%d" % [k, si]):
-				c.draw_rect(br.grow(2.0), Color(0.45, 1.0, 0.55, 0.40), false, 3.0)
-	# 右侧说明
-	var nx := pr.position.x + 448.0
-	var ny := pr.position.y + 108.0
-	var lines := [
-		["主 / 副武器 · 切换玩法", Color(1.0, 0.90, 0.64), 19],
-		["· 底部 HUD 只有两格：主武器 / 副武器", Color(0.86, 0.90, 0.84), 15],
-		["· 点其中一格（或按 1 / 2）就掏出那一格", Color(0.86, 0.90, 0.84), 15],
-		["· 按 Q 或点两格旁的「换」交换主副位置", Color(0.86, 0.90, 0.84), 15],
-		["· 在左边点「主」「副」即可把任意武器装上", Color(0.86, 0.90, 0.84), 15],
-		["", Color(0.86, 0.90, 0.84), 10],
-		["采集不用装备：和攻击共用一个键", Color(1.0, 0.90, 0.64), 19],
-		["· 拿着近战/工具靠近树 → 攻击键自动变「砍伐」", Color(0.80, 0.96, 0.84), 15],
-		["  并换成石斧图标 + 耐久条，走开自动换回", Color(0.80, 0.96, 0.84), 15],
-		["· 靠近矿 → 石镐「挖矿」；麻丛 → 徒手「采麻」", Color(0.80, 0.96, 0.84), 15],
-		["· 手里已拿着合适工具就沿用（如工兵铲 → 挖掘）", Color(0.80, 0.96, 0.84), 15],
-		["· 拿着枪时攻击键仍是开火，切回近战再去采", Color(0.80, 0.96, 0.84), 15],
-	]
-	for li in lines.size():
-		var ln: Array = lines[li]
-		if String(ln[0]) == "":
-			ny += 10.0
-			continue
-		_draw_outlined(c, Vector2(nx, ny), String(ln[0]), int(ln[2]), ln[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-		ny += float(ln[2]) + 13.0
-	var cur := ""
-	if player != null and mm != null:
-		cur = "当前手持：%s   主 %s · 副 %s" % [String(WEP_NAMES.get(mm.weapon_kind, mm.weapon_kind)), String(WEP_NAMES.get(String(slots[0]), String(slots[0]))), String(WEP_NAMES.get(String(slots[1]), String(slots[1])))]
-	c.draw_string(font, Vector2(pr.position.x + 30.0, pr.position.y + pr.size.y - 20.0), cur, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.96, 0.86, 0.62))
+				c.draw_rect(b.grow(2.0), Color(0.45, 1.0, 0.55, 0.40), false, 3.0)
+	c.draw_string(font, Vector2(pp.position.x + 22.0, pp.position.y + pp.size.y - 14.0), "主 / 副武器的区分是固定的：主武器出力、副武器备换（HUD 底部两格，按 1 / 2 或点格切换）", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.62, 0.66, 0.60))
+
+
+func _draw_empty_slot_box(c: Control, p: Vector2, col: Color = Color(0.45, 0.45, 0.40, 0.8)) -> void:
+	var r := Rect2(p.x - 18.0, p.y - 18.0, 36.0, 36.0)
+	c.draw_rect(r, Color(col.r, col.g, col.b, 0.08))
+	var s := 9.0
+	c.draw_line(p + Vector2(-s, 0.0), p + Vector2(s, 0.0), col, 2.0, true)
+	c.draw_line(p + Vector2(0.0, -s), p + Vector2(0.0, s), col, 2.0, true)
 
 
 # ———————————————— 建造系统绘制（v0.56） ————————————————

@@ -1398,6 +1398,7 @@ func bag_entries() -> Array:
 			"cat": String(def.get("cat", "material")),
 			"q": int(def.get("q", 0)),
 			"count": n,
+			"desc": String(def.get("desc", "")),
 			"usable": id == "bandage" or id == "food",
 			"equip": GEAR_DEFS.has(id),
 			"equipped": GEAR_DEFS.has(id) and is_gear_on(String(id)),
