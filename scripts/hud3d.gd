@@ -1542,10 +1542,9 @@ func _draw_build_buttons(c: Control) -> void:
 	# v0.78 靠近工作台时的交互圆钮（「装」「建」「修」+ 设施名，点开制作面板）
 	if station_prompt != "" and not station_open:
 		var sp := _station_btn_c()
-		var sk := "gear"
-		if _near_station_kind != "":
-			sk = _near_station_kind
-		c.draw_circle(sp, 33.0, Color(0.16, 0.22, 0.34, 0.88) if sk == "gear" else (Color(0.28, 0.22, 0.12, 0.88) if sk == "bench" else Color(0.20, 0.24, 0.22, 0.88)))
+		var sk: String = _near_station_kind if _near_station_kind != "" else "gear"
+		var btn_cols := {"gear": Color(0.16, 0.22, 0.34, 0.88), "ammo": Color(0.30, 0.24, 0.12, 0.88), "medic": Color(0.14, 0.28, 0.20, 0.88), "repair": Color(0.24, 0.24, 0.26, 0.88)}
+		c.draw_circle(sp, 33.0, btn_cols.get(sk, Color(0.20, 0.24, 0.22, 0.88)))
 		c.draw_arc(sp, 33.0, 0.0, TAU, 40, Color(0.62, 0.86, 1.0, 0.9), 2.5, true)
 		_draw_outlined(c, Vector2(sp.x - 32.0, sp.y + 8.0), station_prompt, 18, Color(0.92, 0.96, 1.0), HORIZONTAL_ALIGNMENT_CENTER, 64.0, 4)
 		_draw_outlined(c, Vector2(sp.x + 22.0, sp.y - 20.0), "E", 12, Color(0.90, 0.96, 1.0), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)

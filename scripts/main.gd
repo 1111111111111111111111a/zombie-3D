@@ -6331,9 +6331,10 @@ func _setup_stations() -> void:
 	if not _stations.is_empty():
 		return
 	var spots := {
-		"gear": Vector3(1.8, 0.0, -0.4),
-		"bench": Vector3(4.2, 0.0, -0.4),
-		"repair": Vector3(6.6, 0.0, -0.4),
+		"gear": Vector3(1.4, 0.0, -0.4),
+		"ammo": Vector3(3.8, 0.0, -0.4),
+		"medic": Vector3(6.2, 0.0, -0.4),
+		"repair": Vector3(8.6, 0.0, -0.4),
 	}
 	for k in StationData.ORDER:
 		var st: Node3D = StationScript.new()
@@ -6354,6 +6355,7 @@ func _update_stations(delta: float) -> void:
 		if not is_instance_valid(st):
 			continue
 		_tick_station(st, delta)
+		st.set_working(not st.queue.is_empty())
 	var best = null
 	var best_d := 2.9
 	for st in _stations:
@@ -6524,12 +6526,12 @@ func _station_upgrade(kind: String) -> void:
 		hud.show_toast("%s 升到 Lv.%d" % [String(StationData.INFO[kind]["name"]), int(st.level)])
 
 
-# —————————————————— v0.78 工作台制作无头测试（--station） ——————————————————
+# —————————————————— v0.79 工作台制作无头测试（--station，按类型分台 + 制作动画开关） ——————————————————
 func _run_station_test() -> void:
 	_setup_stations()
 	for i in 8:
 		await get_tree().physics_frame
-	if hud == null or player == null or _stations.size() != 3:
+	if hud == null or player == null or _stations.size() != 4:
 		print("STATION_RESULT fail=1 items=no_setup")
 		get_tree().quit(1)
 		return
@@ -6539,8 +6541,8 @@ func _run_station_test() -> void:
 		results.append("%s:%s" % [name_s, "OK" if ok else "FAIL"])
 		cnts["pass"] = int(cnts["pass"]) + (1 if ok else 0)
 		cnts["fail"] = int(cnts["fail"]) + (0 if ok else 1)
-	# 让队列手动推进，测试里直接用 _tick_station 精确走时间
-	player.global_position = Vector3(1.8, 0.0, 0.9)
+	# 让队列手动推进：测试里直接 _tick_station 精确走时间
+	player.global_position = Vector3(1.4, 0.0, 0.9)
 	for st in _stations:
 		st.queue.clear()
 		st.level = 1
@@ -6551,46 +6553,54 @@ func _run_station_test() -> void:
 	player.inv["bandage"] = 0
 	player.inv_changed.emit(player.inv)
 	var gear = _stations_by_kind["gear"]
-	var bench = _stations_by_kind["bench"]
+	var ammo = _stations_by_kind["ammo"]
+	var medic = _stations_by_kind["medic"]
 	var repair = _stations_by_kind["repair"]
-	# 1) 三个设施齐全 + 配方表
-	check.call("stations_3", _stations_by_kind.has("gear") and _stations_by_kind.has("bench") and _stations_by_kind.has("repair"))
-	check.call("recipes_counts", StationData.recipes_of("gear").size() == 6 and StationData.recipes_of("bench").size() == 6 and StationData.recipes_of("repair").size() == 2)
-	# 2) Lv.1 锁着 req=2 的柴刀
+	# 1) 四台设施齐全 + 配方表 + 类型严格分离（每台只做自己那一类）
+	check.call("stations_4", _stations_by_kind.has("gear") and _stations_by_kind.has("ammo") and _stations_by_kind.has("medic") and _stations_by_kind.has("repair"))
+	check.call("recipes_counts", StationData.recipes_of("gear").size() == 6 and StationData.recipes_of("ammo").size() == 5 and StationData.recipes_of("medic").size() == 2 and StationData.recipes_of("repair").size() == 2)
+	var split_ok := true
+	for kk in StationData.ORDER:
+		for rec in StationData.recipes_of(String(kk)):
+			if StationData.recipe_class(rec) != String(kk):
+				split_ok = false
+	check.call("type_split", split_ok)
+	check.call("no_weapon_in_non_gear", StationData.recipe_class(StationData.recipes_of("ammo")[0]) == "ammo" and StationData.recipe_class(StationData.recipes_of("medic")[0]) == "medic")
+	# 2) Lv.1 锁着 req=2 的柴刀（装备台第 6 条）
 	var parts0 := int(player.inv["parts"])
 	_station_craft("gear", 5, 1)
 	check.call("lv1_locked", gear.queue.is_empty() and int(player.inv["parts"]) == parts0 and gear.level == 1)
-	# 3) 排单当场扣料 + 份数
+	# 3) 排单当场扣料 + 份数（医疗台：绷带 布×2 ×3 份）
 	player.inv["cloth"] = 10
 	var cloth0 := int(player.inv["cloth"])
-	_station_craft("bench", 0, 3)   # 绷带 布×2 ×3份
-	check.call("enqueue_deduct_k3", bench.queue.size() == 1 and int(bench.queue[0]["k"]) == 3 and int(player.inv["cloth"]) == cloth0 - 6 and absf(float(bench.queue[0]["total"]) - 1.0) < 0.001)
+	_station_craft("medic", 0, 3)
+	check.call("enqueue_deduct_k3", medic.queue.size() == 1 and int(medic.queue[0]["k"]) == 3 and int(player.inv["cloth"]) == cloth0 - 6 and absf(float(medic.queue[0]["total"]) - 1.0) < 0.001)
 	# 4) 走时间：做完 1 份 → 出 1 卷；没到时间不提前出
-	_tick_station(bench, 0.5)
-	check.call("mid_no_output", int(player.inv["bandage"]) == 0 and int(bench.queue[0]["d"]) == 0)
-	_tick_station(bench, 0.5)
-	check.call("unit1_done", int(player.inv["bandage"]) == 1 and int(bench.queue[0]["d"]) == 1 and bench.queue.size() == 1)
-	_tick_station(bench, 2.0)
-	check.call("order_done_k3", int(player.inv["bandage"]) == 3 and bench.queue.is_empty())
-	# 5) 队列上限 6 单：第 7 单被拒
+	_tick_station(medic, 0.5)
+	check.call("mid_no_output", int(player.inv["bandage"]) == 0 and int(medic.queue[0]["d"]) == 0)
+	_tick_station(medic, 0.5)
+	check.call("unit1_done", int(player.inv["bandage"]) == 1 and int(medic.queue[0]["d"]) == 1 and medic.queue.size() == 1)
+	_tick_station(medic, 2.0)
+	check.call("order_done_k3", int(player.inv["bandage"]) == 3 and medic.queue.is_empty())
+	# 5) 队列上限 6 单：第 7 单被拒（弹药台：步枪弹 零件×3）
 	for i in 6:
-		_station_craft("bench", 1, 1)   # 猎枪弹 零件×3
+		_station_craft("ammo", 1, 1)
 	var parts_try := int(player.inv["parts"])
-	_station_craft("bench", 1, 1)
-	check.call("queue_max_6", bench.queue.size() == 6 and int(player.inv["parts"]) == parts_try)
+	_station_craft("ammo", 1, 1)
+	check.call("queue_max_6", ammo.queue.size() == 6 and int(player.inv["parts"]) == parts_try)
 	# 6) 取消退料：退还未完成的份数
-	bench.queue.clear()
+	ammo.queue.clear()
 	player.inv["parts"] = 20
-	_station_craft("bench", 2, 2)   # 步枪弹 零件×3 ×2份
-	_tick_station(bench, 1.5)        # 做完 1 份
+	_station_craft("ammo", 1, 2)
+	_tick_station(ammo, 1.5)
 	var parts_mid := int(player.inv["parts"])
-	_station_cancel("bench", 0)
-	check.call("cancel_refund", int(player.inv["parts"]) == parts_mid + 3 and bench.queue.is_empty())
-	# 7) 升级 Lv.2：扣料 + 满级拒绝
+	_station_cancel("ammo", 0)
+	check.call("cancel_refund", int(player.inv["parts"]) == parts_mid + 3 and ammo.queue.is_empty())
+	# 7) 升级 Lv.2：扣料 + 满级拒绝（装备台：零件6 + 木6）
 	gear.level = 1
 	var wood_b := int(player.inv["wood"])
 	_station_upgrade("gear")
-	check.call("upgrade_lv2", gear.level == 2 and int(player.inv["wood"]) == wood_b - 6)
+	check.call("upgrade_lv2", gear.level == 2 and int(player.inv["wood"]) == wood_b - 6 and int(player.inv["parts"]) == parts_mid + 3 - 6)
 	_station_upgrade("gear")
 	check.call("upgrade_capped", gear.level == 2)
 	# 8) Lv.2 解锁柴刀 + 提速 25%
@@ -6604,29 +6614,68 @@ func _run_station_test() -> void:
 	_station_craft("gear", 0, 1)
 	_tick_station(gear, 2.0)
 	check.call("tool_deliver", absf(float(player.weapon_dur["stone_axe"]) - player.weapon_max_dur("stone_axe")) < 0.01 and not bool(player.weapon_broken.get("stone_axe", false)))
-	# 10) 弹药出货进备弹
+	# 10) 弹药出货进备弹（弹药台：猎枪弹 ×4）
 	player.model.reserve_ammo["shotgun"] = 0
-	_station_craft("bench", 1, 1)
-	_tick_station(bench, 2.0)
+	_station_craft("ammo", 0, 1)
+	_tick_station(ammo, 2.0)
 	check.call("ammo_deliver", int(player.model.reserve_ammo.get("shotgun", 0)) == 4)
-	# 11) 保养当前近战
+	# 10b) 弹药台 Lv.2 解锁高装药步枪弹（req=2），Lv.1 时排不进去
+	player.inv["parts"] = 20
+	player.inv["stone"] = 20
+	player.model.reserve_ammo["rifle"] = 0
+	_station_craft("ammo", 4, 1)
+	var lv1_ammo_locked: bool = ammo.queue.is_empty()
+	ammo.level = 2
+	_station_craft("ammo", 4, 1)
+	_tick_station(ammo, 3.0)
+	check.call("ammo_lv2_unlock", lv1_ammo_locked and int(player.model.reserve_ammo.get("rifle", 0)) == 30)
+	# 11) 保养当前近战（修理台）
+	player.inv["parts"] = 20
 	player.model.equip_weapon("machete")
 	player.weapon_dur["machete"] = 12.0
 	player.weapon_broken["machete"] = false
 	_station_craft("repair", 0, 1)
 	_tick_station(repair, 2.0)
 	check.call("repair_current", absf(float(player.weapon_dur["machete"]) - player.weapon_max_dur("machete")) < 0.01)
-	# 12) Lv.2 大修全部近战
-	player.inv["parts"] = 20
+	# 12) Lv.2 大修全部近战 + 医疗台 Lv.2 精制绷带 ×2
 	player.inv["stone"] = 20
+	player.inv["cloth"] = 10
+	player.inv["parts"] = 20
 	repair.level = 2
 	player.weapon_dur["crowbar"] = 5.0
 	player.weapon_dur["shovel"] = 3.0
 	player.weapon_broken["shovel"] = true
 	_station_craft("repair", 1, 1)
 	_tick_station(repair, 3.0)
+	medic.level = 2
+	var band0 := int(player.inv["bandage"])
+	_station_craft("medic", 1, 1)
+	_tick_station(medic, 3.0)
 	check.call("repair_all", absf(float(player.weapon_dur["crowbar"]) - player.weapon_max_dur("crowbar")) < 0.01 and absf(float(player.weapon_dur["shovel"]) - player.weapon_max_dur("shovel")) < 0.01 and not bool(player.weapon_broken.get("shovel", false)))
-	# 13) HUD：靠近提示 + 圆钮点开面板 + 点配方行 / 步进 / 制作按钮走 st_craft
+	check.call("medic_lv2_bandage2", int(player.inv["bandage"]) == band0 + 2)
+	# 13) 制作中动画开关：排单 → working=true / 队列空 → working=false；动画节点真实转动
+	gear.level = 1
+	gear.queue.clear()
+	_ud_tick_work(0.016)
+	check.call("idle_not_working", not gear.working and not ammo.working)
+	_station_craft("gear", 0, 1)
+	_update_stations(0.016)
+	var h_rot0: float = (gear._anim["hammer"] as Node3D).rotation.x
+	gear._process(0.12)
+	var h_rot1: float = (gear._anim["hammer"] as Node3D).rotation.x
+	_station_craft("ammo", 0, 1)
+	_update_stations(0.016)
+	var l_rot0: float = (ammo._anim["lever"] as Node3D).rotation.x
+	ammo._process(0.3)
+	var l_rot1: float = (ammo._anim["lever"] as Node3D).rotation.x
+	check.call("working_flag_and_anim", gear.working and ammo.working and absf(h_rot1 - h_rot0) > 0.02 and absf(l_rot1 - l_rot0) > 0.02 and gear._sparks != null and gear._sparks.emitting and ammo._sparks == null)
+	gear.queue.clear()
+	ammo.queue.clear()
+	_update_stations(0.016)
+	check.call("working_off_when_queue_empty", not gear.working and not ammo.working and not gear._sparks.emitting)
+	# 14) HUD：靠近提示 + 圆钮点开面板 + 点配方行 / 步进 / 制作按钮走 st_craft / 升级
+	player.global_position = Vector3(1.4, 0.0, 0.9)
+	gear.queue.clear()
 	_update_stations(0.016)
 	await get_tree().physics_frame
 	check.call("hud_near_prompt", hud.station_prompt == "装备台" and _near_station == gear)
@@ -6643,7 +6692,6 @@ func _run_station_test() -> void:
 	hud._touch_down(92, hud._st_plus_rect().get_center())
 	hud._touch_up(92)
 	var qty_ok: bool = hud.station_qty == 3
-	gear.queue.clear()
 	hud._touch_down(93, hud._st_craft_rect().get_center())
 	hud._touch_up(93)
 	check.call("hud_qty_craft", qty_ok and gear.queue.size() == 1 and int(gear.queue[0]["k"]) == 3)
@@ -6654,8 +6702,8 @@ func _run_station_test() -> void:
 	hud._touch_down(95, hud._st_close_rect().get_center())
 	hud._touch_up(95)
 	check.call("hud_close", not hud.station_open)
-	# 14) 面板打开时锁角色操作
-	hud.open_station("bench")
+	# 15) 面板打开时锁角色操作
+	hud.open_station("medic")
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	_update_survival(0.016)
@@ -6665,13 +6713,20 @@ func _run_station_test() -> void:
 	get_tree().quit(0 if int(cnts["fail"]) == 0 else 1)
 
 
-# —————————————————— v0.78 工作台制作 俯视角 HUD 演示（--stationdemo，约 11.5s） ——————————————————
+func _ud_tick_work(dt: float) -> void:
+	for st in _stations:
+		if is_instance_valid(st):
+			st.set_working(not st.queue.is_empty())
+			st._process(dt)
+
+
+# —————————————————— v0.79 工作台制作 俯视角 HUD 演示（--stationdemo，约 17.5s） ——————————————————
 func _setup_stationdemo() -> void:
 	player.demo_control = false
 	player.demo_move = Vector3.ZERO
 	player.demo_run = false
 	player.demo_crouch = false
-	player.global_position = Vector3(1.8, 0.0, 1.9)
+	player.global_position = Vector3(1.4, 0.0, 1.9)
 	player.velocity = Vector3.ZERO
 	player.reset_motion()
 	player.yaw = 0.0
@@ -6693,7 +6748,7 @@ func _setup_stationdemo() -> void:
 	player.weapon_broken["crowbar"] = false
 	player.model.reserve_ammo["rifle"] = 0
 	for r in get_tree().get_nodes_in_group("resources"):
-		if is_instance_valid(r) and (r as Node3D).global_position.distance_to(Vector3(2.0, 0.0, 0.0)) < 14.0:
+		if is_instance_valid(r) and (r as Node3D).global_position.distance_to(Vector3(4.0, 0.0, 0.0)) < 16.0:
 			r.queue_free()
 	for z in get_tree().get_nodes_in_group("zombies"):
 		if is_instance_valid(z):
@@ -6703,6 +6758,7 @@ func _setup_stationdemo() -> void:
 		var st = _stations_by_kind[k]
 		st.queue.clear()
 		st.level = 1
+		st.set_working(false)
 	if hud != null:
 		hud.touch_ui = true
 		hud.visible = true
@@ -6711,7 +6767,7 @@ func _setup_stationdemo() -> void:
 		hud.attr_open = false
 		hud.station_open = false
 		hud.station_prompt = ""
-		hud.show_toast("v0.78 工作台制作：营地摆了 装备台 / 建材台 / 修理台 三台（《明日之后》口径）")
+		hud.show_toast("v0.79 工作台按类型分台：装备台(武器·工具) / 弹药台 / 医疗台 / 修理台，制作时台上有动作")
 	_cam_pos = player.global_position + CAM_OFFSET
 	_stn_t = 0.0
 	_stn_step = 0
@@ -6721,84 +6777,103 @@ func _setup_stationdemo() -> void:
 func _run_stationdemo(delta: float) -> void:
 	_stn_t += delta
 	var gear = _stations_by_kind.get("gear", null)
-	var bench = _stations_by_kind.get("bench", null)
+	var ammo = _stations_by_kind.get("ammo", null)
+	var medic = _stations_by_kind.get("medic", null)
 	match _stn_step:
 		0:
-			if _stn_t >= 0.8:
+			if _stn_t >= 0.9:
 				_stn_step = 1
 				_stn_t = 0.0
 				_ud_tap(hud._station_btn_c(), 601)
-				hud.show_toast("① 靠近装备台弹出圆钮（按 E 也行）→ 点开工作台面板：左配方列表 + 右材料/份数/制作 + 顶部制作队列")
+				hud.show_toast("① 装备制作台只做武器·工具（石斧/石镐/撬棍/工兵铲/火把，Lv.2 柴刀）——不再混造弹药绷带")
 		1:
-			if _stn_t >= 1.8:
+			if _stn_t >= 1.7:
 				_stn_step = 2
 				_stn_t = 0.0
 				_ud_tap(hud._st_row_rect(2).get_center(), 602)
-				hud.show_toast("② 点左侧配方「撬棍」→ 右边显示所需材料（有/需）、单份耗时、已排队数")
+				hud.show_toast("② 选「撬棍」→ 右侧材料（有/需）+ 份数 −/＋ + 制作")
 		2:
 			if _stn_t >= 0.9:
 				_stn_step = 3
 				_stn_t = 0.0
 				_ud_tap(hud._st_plus_rect().get_center(), 603)
 				_ud_tap(hud._st_plus_rect().get_center(), 604)
-				hud.show_toast("③ −/＋ 定份数：一张单 1~10 份（只占 1 个队列格），材料按份数一次算清")
+				hud.show_toast("③ 定 3 份 → 点「制 作」排单：当场扣料，队头按份走时间")
 		3:
 			if _stn_t >= 0.8:
 				_stn_step = 4
 				_stn_t = 0.0
 				_ud_tap(hud._st_craft_rect().get_center(), 605)
-				hud.show_toast("④ 点「制 作」→ 排进队列（最多 6 单），排单当场扣料；队头按份走时间、做完自动进背包")
+				hud.show_toast("④ 已排进制作队列（2.2s/份 × 3 份）：关面板走人，装备台上的铁锤会自己一锤一锤敲")
 		4:
-			if _stn_t >= 1.4:
+			if _stn_t >= 1.5:
 				_stn_step = 5
 				_stn_t = 0.0
 				_ud_tap(hud._st_close_rect().get_center(), 606)
 		5:
-			if _stn_t >= 0.4:
+			if _stn_t >= 0.45:
 				_stn_step = 6
 				_stn_t = 0.0
-				player.global_position = Vector3(4.2, 0.0, 1.5)
+				player.global_position = Vector3(4.8, 0.0, 1.8)
 				player.velocity = Vector3.ZERO
 				player.reset_motion()
-				player.facing = Vector3(0.0, 0.0, -1.0)
+				player.facing = Vector3(-0.55, 0.0, -1.0).normalized()
 		6:
-			if _stn_t >= 0.8:
+			if _stn_t >= 0.9:
 				_stn_step = 7
 				_stn_t = 0.0
 				_ud_tap(hud._station_btn_c(), 607)
-				hud.show_toast("⑤ 走到旁边的建材工作台点圆钮：每台工作台有各自的等级和制作队列（装备台那单还在后台继续做）")
+				hud.show_toast("⑤ 弹药工作台只做弹药（猎枪弹/步枪弹/手枪弹/UZI 弹，Lv.2 高装药步枪弹）——压杆跟着制作上下压")
 		7:
 			if _stn_t >= 1.4:
 				_stn_step = 8
 				_stn_t = 0.0
-				_ud_tap(hud._st_row_rect(2).get_center(), 608)
+				_ud_tap(hud._st_row_rect(1).get_center(), 608)
 				_ud_tap(hud._st_craft_rect().get_center(), 609)
-				hud.show_toast("⑥ 建材台排一单「步枪弹 ×20」：两台工作台队列各自独立走")
+				hud.show_toast("⑥ 排一单「步枪弹 ×20」：各台队列各自独立走")
 		8:
-			if _stn_t >= 1.1:
+			if _stn_t >= 1.2:
 				_stn_step = 9
 				_stn_t = 0.0
-				_ud_tap(hud._st_up_rect().get_center(), 610)
-				hud.show_toast("⑦ 点右上「升级 Lv.2」：扣材料 → 解锁 req=2 配方，整台制作提速 25%")
+				_ud_tap(hud._st_close_rect().get_center(), 610)
 		9:
-			if _stn_t >= 1.0:
+			if _stn_t >= 0.4:
 				_stn_step = 10
 				_stn_t = 0.0
-				_ud_tap(hud._st_row_rect(5).get_center(), 611)
-				hud.show_toast("⑧ Lv.2 解锁「精制绷带 ×2」（材料不够也能看，列表绿点 = 材料够、红点 = 缺料）")
+				player.global_position = Vector3(7.2, 0.0, 1.8)
+				player.velocity = Vector3.ZERO
+				player.reset_motion()
+				player.facing = Vector3(-0.55, 0.0, -1.0).normalized()
 		10:
-			if _stn_t >= 1.0:
+			if _stn_t >= 0.9:
 				_stn_step = 11
 				_stn_t = 0.0
-				_ud_tap(hud._st_craft_rect().get_center(), 612)
-				hud.show_toast("⑨ 再排一单精制绷带：队列里可点任意小格取消并退回剩余份数的材料")
+				_ud_tap(hud._station_btn_c(), 611)
+				hud.show_toast("⑦ 医疗工作台只做绷带（Lv.2 精制绷带 ×2）——制作时绷带卷在滚、搅拌棒在搅药水")
 		11:
-			if _stn_t >= 1.2:
+			if _stn_t >= 1.3:
 				_stn_step = 12
 				_stn_t = 0.0
-				_ud_tap(hud._st_close_rect().get_center(), 613)
-				hud.show_toast("v0.78 工作台制作完成：装备台（撬棍 ×3 做完入包）· 建材台升 Lv.2 并出步枪弹 / 精制绷带")
+				_ud_tap(hud._st_row_rect(1).get_center(), 612)
+				hud.show_toast("⑧ Lv.1 时「精制绷带」显示 Lv.2 解锁；点右上「升级 Lv.2」（布8 木4）→ 解锁并提速 25%")
 		12:
-			if _stn_t >= 1.8 and not _stn_done:
+			if _stn_t >= 1.0:
+				_stn_step = 13
+				_stn_t = 0.0
+				_ud_tap(hud._st_up_rect().get_center(), 613)
+		13:
+			if _stn_t >= 0.9:
+				_stn_step = 14
+				_stn_t = 0.0
+				_ud_tap(hud._st_craft_rect().get_center(), 614)
+				hud.show_toast("⑨ 升级后再点「制 作」：精制绷带 ×2 排进医疗台队列")
+		14:
+			if _stn_t >= 1.8:
+				_stn_step = 15
+				_stn_t = 0.0
+				_ud_tap(hud._st_close_rect().get_center(), 615)
+				hud.show_toast("v0.79 四台工作台：装备台(撬棍×3) · 弹药台(步枪弹×20) · 医疗台 Lv.2(精制绷带×2) 全部做完入包")
+		15:
+			if _stn_t >= 1.5 and not _stn_done:
 				_stn_done = true
-				print("STATION_DEMO_RESULT gear_lv=%d bench_lv=%d gear_q=%d bench_q=%d crowbar_dur=%.0f bandage=%d rifle_ammo=%d wood=%d stone=%d cloth=%d parts=%d" % [int(gear.level), int(bench.level), gear.queue.size(), bench.queue.size(), float(player.weapon_dur.get("crowbar", 0.0)), int(player.inv.get("bandage", 0)), int(player.model.reserve_ammo.get("rifle", 0)), int(player.inv.get("wood", 0)), int(player.inv.get("stone", 0)), int(player.inv.get("cloth", 0)), int(player.inv.get("parts", 0))])
+				print("STATION_DEMO_RESULT gear_lv=%d medic_lv=%d gear_q=%d ammo_q=%d medic_q=%d crowbar_dur=%.0f bandage=%d rifle_ammo=%d wood=%d cloth=%d parts=%d" % [int(gear.level), int(medic.level), gear.queue.size(), ammo.queue.size(), medic.queue.size(), float(player.weapon_dur.get("crowbar", 0.0)), int(player.inv.get("bandage", 0)), int(player.model.reserve_ammo.get("rifle", 0)), int(player.inv.get("wood", 0)), int(player.inv.get("cloth", 0)), int(player.inv.get("parts", 0))])
