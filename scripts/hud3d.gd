@@ -1098,7 +1098,7 @@ func _draw_survival_buttons(c: Control) -> void:
 	_draw_round_btn(c, bag_c, 35.0, "", "", bag_c, bag_open, false, false)
 	_draw_bag_icon(c, bag_c + Vector2(0.0, -9.0))
 	_draw_outlined(c, Vector2(bag_c.x - 40.0, bag_c.y + 28.0), "背包", 14, Color(0.95, 0.92, 0.84), HORIZONTAL_ALIGNMENT_CENTER, 80.0, 4)
-	if player != null and (player.can_craft("bandage") or player.can_craft("shells")) and not bag_open:
+	if player != null and (player.can_craft("bandage") or player.can_craft("ammo_box")) and not bag_open:
 		c.draw_circle(bag_c + Vector2(25.0, -25.0), 6.0, Color(0.42, 1.0, 0.50))
 
 	# v0.76 人物属性按钮（建造 / 绷带 / 背包那一列，点开 8 大类属性总表）
@@ -1234,7 +1234,7 @@ func _draw_bag_panel(c: Control) -> void:
 
 	# 右侧配方页
 	var recipes: Array = Player3D.TOOL_RECIPES if bag_tab == 1 else Player3D.CRAFT_RECIPES
-	var note := "弹药补给与医疗（制作枪械弹不耗耐久）" if bag_tab == 0 else "坏掉的工具点配方重做；磨损未坏的点「保养」回满"
+	var note := "绷带与弹药箱（弹药不分枪型，所有枪械共用）" if bag_tab == 0 else "坏掉的工具点配方重做；磨损未坏的点「保养」回满"
 	c.draw_string(font, Vector2(pr.position.x + 448.0, pr.position.y + 94.0), note, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.84, 0.88, 0.78))
 	for j in recipes.size():
 		var rec: Dictionary = recipes[j]

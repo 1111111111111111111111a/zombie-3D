@@ -123,10 +123,7 @@ const FOOD_HEAL := 25.0
 const ITEM_NAMES := {"bandage": "绷带", "food": "罐头", "cloth": "布料", "parts": "零件", "wood": "木材", "stone": "石头"}
 const CRAFT_RECIPES := [
 	{"id": "bandage", "out_kind": "bandage", "name": "绷带 ×1", "sub": "3.0s 恢复 40 生命", "cost": {"cloth": 2}},
-	{"id": "shells", "out_kind": "", "ammo": {"shotgun": 4}, "name": "猎枪弹 ×4", "sub": "土制猎枪备弹", "cost": {"parts": 3}},
-	{"id": "rifle_ammo", "out_kind": "", "ammo": {"rifle": 20}, "name": "步枪弹 ×20", "sub": "步枪备弹补给", "cost": {"parts": 3}},
-	{"id": "pistol_ammo", "out_kind": "", "ammo": {"pistol": 12}, "name": "手枪弹 ×12", "sub": "手枪备弹补给", "cost": {"parts": 2}},
-	{"id": "uzi_ammo", "out_kind": "", "ammo": {"uzi": 32}, "name": "UZI 弹 ×32", "sub": "冲锋枪弹匣补给", "cost": {"parts": 3}},
+	{"id": "ammo_box", "out_kind": "", "ammo": {"ammo": 30}, "name": "粗制弹药箱", "sub": "开箱得弹药 ×30 · 所有枪械共用", "cost": {"parts": 3}},
 ]
 const TOOL_RECIPES := [
 	{"id": "tool_axe", "out_tool": "stone_axe", "name": "重做/制作 石斧", "sub": "伐木×1.6，2刀倒树", "cost": {"wood": 3, "stone": 2}},

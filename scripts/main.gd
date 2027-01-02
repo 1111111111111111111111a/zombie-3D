@@ -3223,10 +3223,7 @@ func _on_player_healed(amt: float, kind: String) -> void:
 func _craft_reward_text(rid: String) -> String:
 	match rid:
 		"bandage": return "+1 绷带"
-		"shells": return "+4 猎枪弹"
-		"rifle_ammo": return "+20 步枪弹"
-		"pistol_ammo": return "+12 手枪弹"
-		"uzi_ammo": return "+32 UZI 弹"
+		"ammo_box": return "+30 弹药"
 	if player != null and player.last_craft_text != "":
 		return player.last_craft_text
 	return "制作完成"
@@ -3286,11 +3283,9 @@ func _open_loot_crate(c: Node3D) -> void:
 	for i in bundles.size():
 		_spawn_survival_pickup(String(bundles[i][0]), int(bundles[i][1]), pos, i)
 	if player.model != null:
-		player.model.reserve_ammo["rifle"] = int(player.model.reserve_ammo.get("rifle", 0)) + 18
-		player.model.reserve_ammo["pistol"] = int(player.model.reserve_ammo.get("pistol", 0)) + 10
-		player.model.reserve_ammo["shotgun"] = int(player.model.reserve_ammo.get("shotgun", 0)) + 4
-	hud.push_pickup("弹药包 +18/+10/+4", Color(1.0, 0.84, 0.40))
-	hud.show_toast("补给箱已打开：物资飞入背包，三类备弹已补给")
+		player.model.reserve_ammo["ammo"] = int(player.model.reserve_ammo.get("ammo", 0)) + 32
+	hud.push_pickup("弹药 +32", Color(1.0, 0.84, 0.40))
+	hud.show_toast("补给箱已打开：物资飞入背包，通用弹药 +32")
 	FX3D.burst(self, pos, Color(1.0, 0.84, 0.36), 20, 3.2, 0.045, 0.45, -8.0, Vector3(0.0, 2.2, 0.0), 75.0)
 	_sv_stats["crates"] = int(_sv_stats["crates"]) + 1
 
@@ -3463,7 +3458,7 @@ func _run_survival(delta: float) -> void:
 	if _sv_once("craft_s", t >= 21.5):
 		_click_bag_btn(hud._bag_craft_btn_rect(1).get_center(), 4)
 	if _sv_once("craft_r", t >= 22.4):
-		_click_bag_btn(hud._bag_craft_btn_rect(2).get_center(), 4)
+		_click_bag_btn(hud._bag_craft_btn_rect(1).get_center(), 4)
 	if _sv_once("eat_food", t >= 23.4):
 		_click_bag_btn(hud._bag_use_rect(1).get_center(), 5)   # 点「罐头」卡片的食用按钮（自动收起面板开始吃 2.4s）
 	if _sv_once("slot_sg", t >= 26.8):
@@ -6411,9 +6406,11 @@ func _station_deliver(st, rec: Dictionary) -> void:
 		player.add_item(String(rec["out_kind"]), n)
 		txt = "%s ×%d" % [String(Player3D.ITEM_NAMES.get(String(rec["out_kind"]), String(rec["out_kind"]))), n]
 	elif rec.get("ammo") is Dictionary and player.model != null:
+		var am_n := 0
 		for ak in rec["ammo"].keys():
 			player.model.reserve_ammo[ak] = int(player.model.reserve_ammo.get(ak, 0)) + int(rec["ammo"][ak])
-		txt = String(rec["title"])
+			am_n += int(rec["ammo"][ak])
+		txt = "%s → 弹药 +%d" % [String(rec["title"]), am_n]
 	elif String(rec.get("out_tool", "")) != "":
 		var tk := String(rec["out_tool"])
 		player.weapon_broken[tk] = false
@@ -6560,7 +6557,7 @@ func _run_station_test() -> void:
 	var repair = _stations_by_kind["repair"]
 	# 1) 四台设施齐全 + 配方表 + 类型严格分离（每台只做自己那一类）
 	check.call("stations_4", _stations_by_kind.has("gear") and _stations_by_kind.has("ammo") and _stations_by_kind.has("medic") and _stations_by_kind.has("repair"))
-	check.call("recipes_counts", StationData.recipes_of("gear").size() == 6 and StationData.recipes_of("ammo").size() == 5 and StationData.recipes_of("medic").size() == 2 and StationData.recipes_of("repair").size() == 2)
+	check.call("recipes_counts", StationData.recipes_of("gear").size() == 6 and StationData.recipes_of("ammo").size() == 2 and StationData.recipes_of("medic").size() == 2 and StationData.recipes_of("repair").size() == 2)
 	var split_ok := true
 	for kk in StationData.ORDER:
 		for rec in StationData.recipes_of(String(kk)):
@@ -6587,16 +6584,16 @@ func _run_station_test() -> void:
 	check.call("done_mark_fade_out", not medic._done_mark.visible and medic._done_t < 0.0)
 	_tick_station(medic, 2.0)
 	check.call("order_done_k3", int(player.inv["bandage"]) == 3 and medic.queue.is_empty())
-	# 5) 队列上限 6 单：第 7 单被拒（弹药台：步枪弹 零件×3）
+	# 5) 队列上限 6 单：第 7 单被拒（弹药台：粗制弹药箱 零件×3）
 	for i in 6:
-		_station_craft("ammo", 1, 1)
+		_station_craft("ammo", 0, 1)
 	var parts_try := int(player.inv["parts"])
 	_station_craft("ammo", 1, 1)
 	check.call("queue_max_6", ammo.queue.size() == 6 and int(player.inv["parts"]) == parts_try)
 	# 6) 取消退料：退还未完成的份数
 	ammo.queue.clear()
 	player.inv["parts"] = 20
-	_station_craft("ammo", 1, 2)
+	_station_craft("ammo", 0, 2)
 	_tick_station(ammo, 1.5)
 	var parts_mid := int(player.inv["parts"])
 	_station_cancel("ammo", 0)
@@ -6619,21 +6616,21 @@ func _run_station_test() -> void:
 	_station_craft("gear", 0, 1)
 	_tick_station(gear, 2.0)
 	check.call("tool_deliver", absf(float(player.weapon_dur["stone_axe"]) - player.weapon_max_dur("stone_axe")) < 0.01 and not bool(player.weapon_broken.get("stone_axe", false)))
-	# 10) 弹药出货进备弹（弹药台：猎枪弹 ×4）
-	player.model.reserve_ammo["shotgun"] = 0
+	# 10) 弹药出货进统一弹药池（弹药台：粗制弹药箱 → 弹药 +30，不分枪型）
+	player.model.reserve_ammo["ammo"] = 0
+	player.model.reserve_ammo.erase("rifle")
 	_station_craft("ammo", 0, 1)
 	_tick_station(ammo, 2.0)
-	check.call("ammo_deliver", int(player.model.reserve_ammo.get("shotgun", 0)) == 4)
-	# 10b) 弹药台 Lv.2 解锁高装药步枪弹（req=2），Lv.1 时排不进去
+	check.call("ammo_deliver", int(player.model.reserve_ammo.get("ammo", 0)) == 30 and player.model.reserve_ammo.get("shotgun", 0) == 0)
+	# 10b) 弹药台 Lv.2 解锁精制弹药箱（req=2），Lv.1 时排不进去；任何枪都读同一个池
 	player.inv["parts"] = 20
 	player.inv["stone"] = 20
-	player.model.reserve_ammo["rifle"] = 0
-	_station_craft("ammo", 4, 1)
+	_station_craft("ammo", 1, 1)
 	var lv1_ammo_locked: bool = ammo.queue.is_empty()
 	ammo.level = 2
-	_station_craft("ammo", 4, 1)
+	_station_craft("ammo", 1, 1)
 	_tick_station(ammo, 3.0)
-	check.call("ammo_lv2_unlock", lv1_ammo_locked and int(player.model.reserve_ammo.get("rifle", 0)) == 30)
+	check.call("ammo_lv2_unlock", lv1_ammo_locked and int(player.model.reserve_ammo.get("ammo", 0)) == 90 and player.model.get_reserve_ammo("shotgun") == 90 and player.model.get_reserve_ammo("uzi") == 90)
 	# 11) 保养当前近战（修理台）
 	player.inv["parts"] = 20
 	player.model.equip_weapon("machete")
@@ -6751,7 +6748,7 @@ func _setup_stationdemo() -> void:
 	player.inv_changed.emit(player.inv)
 	player.weapon_dur["crowbar"] = 20.0
 	player.weapon_broken["crowbar"] = false
-	player.model.reserve_ammo["rifle"] = 0
+	player.model.reserve_ammo["ammo"] = 0
 	for r in get_tree().get_nodes_in_group("resources"):
 		if is_instance_valid(r) and (r as Node3D).global_position.distance_to(Vector3(4.0, 0.0, 0.0)) < 16.0:
 			r.queue_free()
@@ -6828,14 +6825,14 @@ func _run_stationdemo(delta: float) -> void:
 				_stn_step = 7
 				_stn_t = 0.0
 				_ud_tap(hud._station_btn_c(), 607)
-				hud.show_toast("⑤ 弹药工作台只做弹药（猎枪弹/步枪弹/手枪弹/UZI 弹，Lv.2 高装药步枪弹）——压杆跟着制作上下压")
+				hud.show_toast("⑤ 弹药工作台只做弹药箱（粗制弹药箱→弹药 ×30，Lv.2 精制弹药箱→弹药 ×60）——弹药不分枪型，所有枪共用，压杆跟着制作上下压")
 		7:
 			if _stn_t >= 1.4:
 				_stn_step = 8
 				_stn_t = 0.0
-				_ud_tap(hud._st_row_rect(1).get_center(), 608)
+				_ud_tap(hud._st_row_rect(0).get_center(), 608)
 				_ud_tap(hud._st_craft_rect().get_center(), 609)
-				hud.show_toast("⑥ 排一单「步枪弹 ×20」：各台队列各自独立走")
+				hud.show_toast("⑥ 排一单「粗制弹药箱」（弹药 +30）：各台队列各自独立走")
 		8:
 			if _stn_t >= 1.2:
 				_stn_step = 9
@@ -6877,8 +6874,8 @@ func _run_stationdemo(delta: float) -> void:
 				_stn_step = 15
 				_stn_t = 0.0
 				_ud_tap(hud._st_close_rect().get_center(), 615)
-				hud.show_toast("v0.79 四台工作台全部按类型分台 · 做完出货时台子头顶会冒半透明 ✓（医药台最后 2 卷还在走时间）")
+				hud.show_toast("v0.80 弹药统一：弹药台只做弹药箱（粗制/精制），出通用弹药所有枪共用 · 做完头顶冒 ✓")
 		15:
 			if _stn_t >= 2.8 and not _stn_done:
 				_stn_done = true
-				print("STATION_DEMO_RESULT gear_lv=%d medic_lv=%d gear_q=%d ammo_q=%d medic_q=%d crowbar_dur=%.0f bandage=%d rifle_ammo=%d wood=%d cloth=%d parts=%d" % [int(gear.level), int(medic.level), gear.queue.size(), ammo.queue.size(), medic.queue.size(), float(player.weapon_dur.get("crowbar", 0.0)), int(player.inv.get("bandage", 0)), int(player.model.reserve_ammo.get("rifle", 0)), int(player.inv.get("wood", 0)), int(player.inv.get("cloth", 0)), int(player.inv.get("parts", 0))])
+				print("STATION_DEMO_RESULT gear_lv=%d medic_lv=%d gear_q=%d ammo_q=%d medic_q=%d crowbar_dur=%.0f bandage=%d ammo=%d wood=%d cloth=%d parts=%d" % [int(gear.level), int(medic.level), gear.queue.size(), ammo.queue.size(), medic.queue.size(), float(player.weapon_dur.get("crowbar", 0.0)), int(player.inv.get("bandage", 0)), int(player.model.reserve_ammo.get("ammo", 0)), int(player.inv.get("wood", 0)), int(player.inv.get("cloth", 0)), int(player.inv.get("parts", 0))])

@@ -86,7 +86,7 @@ const RIFLE_MAG_MAX := 30
 const PISTOL_MAG_MAX := 12
 const SHOTGUN_MAG_MAX := 6
 var mag_ammo := {"rifle": 30, "pistol": 12, "shotgun": 6, "uzi": 32}
-var reserve_ammo := {"rifle": 150, "pistol": 60, "shotgun": 36, "uzi": 96}
+var reserve_ammo := {"ammo": 300}   # v0.80 统一弹药池：所有枪械共用一种「弹药」（明日之后弹药箱口径）
 var _reload_t := -1.0
 var _reload_dur := 2.05
 var _reload_kind := ""
@@ -3271,7 +3271,7 @@ func get_mag_ammo(kind: String = "") -> int:
 	return int(mag_ammo.get(kind if kind != "" else weapon_kind, 0))
 
 func get_reserve_ammo(kind: String = "") -> int:
-	return int(reserve_ammo.get(kind if kind != "" else weapon_kind, 0))
+	return int(reserve_ammo.get("ammo", 0))   # 不分枪型：所有枪都吃同一个弹药池
 
 func is_reloading() -> bool:
 	return _reload_t >= 0.0
@@ -3838,7 +3838,7 @@ func _update_reload_switch(delta: float) -> void:
 			var take := mini(mx - cur, res)
 			if take > 0:
 				mag_ammo[_reload_kind] = cur + take
-				reserve_ammo[_reload_kind] = res - take
+				reserve_ammo["ammo"] = res - take
 			_gun_recoil = minf(1.0, _gun_recoil + 0.12)
 			_play_sfx("reload_mag", -1.5, 1.05)
 		var bolt_p := 0.825 if _reload_kind == "rifle" else 0.815

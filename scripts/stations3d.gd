@@ -3,7 +3,7 @@ extends RefCounted
 # 结构照 2D：设施 INFO(name / up_cost) + 分台配方 RECIPES({id,title,out/cost,time,req,desc})
 # v0.79：按类型严格分台（每台只做自己这一类，不再混装）——
 #   装备制作台 gear  = 武器 · 工具
-#   弹药工作台 ammo  = 各类弹药
+#   弹药工作台 ammo  = 弹药箱（粗制 / 精制，出通用弹药，所有枪械共用）
 #   医药台     medic = 医药 · 绷带
 #   修理台     repair= 保养 · 大修近战
 # 制作口径（明日之后）：配方排进设施制作队列（最多 6 单 / 每单可排 1~N 份，排单当场扣料），
@@ -25,9 +25,9 @@ const INFO := {
 	},
 	"ammo": {
 		"name": "弹药工作台", "short": "弹药台", "prompt": "弹药台",
-		"flavor": "弹药",
+		"flavor": "弹药箱",
 		"up_cost": {"parts": 5, "stone": 4},
-		"desc": "压装各类备弹：猎枪弹 / 步枪弹 / 手枪弹 / UZI 弹，升到 Lv.2 解锁高装药步枪弹",
+		"desc": "做弹药箱：粗制弹药箱（弹药 ×30），升到 Lv.2 解锁精制弹药箱（弹药 ×60）· 弹药不分枪型，所有枪械共用",
 	},
 	"medic": {
 		"name": "医药台", "short": "医药台", "prompt": "医药台",
@@ -53,11 +53,8 @@ const RECIPES := {
 		{"id": "g_machete", "title": "柴刀", "out_tool": "machete", "cost": {"wood": 2, "parts": 5}, "time": 3.0, "req": 2, "desc": "34 快斩 · Lv.2 解锁"},
 	],
 	"ammo": [
-		{"id": "a_shells", "title": "猎枪弹 ×4", "ammo": {"shotgun": 4}, "cost": {"parts": 3}, "time": 1.5, "req": 1, "desc": "土制猎枪备弹"},
-		{"id": "a_rifle", "title": "步枪弹 ×20", "ammo": {"rifle": 20}, "cost": {"parts": 3}, "time": 1.5, "req": 1, "desc": "步枪备弹补给"},
-		{"id": "a_pistol", "title": "手枪弹 ×12", "ammo": {"pistol": 12}, "cost": {"parts": 2}, "time": 1.2, "req": 1, "desc": "手枪备弹补给"},
-		{"id": "a_uzi", "title": "UZI 弹 ×32", "ammo": {"uzi": 32}, "cost": {"parts": 3}, "time": 1.5, "req": 1, "desc": "冲锋枪弹匣补给"},
-		{"id": "a_rifle_hv", "title": "高装药步枪弹 ×30", "ammo": {"rifle": 30}, "cost": {"parts": 5, "stone": 2}, "time": 2.2, "req": 2, "desc": "多装一撮火药 · 一次出 30 发 · Lv.2 解锁"},
+		{"id": "a_ammo_raw", "title": "粗制弹药箱", "ammo": {"ammo": 30}, "cost": {"parts": 3}, "time": 1.5, "req": 1, "desc": "开箱得弹药 ×30 · 通用弹药（所有枪械共用）"},
+		{"id": "a_ammo_fine", "title": "精制弹药箱", "ammo": {"ammo": 60}, "cost": {"parts": 5, "stone": 2}, "time": 2.2, "req": 2, "desc": "开箱得弹药 ×60 · 通用弹药 · Lv.2 解锁"},
 	],
 	"medic": [
 		{"id": "m_bandage", "title": "绷带 ×1", "out_kind": "bandage", "n": 1, "cost": {"cloth": 2}, "time": 1.0, "req": 1, "desc": "3.0s 恢复 40 生命"},
