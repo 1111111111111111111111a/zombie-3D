@@ -11,6 +11,12 @@ var working := false           # 队列非空 = 正在制作，台上有动作
 var work_t := 0.0
 var _anim: Dictionary = {}
 var _sparks: CPUParticles3D = null
+# v0.79.1 制作完成提示：台子头顶悬浮一个半透明的绿勾，向上轻飘并淡出
+const DONE_SHOW := 2.0
+var _done_mark: Node3D = null
+var _done_mat: StandardMaterial3D = null
+var _done_t := -1.0
+var _done_base_y := 2.55
 
 
 func setup(k: String, yaw: float = 0.0) -> void:
@@ -27,7 +33,70 @@ func set_working(on: bool) -> void:
 		_sparks.emitting = on
 
 
+## 出货瞬间调用：头顶冒出半透明勾
+func flash_done() -> void:
+	if _done_mark == null:
+		return
+	_done_t = 0.0
+	_done_mark.visible = true
+
+
+func _update_done_mark(delta: float) -> void:
+	if _done_mark == null or _done_t < 0.0:
+		return
+	_done_t += delta
+	var p: float = _done_t / DONE_SHOW
+	if p >= 1.0:
+		_done_t = -1.0
+		_done_mark.visible = false
+		return
+	var a_in: float = clampf(p / 0.12, 0.0, 1.0)
+	var a_out: float = 1.0 - smoothstep(0.55, 1.0, p)
+	_done_mat.albedo_color = Color(0.62, 0.97, 0.68, 0.80 * a_in * a_out)
+	var pop: float = 1.0 - pow(1.0 - clampf(p / 0.2, 0.0, 1.0), 2.0)
+	var sc: float = 1.8 * (0.72 + 0.28 * pop)
+	# 手动画板朝向相机（不用材质 billboard：billboard 会把两笔画成竖条）
+	var cam := get_viewport().get_camera_3d() if is_inside_tree() else null
+	var b := Basis.IDENTITY
+	if cam != null:
+		b = cam.global_basis.orthonormalized()
+	_done_mark.global_transform = Transform3D(b.scaled(Vector3.ONE * sc), Vector3(global_position.x, _done_base_y + 0.26 * p, global_position.z))
+
+
+func _build_done_mark() -> void:
+	_done_mark = Node3D.new()
+	_done_mark.name = "DoneMark"
+	_done_mark.top_level = true
+	_done_mark.position = Vector3(global_position.x, _done_base_y, global_position.z)
+	_done_mark.visible = false
+	add_child(_done_mark)
+	_done_mat = StandardMaterial3D.new()
+	_done_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_done_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_done_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_done_mat.no_depth_test = true
+	_done_mat.albedo_color = Color(0.62, 0.97, 0.68, 0.80)
+	# 两笔拼成一个 ✓：短笔（左下→底）40°，长笔（底→右上）-40°
+	var a := MeshInstance3D.new()
+	var am := BoxMesh.new()
+	am.size = Vector3(0.072, 0.185, 0.012)
+	a.mesh = am
+	a.material_override = _done_mat
+	a.position = Vector3(-0.082, -0.032, 0.0)
+	a.rotation_degrees = Vector3(0.0, 0.0, 40.0)
+	_done_mark.add_child(a)
+	var b := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.078, 0.315, 0.012)
+	b.mesh = bm
+	b.material_override = _done_mat
+	b.position = Vector3(0.062, 0.018, 0.0)
+	b.rotation_degrees = Vector3(0.0, 0.0, -40.0)
+	_done_mark.add_child(b)
+
+
 func _process(delta: float) -> void:
+	_update_done_mark(delta)
 	if working:
 		work_t += delta
 	elif work_t > 0.0:
@@ -207,6 +276,7 @@ func _build() -> void:
 			_build_medic(body, top_y, wood, wood_dk, wood_lt, steel, steel_dk, rust)
 		"repair":
 			_build_repair(body, top_y, wood, wood_dk, wood_lt, steel, steel_dk, rust)
+	_build_done_mark()
 
 
 # 装备/工具制作台：后立工具挂板（柴刀 / 石斧 / 石镐剪影）+ 台钳 + 铁砧；制作时锤子一起一落敲铁砧、火星四溅
@@ -279,7 +349,7 @@ func _build_ammo(body: Node3D, ty: float, wood: Color, wood_dk: Color, wood_lt: 
 	_box(body, Vector3(0.42, 0.22, 0.26), Vector3(0.40, 0.44, 0.02), wood, Vector3(0.0, -5.0, 0.0))
 
 
-# 医疗工作台：后立木架挂布条 + 台面绷带卷（制作时会滚）+ 洗药盆与搅拌棒（来回搅）+ 剪刀 + 药草
+# 医药台：后立木架挂布条 + 台面绷带卷（制作时会滚）+ 洗药盆与搅拌棒（来回搅）+ 剪刀 + 药草
 func _build_medic(body: Node3D, ty: float, wood: Color, wood_dk: Color, wood_lt: Color, steel: Color, steel_dk: Color, rust: Color) -> void:
 	# 后立挂架 + 两条挂着的消毒布条
 	for px in [-0.62, 0.62]:

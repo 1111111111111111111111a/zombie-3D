@@ -6403,6 +6403,8 @@ func _tick_station(st, delta: float) -> void:
 func _station_deliver(st, rec: Dictionary) -> void:
 	if player == null:
 		return
+	if st != null and st.has_method("flash_done"):
+		st.flash_done()   # 制作完成：台子头顶冒出半透明的勾
 	var txt := ""
 	if String(rec.get("out_kind", "")) != "":
 		var n: int = maxi(1, int(rec.get("n", 1)))
@@ -6570,7 +6572,7 @@ func _run_station_test() -> void:
 	var parts0 := int(player.inv["parts"])
 	_station_craft("gear", 5, 1)
 	check.call("lv1_locked", gear.queue.is_empty() and int(player.inv["parts"]) == parts0 and gear.level == 1)
-	# 3) 排单当场扣料 + 份数（医疗台：绷带 布×2 ×3 份）
+	# 3) 排单当场扣料 + 份数（医药台：绷带 布×2 ×3 份）
 	player.inv["cloth"] = 10
 	var cloth0 := int(player.inv["cloth"])
 	_station_craft("medic", 0, 3)
@@ -6580,6 +6582,9 @@ func _run_station_test() -> void:
 	check.call("mid_no_output", int(player.inv["bandage"]) == 0 and int(medic.queue[0]["d"]) == 0)
 	_tick_station(medic, 0.5)
 	check.call("unit1_done", int(player.inv["bandage"]) == 1 and int(medic.queue[0]["d"]) == 1 and medic.queue.size() == 1)
+	check.call("done_mark_on_deliver", medic._done_mark != null and medic._done_mark.visible and medic._done_t >= 0.0 and float(medic._done_mat.albedo_color.a) > 0.0)
+	medic._process(2.1)
+	check.call("done_mark_fade_out", not medic._done_mark.visible and medic._done_t < 0.0)
 	_tick_station(medic, 2.0)
 	check.call("order_done_k3", int(player.inv["bandage"]) == 3 and medic.queue.is_empty())
 	# 5) 队列上限 6 单：第 7 单被拒（弹药台：步枪弹 零件×3）
@@ -6637,7 +6642,7 @@ func _run_station_test() -> void:
 	_station_craft("repair", 0, 1)
 	_tick_station(repair, 2.0)
 	check.call("repair_current", absf(float(player.weapon_dur["machete"]) - player.weapon_max_dur("machete")) < 0.01)
-	# 12) Lv.2 大修全部近战 + 医疗台 Lv.2 精制绷带 ×2
+	# 12) Lv.2 大修全部近战 + 医药台 Lv.2 精制绷带 ×2
 	player.inv["stone"] = 20
 	player.inv["cloth"] = 10
 	player.inv["parts"] = 20
@@ -6767,7 +6772,7 @@ func _setup_stationdemo() -> void:
 		hud.attr_open = false
 		hud.station_open = false
 		hud.station_prompt = ""
-		hud.show_toast("v0.79 工作台按类型分台：装备台(武器·工具) / 弹药台 / 医疗台 / 修理台，制作时台上有动作")
+		hud.show_toast("v0.79 工作台按类型分台：装备台(武器·工具) / 弹药台 / 医药台 / 修理台，制作时台上有动作")
 	_cam_pos = player.global_position + CAM_OFFSET
 	_stn_t = 0.0
 	_stn_step = 0
@@ -6849,7 +6854,7 @@ func _run_stationdemo(delta: float) -> void:
 				_stn_step = 11
 				_stn_t = 0.0
 				_ud_tap(hud._station_btn_c(), 611)
-				hud.show_toast("⑦ 医疗工作台只做绷带（Lv.2 精制绷带 ×2）——制作时绷带卷在滚、搅拌棒在搅药水")
+				hud.show_toast("⑦ 医药台只做绷带（Lv.2 精制绷带 ×2）——制作时绷带卷在滚、搅拌棒在搅药水")
 		11:
 			if _stn_t >= 1.3:
 				_stn_step = 12
@@ -6866,14 +6871,14 @@ func _run_stationdemo(delta: float) -> void:
 				_stn_step = 14
 				_stn_t = 0.0
 				_ud_tap(hud._st_craft_rect().get_center(), 614)
-				hud.show_toast("⑨ 升级后再点「制 作」：精制绷带 ×2 排进医疗台队列")
+				hud.show_toast("⑨ 升级后再点「制 作」：精制绷带 ×2 排进医药台队列")
 		14:
-			if _stn_t >= 1.8:
+			if _stn_t >= 0.5:
 				_stn_step = 15
 				_stn_t = 0.0
 				_ud_tap(hud._st_close_rect().get_center(), 615)
-				hud.show_toast("v0.79 四台工作台：装备台(撬棍×3) · 弹药台(步枪弹×20) · 医疗台 Lv.2(精制绷带×2) 全部做完入包")
+				hud.show_toast("v0.79 四台工作台全部按类型分台 · 做完出货时台子头顶会冒半透明 ✓（医药台最后 2 卷还在走时间）")
 		15:
-			if _stn_t >= 1.5 and not _stn_done:
+			if _stn_t >= 2.8 and not _stn_done:
 				_stn_done = true
 				print("STATION_DEMO_RESULT gear_lv=%d medic_lv=%d gear_q=%d ammo_q=%d medic_q=%d crowbar_dur=%.0f bandage=%d rifle_ammo=%d wood=%d cloth=%d parts=%d" % [int(gear.level), int(medic.level), gear.queue.size(), ammo.queue.size(), medic.queue.size(), float(player.weapon_dur.get("crowbar", 0.0)), int(player.inv.get("bandage", 0)), int(player.model.reserve_ammo.get("rifle", 0)), int(player.inv.get("wood", 0)), int(player.inv.get("cloth", 0)), int(player.inv.get("parts", 0))])
