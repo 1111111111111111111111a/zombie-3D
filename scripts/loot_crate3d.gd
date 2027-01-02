@@ -3,6 +3,7 @@ extends Node3D
 ## 不再带任何高亮（无地面光圈、无浮动信标）；走近站稳搜刮 3.2s 自动开盖，开盖后盖子敞开。
 
 var looted := false
+var loot: Array = []       # v0.86.2 开箱后留在箱子里的战利品 [{id, n}]，玩家在拾取窗口里想拿什么拿什么
 var lid_open := false
 var search_p := 0.0
 var lid: Node3D

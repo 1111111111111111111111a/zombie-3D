@@ -46,10 +46,11 @@ var _feed_burst_t := 0.3
 var _feed_ph_off := 0.0
 var _dead_t := 0.0
 # v0.86 搜尸（同步 2D 规范）：丧尸倒下后战利品收进尸体里，尸体滞留 45s 可搜；走近金圈 +「搜尸 · 种类名」标签
-const CORPSE_LINGER := 45.0
+const CORPSE_LINGER := 90.0     # v0.86.2 尸体滞留放慢：45s → 90s 再淡出
 const CORPSE_FADE := 1.2
 var corpse_loot: Array = []      # [{id, n}] 由 main 在 died 回调里填入
 var corpse_spilled := false      # 到期未搜完 → main 已把剩余战利品摊到地上
+var corpse_keep := false         # v0.86.2：空尸（没东西搜）在正式/生存模式也滞留 90s，不再 3.4s 就消失
 var corpse_highlighted := false
 var _corpse_searchable := false
 var _corpse_fade_started := false
@@ -146,8 +147,9 @@ func _physics_process(delta: float) -> void:
 		if not _corpse_searchable and corpse_loot.size() > 0:
 			_corpse_searchable = true
 			_ensure_corpse_marks()
-		if _corpse_searchable:
-			_update_corpse_marks(delta)
+		if _corpse_searchable or corpse_keep:
+			if _corpse_searchable:
+				_update_corpse_marks(delta)
 			if _dead_t > CORPSE_LINGER:
 				if not _corpse_fade_started:
 					_corpse_fade_started = true
@@ -597,7 +599,8 @@ func _gore_melee(weapon_s: String, slash: String, d: Vector3, lethal: bool, _amo
 		Gore3D.add_wound(model.torso, mats, tpos, tn, tangent, 0.27, 0.075, "gash")
 		if lethal:
 			_gore_kill_slash(slash, d, 1.25)
-			Gore3D.blood_burst(parent, chest_w, d, 1.5, true)
+			_gore_kill_extra_arm(slash, d, 1.15)   # v0.86.2 致死斩首后再甩断一条胳膊 + 爆浆碎肉，俯视角下看得出断肢
+			Gore3D.blood_burst(parent, chest_w, d, 2.0, true)
 		elif slash == "L" and _gore_pick_arm_side() != 0.0:
 			# 横扫非致死：削掉靠挥砍方向那一侧的胳膊，丧尸掉一条胳膊继续扑
 			_gore_detach_arm(_gore_pick_arm_side() < 0.0, d, 1.05)
@@ -607,7 +610,8 @@ func _gore_melee(weapon_s: String, slash: String, d: Vector3, lethal: bool, _amo
 		if lethal:
 			Gore3D.add_wound(model.torso, mats, tpos, tn, tangent, 0.20, 0.10, "gash")
 			_gore_kill_slash("V", d, 1.15)
-			Gore3D.blood_burst(parent, chest_w, d, 1.5, true)
+			_gore_kill_extra_arm("V", d, 1.05)
+			Gore3D.blood_burst(parent, chest_w, d, 2.0, true)
 		elif _gore_pick_arm_side() != 0.0 and kind != "brute":
 			_gore_detach_arm(_gore_pick_arm_side() < 0.0, d, 1.15)
 		else:
@@ -647,6 +651,24 @@ func _gore_pick_arm_side() -> float:
 	if not _gore_arm_r_gone and model != null and model.arm_r != null:
 		return 1.0
 	return 0.0
+
+
+## v0.86.2 致死追加断肢：挑没断过的那条胳膊甩出去（已断一条就甩另一条），再崩几块碎肉
+func _gore_kill_extra_arm(slash: String, d: Vector3, power: float) -> void:
+	var left_v := Vector3(d.z, 0.0, -d.x)
+	var prefer_left: bool = slash != "R"
+	if prefer_left:
+		if not _gore_detach_arm(true, d, power):
+			_gore_detach_arm(false, d, power)
+	else:
+		if not _gore_detach_arm(false, d, power):
+			_gore_detach_arm(true, d, power)
+	var parent: Node3D = get_parent()
+	if parent != null and is_instance_valid(parent):
+		var base: Vector3 = global_position + Vector3(0.0, 0.95 * scale_f, 0.0)
+		for i in 6:
+			var v: Vector3 = Vector3(randf_range(-1.6, 1.6), randf_range(1.6, 3.6), randf_range(-1.6, 1.6)) + d * 1.4 + left_v * randf_range(-0.8, 0.8)
+			Gore3D.make_chunk(parent, base + Vector3(randf_range(-0.12, 0.12), randf_range(-0.1, 0.2), randf_range(-0.12, 0.12)), v, randf_range(0.035, 0.06) * scale_f, Color(0.46, 0.05, 0.055), 5.0)
 
 
 func _gore_kill_slash(slash: String, d: Vector3, power: float) -> void:
@@ -694,9 +716,12 @@ func _gore_detach_head(vel: Vector3, spin_amt: float, power: float = 1.0) -> voi
 	# 2) 脖子断口血桩
 	Gore3D.add_stump(model.torso, model.mats, neck_local, neck_normal, neck_r, true)
 	# 3) 断口血泉（向上冲起） + 血泊
-	Gore3D.blood_burst(parent, neck_w, Vector3(0.0, 1.0, 0.0) + vel.normalized() * 0.30, 1.65 * power, true)
-	FX3D.burst(parent, neck_w, Color(0.44, 0.032, 0.04), 22, 4.4 * sqrt(power), 0.058, 0.78, -15.0, Vector3(0.0, 1.0, 0.0), 36.0)
-	Gore3D.ground_splatter(parent, Vector3(global_position.x + vel.x * 0.12, 0.0, global_position.z + vel.z * 0.12), 0.62 * sf, _rng.randi_range(1, 9999), Vector3(vel.x, 0.0, vel.z), 1.5 * sf)
+	Gore3D.blood_burst(parent, neck_w, Vector3(0.0, 1.0, 0.0) + vel.normalized() * 0.30, 2.0 * power, true)
+	FX3D.burst(parent, neck_w, Color(0.44, 0.032, 0.04), 32, 4.8 * sqrt(power), 0.068, 0.85, -15.0, Vector3(0.0, 1.0, 0.0), 36.0)
+	Gore3D.ground_splatter(parent, Vector3(global_position.x + vel.x * 0.12, 0.0, global_position.z + vel.z * 0.12), 0.82 * sf, _rng.randi_range(1, 9999), Vector3(vel.x, 0.0, vel.z), 2.0 * sf, 40.0)
+	for i in 4:
+		var mv: Vector3 = Vector3(randf_range(-1.3, 1.3), randf_range(1.8, 3.2), randf_range(-1.3, 1.3)) + Vector3(vel.x, 0.0, vel.z) * 0.25
+		Gore3D.make_chunk(parent, neck_w + Vector3(randf_range(-0.08, 0.08), 0.0, randf_range(-0.08, 0.08)), mv, randf_range(0.034, 0.052) * sf, Color(0.46, 0.05, 0.055), 5.0)
 	_gore_add_stump(model.torso, neck_local, 2.2, 1.3)
 
 

@@ -2505,22 +2505,27 @@ func _draw_cell_icon(c: Control, k: String, p: Vector2, sc: float, col: Color) -
 
 # ———————————————— v0.86 拾取窗口（明日之后式：尸体/地上物资的小窗口列表，看得到有哪些东西再逐件拿） ————————————————
 func _loot_panel_rect() -> Rect2:
-	# v0.86.1 明日之后式小框：宽 330，1 行物品时高 176，2 行时高 250
-	var rows := 2 if loot_entries.size() > 4 else 1
-	var h := 176.0 if rows == 1 else 250.0
-	return Rect2(_w * 0.5 - 165.0, _h * 0.5 - h * 0.5, 330.0, h)
+	# v0.86.2 明日之后式竖条小框：宽 220、竖排条目（最少 4 行高度，最多 8 行；1 行条目也保持 220×264 的竖框比例）
+	var drows := clampi(loot_entries.size(), 4, 8)
+	var body_h := float(drows) * 44.0 - 4.0
+	var h := 92.0 + body_h
+	return Rect2(_w * 0.5 - 110.0, _h * 0.5 - h * 0.5, 220.0, h)
+
+func _loot_body_h() -> float:
+	var drows := clampi(loot_entries.size(), 4, 8)
+	return float(drows) * 44.0 - 4.0
 
 func _loot_cell_rect(i: int) -> Rect2:
 	var pr := _loot_panel_rect()
-	return Rect2(pr.position.x + 20.0 + float(i % 4) * 74.0, pr.position.y + 44.0 + float(i / 4) * 74.0, 68.0, 68.0)
+	return Rect2(pr.position.x + 12.0, pr.position.y + 36.0 + float(i) * 44.0, 196.0, 40.0)
 
 func _loot_all_rect() -> Rect2:
 	var pr := _loot_panel_rect()
-	return Rect2(pr.position.x + 14.0, pr.position.y + pr.size.y - 40.0, 104.0, 30.0)
+	return Rect2(pr.position.x + 12.0, pr.position.y + 38.0 + _loot_body_h() + 18.0, 104.0, 28.0)
 
 func _loot_close_rect() -> Rect2:
 	var pr := _loot_panel_rect()
-	return Rect2(pr.position.x + pr.size.x - 78.0, pr.position.y + pr.size.y - 40.0, 64.0, 30.0)
+	return Rect2(pr.position.x + pr.size.x - 68.0, pr.position.y + 38.0 + _loot_body_h() + 18.0, 56.0, 28.0)
 
 
 func open_loot(entries: Array, title: String) -> void:
@@ -2578,14 +2583,14 @@ func _draw_loot_panel(c: Control) -> void:
 	c.draw_rect(Rect2(0.0, 0.0, _w, _h), Color(0.02, 0.025, 0.02, 0.22))
 	var pr := _loot_panel_rect()
 	c.draw_style_box(_sb_panel, pr)
-	# 标题条（暗底金字，紧凑）+ 右上背包容量
-	var tb := Rect2(pr.position.x + 2.0, pr.position.y + 2.0, pr.size.x - 4.0, 34.0)
+	# 标题条（暗底金字）+ 右上背包容量
+	var tb := Rect2(pr.position.x + 2.0, pr.position.y + 2.0, pr.size.x - 4.0, 30.0)
 	c.draw_rect(tb, Color(0.12, 0.10, 0.07, 0.96), true)
-	_draw_outlined(c, Vector2(tb.position.x + 12.0, tb.position.y + 24.0), "拾取 · %s" % loot_title, 17, Color(0.99, 0.86, 0.50), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+	_draw_outlined(c, Vector2(tb.position.x + 10.0, tb.position.y + 22.0), "拾取 · %s" % loot_title, 15, Color(0.99, 0.86, 0.50), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
 	var used: int = player.bag_used_slots() if player != null else 0
 	var cap: int = Player3D.BAG_CAPACITY
-	_draw_outlined(c, Vector2(tb.position.x, tb.position.y + 23.0), "背包 %d/%d" % [used, cap], 12, Color(1.0, 0.58, 0.46) if used >= cap else Color(0.92, 0.90, 0.80), HORIZONTAL_ALIGNMENT_RIGHT, tb.size.x - 12.0, 3)
-	# 小物品格（68×68：图标 + 名称 + ×数量，点哪件拿哪件）
+	_draw_outlined(c, Vector2(tb.position.x, tb.position.y + 21.0), "背包 %d/%d" % [used, cap], 11, Color(1.0, 0.58, 0.46) if used >= cap else Color(0.92, 0.90, 0.80), HORIZONTAL_ALIGNMENT_RIGHT, tb.size.x - 10.0, 3)
+	# 竖排条目：左小图标 + 名称 + 右 ×数量 + 拿取，点哪条拿哪件
 	var n_draw := mini(loot_entries.size(), 8)
 	for i in n_draw:
 		var e: Dictionary = loot_entries[i]
@@ -2594,35 +2599,39 @@ func _draw_loot_panel(c: Control) -> void:
 		var def: Dictionary = Player3D.BAG_ITEM_DEFS.get(id, {})
 		var q := int(def.get("q", 0))
 		var r := _loot_cell_rect(i)
-		c.draw_style_box(_bag_cell_sb(q), r)
-		c.draw_rect(Rect2(r.position.x + 6.0, r.position.y + r.size.y - 6.0, r.size.x - 12.0, 2.0), BAG_Q_COLORS[clampi(q, 0, BAG_Q_COLORS.size() - 1)])
-		_draw_bag_item_icon(c, id, r.position + Vector2(34.0, 26.0), 0.80)
-		_draw_outlined(c, Vector2(r.position.x, r.position.y + 14.0), "×%d" % cnt, 12, Color(0.98, 0.95, 0.86), HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 5.0, 3)
-		_draw_outlined(c, Vector2(r.position.x, r.position.y + r.size.y - 7.0), String(Player3D.ITEM_NAMES.get(id, id)), 11, Color(0.98, 0.95, 0.86), HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 3)
+		c.draw_rect(r, Color(0.11, 0.12, 0.10, 0.94), true)
+		c.draw_rect(r, Color(0.34, 0.36, 0.28, 0.9), false, 1.0)
+		var ib := Rect2(r.position.x + 4.0, r.position.y + 4.0, 32.0, 32.0)
+		c.draw_style_box(_bag_cell_sb(q), ib)
+		c.draw_rect(Rect2(ib.position.x + 3.0, ib.position.y + 29.0, 26.0, 2.0), BAG_Q_COLORS[clampi(q, 0, BAG_Q_COLORS.size() - 1)])
+		_draw_bag_item_icon(c, id, ib.position + Vector2(16.0, 14.0), 0.56)
+		_draw_outlined(c, Vector2(r.position.x + 44.0, r.position.y + 26.0), String(Player3D.ITEM_NAMES.get(id, id)), 14, Color(0.98, 0.95, 0.86), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+		_draw_outlined(c, Vector2(r.position.x, r.position.y + 25.0), "×%d" % cnt, 13, Color(0.98, 0.95, 0.86), HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 46.0, 3)
+		_draw_outlined(c, Vector2(r.position.x, r.position.y + 24.0), "拿取", 11, Color(0.78, 0.88, 0.66), HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 8.0, 3)
 		if loot_flash_i == i and _flash.has("loot_take"):
-			c.draw_rect(r.grow(1.5), Color(1.0, 0.90, 0.45, 0.75), false, 2.5)
+			c.draw_rect(r.grow(1.5), Color(1.0, 0.90, 0.45, 0.80), false, 2.5)
+	var body_h := _loot_body_h()
 	if n_draw == 0:
-		var rows0 := 2 if loot_entries.size() > 4 else 1
-		var gh0 := 68.0 if rows0 == 1 else 142.0
-		_draw_outlined(c, Vector2(pr.position.x, pr.position.y + 44.0 + gh0 * 0.5 + 6.0), "这里已经空了", 15, Color(0.78, 0.80, 0.74), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, 3)
-	# 提示/反馈行（格子下方一条）
-	var fy := pr.position.y + (44.0 + 68.0) if n_draw <= 4 else pr.position.y + (44.0 + 142.0)
+		_draw_outlined(c, Vector2(pr.position.x, pr.position.y + 36.0 + body_h * 0.5 + 5.0), "这里已经空了", 15, Color(0.78, 0.80, 0.74), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, 3)
+	# 提示/反馈行（条目区下方一条）
+	var fy := pr.position.y + 36.0 + body_h + 13.0
 	if loot_feedback != "" and loot_feedback_t > 0.0:
 		var fcol := Color(1.0, 0.86, 0.50) if loot_feedback_ok else Color(1.0, 0.60, 0.44)
-		_draw_outlined(c, Vector2(pr.position.x, fy + 15.0), loot_feedback, 12, fcol, HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, 3)
+		_draw_outlined(c, Vector2(pr.position.x, fy), loot_feedback, 11, fcol, HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, 3)
 	elif loot_entries.size() > 8:
-		_draw_outlined(c, Vector2(pr.position.x, fy + 15.0), "还有 %d 件放不下，先拿前面的" % (loot_entries.size() - 8), 11, Color(1.0, 0.72, 0.50), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, 3)
-	# 底部：左「全部拾取」绿按钮，右「关闭」，中间小提示
+		_draw_outlined(c, Vector2(pr.position.x, fy), "还有 %d 件放不下，先拿前面的" % (loot_entries.size() - 8), 11, Color(1.0, 0.72, 0.50), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, 3)
+	else:
+		_draw_outlined(c, Vector2(pr.position.x, fy), "点条目拿取 · 可全部拾取", 10, Color(0.68, 0.72, 0.66), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, 3)
+	# 底部：左「全部拾取」绿按钮，右「关闭」
 	var ar := _loot_all_rect()
 	var has_any: bool = not loot_entries.is_empty()
 	c.draw_style_box(_sb_btn_ok if has_any else _sb_btn_dim, ar)
 	if _flash.has("loot_all"):
 		c.draw_rect(ar.grow(2.0), Color(0.55, 1.0, 0.60, 0.35), false, 2.5)
-	_draw_outlined(c, Vector2(ar.position.x, ar.position.y + 21.0), "全部拾取", 15, Color(0.92, 1.0, 0.92) if has_any else Color(0.62, 0.64, 0.60), HORIZONTAL_ALIGNMENT_CENTER, ar.size.x, 3)
+	_draw_outlined(c, Vector2(ar.position.x, ar.position.y + 20.0), "全部拾取", 14, Color(0.92, 1.0, 0.92) if has_any else Color(0.62, 0.64, 0.60), HORIZONTAL_ALIGNMENT_CENTER, ar.size.x, 3)
 	var cr2 := _loot_close_rect()
 	c.draw_style_box(_sb_btn_dim, cr2)
-	_draw_outlined(c, Vector2(cr2.position.x, cr2.position.y + 21.0), "关闭", 15, Color(1.0, 0.88, 0.66), HORIZONTAL_ALIGNMENT_CENTER, cr2.size.x, 3)
-	_draw_outlined(c, Vector2(ar.position.x + ar.size.x + 4.0, ar.position.y + 20.0), "点物品拿取", 11, Color(0.72, 0.76, 0.70), HORIZONTAL_ALIGNMENT_CENTER, cr2.position.x - (ar.position.x + ar.size.x) - 8.0, 3)
+	_draw_outlined(c, Vector2(cr2.position.x, cr2.position.y + 20.0), "关闭", 14, Color(1.0, 0.88, 0.66), HORIZONTAL_ALIGNMENT_CENTER, cr2.size.x, 3)
 
 
 func _draw_station_panel(c: Control) -> void:

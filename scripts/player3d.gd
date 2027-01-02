@@ -154,7 +154,7 @@ const NOISE_GUN := {"shotgun": 18.0, "uzi": 13.0, "pistol": 13.0, "rifle": 15.0}
 var noise := 0.0
 # v0.86 主键可交互目标（由 main 每帧按距离/战斗优先级写入；空 = 普通武器/采集）
 var interact_target: Node = null
-var interact_kind := ""   # "" / "pickup" / "corpse"
+var interact_kind := ""   # "" / "pickup" / "corpse" / "crate"
 const BANDAGE_DUR := 3.0
 const BANDAGE_HEAL := 40.0
 const FOOD_DUR := 2.4
@@ -1425,7 +1425,7 @@ func gather_button_info() -> Dictionary:
 		return {
 			"active": true,
 			"interact": true,
-			"action": "搜尸" if interact_kind == "corpse" else "拾取",
+			"action": "搜尸" if interact_kind == "corpse" else ("搜箱" if interact_kind == "crate" else "拾取"),
 			"target": interact_target,
 			"kind": "unarmed",
 			"dur": 0.0,
