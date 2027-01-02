@@ -146,6 +146,11 @@ var _gb_step := 0
 var _gear_step := 0
 var _gear_t := 0.0
 var _gear_done := false
+var attrdemo_mode := false   # v0.76 人物属性面板俯视角 HUD 演示（--attrdemo）
+var attrtest_mode := false   # v0.76 人物属性无头测试（--attr）
+var _at_t := 0.0
+var _at_step := 0
+var _at_done := false
 var _gs_t := 0.0
 var _gs_shots := []
 var _ud_step := 0
@@ -170,6 +175,7 @@ var _sv_stage := 0
 var _sv_target_crate: Node3D = null
 var _b_key_was := false
 var _g_key_was := false
+var _v_key_was := false
 var _sfx_surv: Array = []
 var _sfx_surv_idx := 0
 var _surv_streams := {}
@@ -268,6 +274,8 @@ func _ready() -> void:
 	gearshot_mode = "--gearshot" in OS.get_cmdline_user_args()
 	gatherbar_mode = "--gatherbar" in OS.get_cmdline_user_args()
 	gatherbardemo_mode = "--gatherbardemo" in OS.get_cmdline_user_args()
+	attrdemo_mode = "--attrdemo" in OS.get_cmdline_user_args()
+	attrtest_mode = "--attr" in OS.get_cmdline_user_args()
 	topwalk_mode = "--topwalk" in OS.get_cmdline_user_args()
 	zomlife_mode = "--zomlife" in OS.get_cmdline_user_args()
 	builddemo_mode = "--builddemo" in OS.get_cmdline_user_args()
@@ -446,6 +454,8 @@ func _ready() -> void:
 		call_deferred("_run_gear_test")
 	if gatherbar_mode:
 		call_deferred("_run_gatherbar_test")
+	if attrtest_mode:
+		call_deferred("_run_attr_test")
 	if slashrange_mode:
 		_setup_slashrange()
 	if mlock_mode:
@@ -474,6 +484,8 @@ func _ready() -> void:
 		_setup_geardemo()
 	if gatherbardemo_mode:
 		_setup_gatherbardemo()
+	if attrdemo_mode:
+		_setup_attrdemo()
 	if gearshot_mode:
 		_setup_gearshot()
 	if showcase_mode:
@@ -2691,6 +2703,8 @@ func _process(delta: float) -> void:
 		_run_geardemo(delta)
 	if gatherbardemo_mode and cam != null and player != null:
 		_run_gatherbardemo(delta)
+	if attrdemo_mode and cam != null and player != null:
+		_run_attrdemo(delta)
 	if gearshot_mode and cam != null and player != null:
 		_run_gearshot(delta)
 	if hud != null and player != null and not showcase_mode:
@@ -3224,7 +3238,7 @@ func _open_loot_crate(c: Node3D) -> void:
 
 
 func _update_survival(delta: float) -> void:
-	player.ui_menu_open = hud.bag_open
+	player.ui_menu_open = hud.bag_open or hud.attr_open
 	if hud.bag_open and build_sys != null and build_sys.active:
 		build_sys.close_build()
 	# 建造系统快捷键：U 开关建造模式，F 开关附近门；建造模式下 Tab/Q 旋转边、1–5 选件、空格/Enter 确认
@@ -3243,7 +3257,7 @@ func _update_survival(delta: float) -> void:
 						_on_hud_action("build_piece:" + String(BuildSysScript.PIECE_ORDER[bki]))
 			if _bkey_just(KEY_SPACE, "space") or _bkey_just(KEY_ENTER, "enter"):
 				_on_hud_action("build_confirm")
-	if hud.bag_open:
+	if hud.bag_open or hud.attr_open:
 		player.touch_fire = false
 		player.touch_move = Vector2.ZERO
 
@@ -3253,7 +3267,12 @@ func _update_survival(delta: float) -> void:
 		hud.toggle_bag()
 	_b_key_was = b_now
 	var g_now := Input.is_key_pressed(KEY_G)
-	if g_now and not _g_key_was and not player.demo_control and not hud.bag_open:
+	# v0.76 键盘 V 开关人物属性面板
+	var v_now := Input.is_key_pressed(KEY_V)
+	if v_now and not _v_key_was and not player.demo_control:
+		hud.toggle_attr()
+	_v_key_was = v_now
+	if g_now and not _g_key_was and not player.demo_control and not hud.bag_open and not hud.attr_open:
 		if player.start_heal("bandage"):
 			hud.flash_button("bandage", 0.3)
 	_g_key_was = g_now
@@ -3261,7 +3280,7 @@ func _update_survival(delta: float) -> void:
 	# 补给箱自动搜刮：距箱 2.15m 内停稳 → 蹲下翻找 1.3s 开盖；走动/离开/背包/治疗时停翻并回退进度
 	var near_c: Node3D = null
 	var best_d := 2.15
-	var can_search := player.hp > 0.0 and not hud.bag_open and not hud.build_open and not player.is_healing()
+	var can_search := player.hp > 0.0 and not hud.bag_open and not hud.attr_open and not hud.build_open and not player.is_healing()
 	if can_search:
 		for cr in _crates:
 			if cr == null or not is_instance_valid(cr) or cr.looted:
@@ -5962,3 +5981,182 @@ func _run_gatherbardemo(delta: float) -> void:
 				hud.show_toast("v0.75 采集是连续固定时长过程：麻 3 记×1.17s≈3.0s · 树/矿 5 刀×1.0s≈4.56s")
 		3:
 			pass
+
+
+# —————————————————— v0.76 人物属性（从 2D 版搬来的 8 大类属性总表 + 面板）无头测试 ——————————————————
+func _run_attr_test() -> void:
+	for i in 6:
+		await get_tree().physics_frame
+	if hud == null or player == null:
+		print("ATTR_RESULT fail=1 items=no_hud_or_player")
+		get_tree().quit(1)
+		return
+	var results: Array = []
+	var cnts := {"pass": 0, "fail": 0}
+	var check := func(name_s: String, ok: bool) -> void:
+		results.append("%s:%s" % [name_s, "OK" if ok else "FAIL"])
+		cnts["pass"] = int(cnts["pass"]) + (1 if ok else 0)
+		cnts["fail"] = int(cnts["fail"]) + (0 if ok else 1)
+	var ATTRS = load("res://scripts/attrs.gd")
+	# 1) 8 大类齐全、id 唯一、行数与原表一致
+	var cat_names: Array = []
+	var total_rows := 0
+	var ids := {}
+	var dup := 0
+	for ci in ATTRS.CATS.size():
+		cat_names.append(String(ATTRS.CATS[ci]["name"]))
+		for r in ATTRS.rows_of(ci):
+			total_rows += 1
+			var rid := String(r["id"])
+			if ids.has(rid):
+				dup += 1
+			ids[rid] = true
+	check.call("eight_cats", ATTRS.CATS.size() == 8 and total_rows == 66)
+	check.call("cat_names", str(cat_names) == str(["生存", "战斗", "射击", "近战", "采集", "机动", "隐蔽", "环境"]))
+	check.call("ids_unique", dup == 0)
+	# 2) 数值与 3D 实际机制常量一致（on:true 的项）
+	player.model.equip_weapon("machete")
+	var ok_base := absf(player.get_attr("hp_max") - Player3D.MAX_HP) < 0.001 \
+		and absf(player.get_attr("move_speed") - Player3D.WALK_SPEED) < 0.001 \
+		and absf(player.get_attr("sprint_speed") - Player3D.RUN_SPEED / Player3D.WALK_SPEED) < 0.01 \
+		and absf(player.get_attr("reach_max") - 1.70) < 0.001 \
+		and absf(player.get_attr("arc_deg") - 120.0) < 1.0 \
+		and absf(player.get_attr("recover") - Player3D.ATTACK_RECOVER) < 0.001 \
+		and absf(player.get_attr("detect_dist") - Player3D.CROUCH_SENSE_MUL) < 0.001 \
+		and absf(player.get_attr("rare_drop") - ResourceNode3D.RARE_CHANCE * 100.0) < 0.01
+	check.call("base_values_match_3d", ok_base)
+	# 3) 文本型属性：近战/远程伤害文案非空且跟武器走（切撬棍后 reach_max 跟着变 1.76）
+	var t1: String = player.attr_text("melee_atk")
+	var t2: String = player.attr_text("ranged_atk")
+	check.call("text_attrs", t1.find("柴刀") >= 0 and t1.find("撬棍") >= 0 and t2.find("步枪") >= 0 and t2.find("猎枪") >= 0)
+	player.model.equip_weapon("crowbar")
+	check.call("reach_follows_weapon", absf(player.get_attr("reach_max") - 1.76) < 0.001)
+	player.model.equip_weapon("machete")
+	# 4) 词条加成钩子：attr_flat / attr_pct 按 (base+flat)*(1+pct) 生效
+	player.attr_flat["hp_max"] = 20.0
+	player.attr_pct["hp_max"] = 0.10
+	check.call("flat_pct_formula", absf(player.get_attr("hp_max") - 132.0) < 0.001)
+	player.attr_flat.erase("hp_max")
+	player.attr_pct.erase("hp_max")
+	# 5) 未启用项面板显示「—」，启用项显示数值
+	var rows_combat: Array = ATTRS.rows_of(1)
+	var r_atk: Dictionary = rows_combat[0]
+	var r_crit: Dictionary = rows_combat[2]
+	check.call("off_rows_dash", String(ATTRS.value_text(player, r_atk)) != "—" and String(ATTRS.value_text(player, r_crit)) == "—")
+	# 6) 面板开关与 HUD 触控：点「属性」按钮开面板 → 切到「采集」大类 → 翻页 → 点关闭
+	if hud.bag_open:
+		hud.close_bag()
+	hud._touch_down(81, hud._attr_btn_c())
+	hud._touch_up(81)
+	var opened: bool = hud.attr_open
+	var cat_rect: Rect2 = hud._attr_cat_rect(4)
+	hud._touch_down(82, cat_rect.get_center())
+	hud._touch_up(82)
+	var cat4: bool = hud.attr_cat == 4
+	var pc4: int = ATTRS.page_count(4)
+	var paged := false
+	if pc4 > 1:
+		hud._touch_down(83, hud._attr_pager_rect(1).get_center())
+		hud._touch_up(83)
+		paged = hud.attr_page == 1
+	else:
+		paged = true
+	check.call("hud_open_attr", opened and hud.attr_open)
+	check.call("hud_cat_switch", cat4 and hud.attr_page == 0 or paged)
+	check.call("hud_pager", paged)
+	hud._touch_down(84, hud._attr_close_rect().get_center())
+	hud._touch_up(84)
+	check.call("hud_close_attr", not hud.attr_open)
+	# 7) 面板打开时锁角色操作；打开背包会自动关属性面板
+	hud.open_attr()
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var locked: bool = player.ui_menu_open
+	hud.open_bag()
+	check.call("menu_lock_and_bag_closes_attr", locked and not hud.attr_open and hud.bag_open)
+	hud.close_bag()
+	print("ATTR_RESULT pass=%d fail=%d rows=%d items=%s" % [int(cnts["pass"]), int(cnts["fail"]), total_rows, ",".join(results)])
+	get_tree().quit(0 if int(cnts["fail"]) == 0 else 1)
+
+
+# —————————————————— v0.76 人物属性面板 俯视角 HUD 演示（--attrdemo，约 9s） ——————————————————
+func _setup_attrdemo() -> void:
+	player.demo_control = false
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.demo_crouch = false
+	player.global_position = Vector3(0.0, 0.0, 0.15)
+	player.velocity = Vector3.ZERO
+	player.reset_motion()
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.facing = Vector3(0.0, 0.0, -1.0)
+	player.model.set_gun_aim(false)
+	player.model.equip_weapon("machete")
+	if hud != null:
+		hud.touch_ui = true
+		hud.visible = true
+		hud.title_alpha = 0.0
+		hud.close_bag()
+		hud.attr_open = false
+		hud.attr_cat = 0
+		hud.attr_page = 0
+		hud.show_toast("v0.76 人物属性：从 2D 版搬来的 8 大类属性总表（点右下「属性」开启）")
+	for r in get_tree().get_nodes_in_group("resources"):
+		if is_instance_valid(r) and (r as Node3D).global_position.distance_to(Vector3(0.0, 0.0, 0.0)) < 12.0:
+			r.queue_free()
+	for z in get_tree().get_nodes_in_group("zombies"):
+		z.queue_free()
+	_cam_pos = player.global_position + CAM_OFFSET
+	_at_t = 0.0
+	_at_step = 0
+	_at_done = false
+
+
+func _run_attrdemo(delta: float) -> void:
+	_at_t += delta
+	match _at_step:
+		0:
+			if _at_t >= 0.9:
+				_at_step = 1
+				_at_t = 0.0
+				_ud_tap(hud._attr_btn_c(), 401)
+				hud.show_toast("① 点「属性」→ 人物属性总表：8 大类（生存 / 战斗 / 射击 / 近战 / 采集 / 机动 / 隐蔽 / 环境）")
+		1:
+			if _at_t >= 1.7:
+				_at_step = 2
+				_at_t = 0.0
+				_ud_tap(hud._attr_cat_rect(0).get_center(), 402)
+		2:
+			if _at_t >= 1.7:
+				_at_step = 3
+				_at_t = 0.0
+				_ud_tap(hud._attr_cat_rect(1).get_center(), 403)
+				hud.show_toast("② 战斗：近战 / 远程攻击随当前武器与枪械；暴击、格挡、闪避等 3D 未启用项灰「—」")
+		3:
+			if _at_t >= 1.9:
+				_at_step = 4
+				_at_t = 0.0
+				_ud_tap(hud._attr_cat_rect(5).get_center(), 404)
+				hud.show_toast("③ 机动：移动速度 3.4 m/s、冲刺 ×1.71（跑步 5.8 m/s）")
+		4:
+			if _at_t >= 1.7:
+				_at_step = 5
+				_at_t = 0.0
+				_ud_tap(hud._attr_cat_rect(6).get_center(), 405)
+				hud.show_toast("④ 隐蔽：蹲伏被丧尸察觉 ×0.60（CROUCH_SENSE_MUL）")
+		5:
+			if _at_t >= 1.7:
+				_at_step = 6
+				_at_t = 0.0
+				_ud_tap(hud._attr_cat_rect(1).get_center(), 406)
+		6:
+			if _at_t >= 0.9:
+				_at_step = 7
+				_at_t = 0.0
+				_ud_tap(hud._attr_close_rect().get_center(), 407)
+				hud.show_toast("v0.76 人物属性：玩家侧 attr_flat / attr_pct 词条钩子已就位（装备 / 食物后续填）")
+		7:
+			if _at_t >= 1.5 and not _at_done:
+				_at_done = true
+				print("ATTR_DEMO_RESULT open=%s cat=%d closed=%s hp=%d move=%.2f" % [str(hud.attr_open), hud.attr_cat, str(not hud.attr_open), int(player.get_attr("hp_max")), player.get_attr("move_speed")])

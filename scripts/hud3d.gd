@@ -30,6 +30,10 @@ var _toast_t := 0.0
 # —— 生存背包 / 拾取流 / 搜刮木箱标记 ——
 var bag_open := false
 var bag_tab := 0
+const ATTRS := preload("res://scripts/attrs.gd")
+var attr_open := false      # v0.76 人物属性面板（从 2D 版搬来的 8 大类属性总表）
+var attr_cat := 0           # 当前大类 0..7
+var attr_page := 0          # 当前页
 const SLOT_KINDS := ["machete", "rifle", "pistol", "shotgun", "uzi", "stone_axe", "stone_pickaxe", "crowbar", "shovel", "torch"]
 const WEP_NAMES := {"machete":"柴刀", "rifle":"步枪", "pistol":"手枪", "shotgun":"猎枪", "uzi":"UZI", "stone_axe":"石斧", "stone_pickaxe":"石镐", "crowbar":"撬棍", "shovel":"工兵铲", "torch":"火把", "unarmed":"徒手"}
 # 背包「主副武器」页的列表顺序（近战工具在前、枪械在后）
@@ -212,6 +216,8 @@ func _build_close_rect() -> Rect2:
 	return Rect2(328.0, _h - 190.0, 42.0, 38.0)
 
 func _touch_down(idx: int, pos: Vector2) -> bool:
+	if attr_open:
+		return _attr_click(pos)
 	if bag_open:
 		return _bag_click(pos)
 	if pos.distance_to(_build_btn_c()) <= 40.0:
@@ -229,6 +235,10 @@ func _touch_down(idx: int, pos: Vector2) -> bool:
 	if pos.distance_to(_bag_c()) <= 42.0:
 		flash_button("backpack", 0.22)
 		open_bag()
+		return true
+	if pos.distance_to(_attr_btn_c()) <= 40.0:
+		flash_button("attr", 0.22)
+		toggle_attr()
 		return true
 		# v0.67：主/副武器两格 + 「换」交换键
 	for i in 2:
@@ -324,7 +334,7 @@ func _input(event: InputEvent) -> void:
 		else:
 			_touch_up(event.index)
 	elif event is InputEventScreenDrag:
-		if bag_open:
+		if bag_open or attr_open:
 			get_viewport().set_input_as_handled()
 			return
 		if event.index == _joy_id:
@@ -444,9 +454,11 @@ func _on_draw() -> void:
 		_draw_build_buttons(c)
 	if bag_open:
 		_draw_bag_panel(c)
+	if attr_open:
+		_draw_attr_panel(c)
 	if build_open:
 		_draw_build_bar(c)
-	c.draw_string(font, Vector2(338.0, _h - 2.0), "键盘：WASD 移动  1 主武器  2 副武器  Q 切换  R 换弹  U 建造  F 开关门  空格 攻击/建造确认  C 蹲  B 背包  G 绷带", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.94, 0.93, 0.88, 0.46))
+	c.draw_string(font, Vector2(338.0, _h - 2.0), "键盘：WASD 移动  1 主武器  2 副武器  Q 切换  R 换弹  U 建造  F 开关门  空格 攻击/建造确认  C 蹲  B 背包  V 属性  G 绷带", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.94, 0.93, 0.88, 0.46))
 
 	# —— 开场标题 ——
 	if title_alpha > 0.002:
@@ -831,6 +843,8 @@ func _bag_gear_btn_rect(i: int) -> Rect2:
 func open_bag() -> void:
 	if build_open:
 		trigger_ui("toggle_build")
+	if attr_open:
+		attr_open = false
 	bag_open = true
 	bag_tab = 0
 	move_vec = Vector2.ZERO
@@ -854,6 +868,124 @@ func toggle_bag() -> void:
 		close_bag()
 	else:
 		open_bag()
+
+
+# ———————————————— v0.76 人物属性面板 ————————————————
+func _attr_btn_c() -> Vector2:
+	return Vector2(_w - 434.0, _h - 168.0)
+
+func _attr_panel_rect() -> Rect2:
+	return Rect2(_w * 0.5 - 360.0, _h * 0.5 - 252.0, 720.0, 504.0)
+
+func _attr_close_rect() -> Rect2:
+	var pr := _attr_panel_rect()
+	return Rect2(pr.position.x + pr.size.x - 118.0, pr.position.y + 20.0, 94.0, 42.0)
+
+func _attr_cat_rect(i: int) -> Rect2:
+	var pr := _attr_panel_rect()
+	var w := (pr.size.x - 56.0 - 7.0 * 6.0) / 8.0
+	return Rect2(pr.position.x + 28.0 + float(i) * (w + 6.0), pr.position.y + 72.0, w, 38.0)
+
+func _attr_row_rect(k: int) -> Rect2:
+	var pr := _attr_panel_rect()
+	return Rect2(pr.position.x + 24.0, pr.position.y + 156.0 + float(k) * 36.0, pr.size.x - 48.0, 34.0)
+
+func _attr_pager_rect(which: int) -> Rect2:
+	var pr := _attr_panel_rect()
+	return Rect2(pr.position.x + 28.0 + float(which) * 88.0, pr.position.y + pr.size.y - 54.0, 80.0, 34.0)
+
+func open_attr() -> void:
+	if bag_open:
+		close_bag()
+	if build_open:
+		trigger_ui("toggle_build")
+	attr_open = true
+	move_vec = Vector2.ZERO
+	fire_held = false
+	_joy_id = -99
+	_fire_id = -99
+	_knob_off = Vector2.ZERO
+
+func close_attr() -> void:
+	attr_open = false
+	move_vec = Vector2.ZERO
+	fire_held = false
+	_joy_id = -99
+	_fire_id = -99
+	_knob_off = Vector2.ZERO
+
+func toggle_attr() -> void:
+	if attr_open:
+		close_attr()
+	else:
+		open_attr()
+
+func _attr_click(pos: Vector2) -> bool:
+	if _attr_close_rect().has_point(pos) or not _attr_panel_rect().has_point(pos):
+		close_attr()
+		return true
+	for ci in ATTRS.CATS.size():
+		if _attr_cat_rect(ci).has_point(pos):
+			if attr_cat != ci:
+				attr_cat = ci
+				attr_page = 0
+			return true
+	var pc: int = ATTRS.page_count(attr_cat)
+	if pc > 1:
+		if _attr_pager_rect(0).has_point(pos) and attr_page > 0:
+			attr_page -= 1
+		elif _attr_pager_rect(1).has_point(pos) and attr_page < pc - 1:
+			attr_page += 1
+	return true
+
+func _draw_attr_panel(c: Control) -> void:
+	c.draw_rect(Rect2(0.0, 0.0, _w, _h), Color(0.02, 0.025, 0.02, 0.58))
+	var pr := _attr_panel_rect()
+	c.draw_style_box(_sb_panel, pr)
+	_draw_outlined(c, pr.position + Vector2(28.0, 44.0), "人物属性", 26, Color(0.99, 0.93, 0.78), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+	_draw_outlined(c, pr.position + Vector2(162.0, 42.0), "属性总表 · 8 大类 · 灰「—」为 3D 尚未启用", 15, Color(0.72, 0.74, 0.64), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	var cr := _attr_close_rect()
+	c.draw_style_box(_sb_card, cr)
+	_draw_outlined(c, Vector2(cr.position.x, cr.position.y + 29.0), "关闭", 20, Color(1.0, 0.86, 0.62), HORIZONTAL_ALIGNMENT_CENTER, cr.size.x, 4)
+	for i in ATTRS.CATS.size():
+		var tr := _attr_cat_rect(i)
+		var on := (attr_cat == i)
+		c.draw_rect(tr, Color(0.34, 0.28, 0.12, 0.96) if on else Color(0.12, 0.13, 0.12, 0.96))
+		c.draw_rect(tr, Color(1.0, 0.82, 0.38, 0.9) if on else Color(0.6, 0.6, 0.55, 0.35), false, 2.0)
+		_draw_outlined(c, Vector2(tr.position.x, tr.position.y + 26.0), String(ATTRS.CATS[i]["name"]), 18, Color(1.0, 0.92, 0.66) if on else Color(0.80, 0.80, 0.76), HORIZONTAL_ALIGNMENT_CENTER, tr.size.x, 3)
+	# 表头
+	var hx := pr.position.x + 24.0
+	var hy := pr.position.y + 140.0
+	c.draw_string(font, Vector2(hx + 12.0, hy), "属性", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.66, 0.64, 0.52))
+	c.draw_string(font, Vector2(hx + 118.0, hy), "子项", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.66, 0.64, 0.52))
+	c.draw_string(font, Vector2(hx + 288.0, hy), "当前值", HORIZONTAL_ALIGNMENT_RIGHT, 110.0, 14, Color(0.66, 0.64, 0.52))
+	c.draw_string(font, Vector2(hx + 420.0, hy), "管什么", HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.66, 0.64, 0.52))
+	var rows: Array = ATTRS.rows_of(attr_cat)
+	var pc: int = ATTRS.page_count(attr_cat)
+	attr_page = clampi(attr_page, 0, pc - 1)
+	var start := attr_page * ATTRS.ROWS_PER_PAGE
+	for k in ATTRS.ROWS_PER_PAGE:
+		var idx := start + k
+		if idx >= rows.size():
+			break
+		var row: Dictionary = rows[idx]
+		var rr := _attr_row_rect(k)
+		if k % 2 == 0:
+			c.draw_rect(rr, Color(0.12, 0.13, 0.10, 0.55))
+		_draw_outlined(c, Vector2(rr.position.x + 12.0, rr.position.y + 23.0), String(row["group"]), 16, Color(0.90, 0.78, 0.48), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+		_draw_outlined(c, Vector2(rr.position.x + 118.0, rr.position.y + 23.0), String(row["name"]), 16, Color(0.90, 0.90, 0.82), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+		var vt := String(ATTRS.value_text(player, row))
+		var on2 := bool(row.get("on", true))
+		_draw_outlined(c, Vector2(rr.position.x + 288.0, rr.position.y + 23.0), vt, 16, Color(0.98, 0.95, 0.82) if on2 else Color(0.52, 0.52, 0.46), HORIZONTAL_ALIGNMENT_RIGHT, 110.0, 3)
+		c.draw_string(font, Vector2(rr.position.x + 420.0, rr.position.y + 23.0), String(row.get("desc", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.68, 0.68, 0.58))
+	if pc > 1:
+		for b in 2:
+			var pgr := _attr_pager_rect(b)
+			c.draw_rect(pgr, Color(0.14, 0.15, 0.12, 0.95))
+			c.draw_rect(pgr, Color(0.50, 0.46, 0.32, 0.9), false, 2.0)
+			_draw_outlined(c, Vector2(pgr.position.x, pgr.position.y + 24.0), "上一页" if b == 0 else "下一页", 16, Color(0.92, 0.86, 0.62), HORIZONTAL_ALIGNMENT_CENTER, pgr.size.x, 3)
+		_draw_outlined(c, Vector2(pr.position.x + 208.0, pr.position.y + pr.size.y - 29.0), "%d / %d 页" % [attr_page + 1, pc], 17, Color(0.92, 0.86, 0.62), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	_draw_outlined(c, Vector2(pr.position.x + 300.0, pr.position.y + pr.size.y - 29.0), "共 %d 项 · 灰「—」为 3D 尚未启用" % rows.size(), 15, Color(0.66, 0.66, 0.56), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
 
 
 func push_pickup(text: String, col: Color) -> void:
@@ -929,6 +1061,13 @@ func _draw_survival_buttons(c: Control) -> void:
 	_draw_outlined(c, Vector2(bag_c.x - 40.0, bag_c.y + 28.0), "背包", 14, Color(0.95, 0.92, 0.84), HORIZONTAL_ALIGNMENT_CENTER, 80.0, 4)
 	if player != null and (player.can_craft("bandage") or player.can_craft("shells")) and not bag_open:
 		c.draw_circle(bag_c + Vector2(25.0, -25.0), 6.0, Color(0.42, 1.0, 0.50))
+
+	# v0.76 人物属性按钮（建造 / 绷带 / 背包那一列，点开 8 大类属性总表）
+	var ac := _attr_btn_c()
+	_draw_round_btn(c, ac, 34.0, "属", "", ac, attr_open, false, false)
+	_draw_outlined(c, Vector2(ac.x - 40.0, ac.y + 28.0), "属性", 14, Color(1.0, 0.90, 0.56) if attr_open else Color(0.95, 0.92, 0.84), HORIZONTAL_ALIGNMENT_CENTER, 80.0, 4)
+	if _flash.has("attr"):
+		c.draw_arc(ac, 39.5, 0.0, TAU, 40, Color(1.0, 0.86, 0.48, 0.85), 3.5, true)
 
 
 func _draw_bag_icon(c: Control, p: Vector2) -> void:

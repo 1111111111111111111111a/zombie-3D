@@ -16,6 +16,8 @@ v0.74 修采麻进度条与采麻动作：① **进度条改「缓慢连续走�
 
 v0.75 采集改成**一次连续的固定时长过程**（进度条中途不再顿/跳）：`ResourceNode3D.HITS_HEMP` 2→3，采麻固定 3 次拔采拔完一丛；`Player3D` 新增 `PLUCK_DUR 1.17`、`gather_cycles_done / gather_cycles_need / gather_base_eff`，一次采集开始就按「目标剩余进度 ÷ 每记 +1」算好要采几记，单记收势瞬间无缝接下一记（不留 1 帧空档），`_update_gather_progress_vis()` 重写为按整段固定时长算出**匀速直线**进度：`elapsed = 已采记数×单记 + (单记 − 剩余挥动时间)`，`frac = elapsed / ((记数 − 1 + 命中相位) × 单记)` 每帧写 `live_prog`（世界里进度条与右下采麻键外圈进度弧同源）。固定时长：采麻 3 记×1.17s ≈ **3.0s**（最后一记拔出在 0.56 相位 = 2.995s）、砍树/挖矿 5 刀×1.0s ≈ **4.56s**、工兵铲挖掘 5 记×1.8s ≈ 7.74s；中途松手/走开仍按旧规则保留 50% 进度并清掉连续值。`Humanoid.PLUCK_PERIOD` 改 1.17，拔采相位仍与走条/命中同一帧。`--gatherbar` 改为 10 项新口径断言（麻 3 次拔采固定、命中相位 0.56±0.06、全程 2.97s≈3.0s、逐帧无停顿无跳变单调递增、死亡帧满格；树 5 刀固定、4.53s≈4.56s 同样连续）；`--gatherbardemo` 改 3 记连续 ≈3.0s；`--geardemo` 采麻按住 2.8→3.45s。验收视频 `docs/gather_bar_v075.mp4`。
 
+v0.76 人物属性系统（从 2D 像素版《废土孤影》ApocalypseDemo 的 attrs.gd / attr_ui.gd / player.get_attr 搬过来）：新增 `scripts/attrs.gd`（8 大类 → 属性组 → 子项：生存 14 / 战斗 22 / 射击 7 / 近战 7 / 采集 6 / 机动 3 / 隐蔽 2 / 环境 5，共 66 项，id、fmt、desc 与原表一一对应；`on` 按 3D 版实际接入的机制标注，未接入项面板显示灰「—」）；`Player3D` 新增 `attr_flat` / `attr_pct` 词条字典与 `get_attr(id)`（公式 `(base + flat) × max(1 + pct, 0)`）、`_attr_base(id)`（直接取 3D 现有常量：hp_max=MAX_HP 100、move_speed=3.4、sprint_speed=RUN/WALK ×1.71、reach_max=当前武器 range（柴刀 1.70 / 撬棍 1.76…）、arc_deg=120°、recover=0.10s、rare_drop=15%、gather_yield=50%、detect_dist=蹲伏感知 ×0.60、bag_slots=物资 6 类等）、`attr_text(id)`（近战 / 远程攻击随武器与枪械的伤害文案）；HUD 新增「属」圆钮（建造 / 绷带 / 背包那一列）+ 人物属性面板（720×504：标题、关闭、8 大类页签、属性 / 子项 / 当前值 / 管什么 四列表格每页 8 行、上一页 / 下一页与页码、共 N 项说明），面板打开时锁角色操作、与背包 / 建造互斥，键盘 V 开关。新增 `--attr`（13 项无头断言：8 大类 / 66 行、id 唯一、数值与 3D 常量一致、文本型伤害、reach 跟武器变、flat/pct 公式、未启用显示「—」、HUD 点按钮开面板 / 切大类 / 翻页 / 关闭、菜单锁定与背包互斥）与 `--attrdemo`（约 12s 俯视角 + 手机 HUD 演示：点「属性」→ 生存 → 战斗 → 机动 → 隐蔽 → 关闭）。验收视频 `docs/attrs_v076_topdown.mp4`。
+
 ## 运行
 
 ```bash
@@ -29,9 +31,11 @@ godot --path . -- --mobgunclose
 godot --path . -- --builddemo          # v0.56 建造系统俯视角 + 手机 HUD 演示（约 35s，或手动 U 键自由建造）
 godot --path . --headless --fixed-fps 30 -- --build   # v0.56 建造系统无头自动化测试（19 项断言）
 godot --path . -- --geardemo           # v0.73 穿戴装备（粗麻背心/短裤）俯视角 + 手机 HUD 演示
+godot --path . -- --attrdemo           # v0.76 人物属性面板（8 大类属性总表）俯视角 + 手机 HUD 演示
 godot --path . -- --gatherbardemo      # v0.75 连续固定时长采集演示（采麻 3 记 ≈3.0s，约 6.5s）
 godot --path . --headless --fixed-fps 60 --quit-after 2000 -- --gatherbar   # v0.75 连续固定时长采集无头测试（10 项断言）
 godot --path . --headless --fixed-fps 60 --quit-after 300 -- --gear   # v0.73 穿戴装备无头测试（12 项断言）
+godot --path . --headless --fixed-fps 60 --quit-after 300 -- --attr   # v0.76 人物属性无头测试（13 项断言）
 
 # 自动演示（不接管输入，会走完砍树→挖矿→三只游荡者→破障冲撞者→收尾）
 godot --path . -- --demo

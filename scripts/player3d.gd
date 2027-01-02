@@ -670,6 +670,53 @@ func _find_nearest_zombie(max_dist: float) -> Node3D:
 			best = z
 	return best
 
+# ============ v0.76：人物属性（从 2D 版《废土孤影》搬来：装备 / 食物词条改这里，不改公式常量）============
+# attr_flat[id] = 固定值加成；attr_pct[id] = 百分比加成（0.15 = +15%）。暂时都为空，等装备/食物词条来填。
+var attr_flat := {}
+var attr_pct := {}
+
+
+func get_attr(id: String) -> float:
+	var base := _attr_base(id)
+	var v := (base + float(attr_flat.get(id, 0.0))) * maxf(1.0 + float(attr_pct.get(id, 0.0)), 0.0)
+	return maxf(v, 0.0)
+
+
+## 属性基础值（全部来自 3D 版现有机制；未启用的机制返回 0 / 1）
+func _attr_base(id: String) -> float:
+	match id:
+		"hp_max": return MAX_HP
+		"bag_slots": return float(inv.size())
+		"fire_rate": return 1.0
+		"reload_speed": return 1.0
+		"atk_speed": return 1.0
+		"reach_max":
+			if model != null and MELEE_DEFS.has(model.weapon_kind):
+				return float(MELEE_DEFS[model.weapon_kind]["range"])
+			return ATTACK_RANGE
+		"arc_deg": return rad_to_deg(ATTACK_HALF_ARC) * 2.0
+		"recover": return ATTACK_RECOVER
+		"melee_dur_loss": return 1.0
+		"gather_yield": return 50.0
+		"rare_drop": return ResourceNode3D.RARE_CHANCE * 100.0
+		"gather_speed": return 1.0
+		"tool_dur_loss": return 1.0
+		"loot_speed": return 1.0
+		"move_speed": return WALK_SPEED
+		"sprint_speed": return RUN_SPEED / WALK_SPEED
+		"noise_coef": return 1.0
+		"detect_dist": return CROUCH_SENSE_MUL
+	return 0.0
+
+
+## 属性面板里文本型的两项（伤害随武器/枪械）
+func attr_text(id: String) -> String:
+	match id:
+		"melee_atk": return "柴刀34·撬棍46·铲56"
+		"ranged_atk": return "步枪28·手枪20·UZI17·猎枪7×15"
+	return ""
+
+
 func _update_gun_fire(_delta: float) -> void:
 	if model == null:
 		return
