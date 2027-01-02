@@ -2505,11 +2505,13 @@ func _draw_cell_icon(c: Control, k: String, p: Vector2, sc: float, col: Color) -
 
 # ———————————————— v0.86 拾取窗口（明日之后式：尸体/地上物资的小窗口列表，看得到有哪些东西再逐件拿） ————————————————
 func _loot_panel_rect() -> Rect2:
-	# v0.86.2 明日之后式竖条小框：宽 220、竖排条目（最少 4 行高度，最多 8 行；1 行条目也保持 220×264 的竖框比例）
+	# v0.86.3 明日之后式竖条小框：宽 220、竖排条目（最少 4 行高度，最多 8 行），靠屏幕右侧弹出（不再居中）
 	var drows := clampi(loot_entries.size(), 4, 8)
 	var body_h := float(drows) * 44.0 - 4.0
 	var h := 92.0 + body_h
-	return Rect2(_w * 0.5 - 110.0, _h * 0.5 - h * 0.5, 220.0, h)
+	# 右侧弹出，尽量落在小地图下方（1~4 行 220×264 正好整块在小地图下沿以下；条目多时向上顶，始终不越过屏幕底）
+	var y := minf(268.0, _h - h - 12.0)
+	return Rect2(_w - 220.0 - 18.0, maxf(y, 12.0), 220.0, h)
 
 func _loot_body_h() -> float:
 	var drows := clampi(loot_entries.size(), 4, 8)
