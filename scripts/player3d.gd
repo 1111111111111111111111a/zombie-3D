@@ -22,6 +22,7 @@ const ATTACK_RECOVER := 0.10
 const CHOP_DUR := 1.0
 const CHOP_HIT_DELAY := 0.50
 const MINE_DUR := 1.0
+const PLUCK_DUR := 1.17      # v0.75 采麻一记 1.17s × 3 记（固定 3 秒一次采完一丛麻：最后一记拔出瞬间 = 3.0s）
 const MINE_HIT_DELAY := 0.48
 const GATHER_RANGE := 2.45
 const DMG := 34.0
@@ -101,6 +102,10 @@ var _kick_key_was_down := false
 # 采集状态机（v0.15）：靠近可采集物 → 交互提示 → 按攻击/交互键进入采集状态（移速归零、循环挥动）→ 进度满 → 枯竭掉落 → 待机
 # 中断条件：主动移动 / 受击 → 退出采集，目标进度保留 50%
 var gathering := false
+# v0.75 连续采集时间线：进入采集时按目标剩余进度算好「要采几记」，整段固定时长、进度条匀速连续走完（中间不停顿）
+var gather_cycles_done := 0
+var gather_cycles_need := 1
+var gather_base_eff := 0.0
 var gather_target: ResourceNode3D = null
 var gather_kind := ""
 var gather_prompt := ""    # 靠近可采集物时给 HUD 的交互提示文案（"" = 不显示）
@@ -333,6 +338,10 @@ func _physics_process(delta: float) -> void:
 				facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
 				move_and_collide(to_r.normalized() * minf(dist_r - ideal_d, 4.5 * delta))
 			else:
+				# v0.75 连续采集：按目标剩余进度算好本次要采几记（麻 3 记×1.17≈3.0s；树/矿 5 记×1.0≈4.56s 到倒；铲挖 5 记×1.8≈7.74s）
+				gather_cycles_done = 0
+				gather_base_eff = gather_target.eff_hits
+				gather_cycles_need = maxi(1, int(ceil((gather_target.max_hp - gather_base_eff) / maxf(_gather_hit_step(gather_target), 0.05) - 0.001)))
 				_start_swing(gather_kind)
 
 	# 目标速度：无输入 0（进减速），蹲=蹲速，Shift=跑速，否则走速；挥砍中压到 35%
@@ -444,8 +453,15 @@ func _physics_process(delta: float) -> void:
 			_hit_done = true
 			_do_hit()
 		if _swing_t <= 0.0:
-			_swing_t = -1.0
-			_melee_locked = null
+			if gathering and gather_target != null and is_instance_valid(gather_target) and not gather_target.dead and _swing_mode == gather_kind:
+				# v0.75 连续采集：这一记刚收势就无缝接下一记（不留空档、进度条不停顿）
+				var over_c := -_swing_t
+				gather_cycles_done += 1
+				_start_swing(gather_kind)
+				_swing_t = maxf(_swing_dur - over_c, 0.0001)
+			else:
+				_swing_t = -1.0
+				_melee_locked = null
 
 		# v0.74：采集中进度条缓慢连续走条（按这一记的出手进度填到下一格，命中帧刚好走满）
 	_update_gather_progress_vis()
@@ -802,8 +818,8 @@ func _start_swing(mode: String) -> void:
 			dur = 0.80
 			delay = dur * 0.52
 	elif mode == "pluck":
-		# 明日之后徒手采麻：1.10s 一记交替拔取，p=0.56（拔出瞬间）结算
-		dur = 1.10
+		# 明日之后徒手采麻：1.17s 一记交替拔取，p=0.56（拔出瞬间）结算；固定 3 记连续拔完一丛（≈3.0s）
+		dur = PLUCK_DUR
 		delay = dur * 0.56
 	elif mode == "mine":
 		if model != null and model.weapon_kind == "shovel":
@@ -933,6 +949,10 @@ func try_attack() -> void:
 			face_pos(r.global_position)
 			rotation.y = yaw
 			facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
+			# v0.75：首记也按目标剩余进度算好总记数（否则第一记按 1 记的短时长提前走满条）
+			gather_cycles_done = 0
+			gather_base_eff = r.eff_hits
+			gather_cycles_need = maxi(1, int(ceil((r.max_hp - gather_base_eff) / maxf(_gather_hit_step(r), 0.05) - 0.001)))
 			_start_swing(mode)
 			return
 	# 近战出手即锁定最近的怪（auto_face_assist 关闭的扇形边界测试保持固定朝向不转锁）
@@ -948,27 +968,25 @@ func try_attack() -> void:
 
 # v0.74 采麻/砍树/挖矿的进度条「缓慢走」：命中前按当前这一记的出手进度（0→命中帧）把显示进度连续填到下一格，
 # 命中瞬间 hit() 结算 eff_hits 正好接上；不再出现的只在命中帧 0 → 50% → 100% 的节点式跳动。
-func _gather_hit_step(r: ResourceNode3D) -> float:
-	if r.kind == "hemp":
-		var eff := 1.0
-		if model != null and MELEE_DEFS.has(model.weapon_kind):
-			eff = float(MELEE_DEFS[model.weapon_kind].get("hemp", 1.0))
-		return maxf(0.05, eff)
-	return 1.0
+func _gather_hit_step(_r: ResourceNode3D) -> float:
+	return 1.0   # v0.75 每记固定 +1 进度（麻/树/矿/铲一致）
 
 
+# v0.75：采集是「一次连续的固定时长过程」——进度条从起点到终点匀速直线走满，中间不顿、不按记跳格。
+# 每次采集的固定总时长 = (要采的记数 - 1 + 命中相位) × 单记周期：
+#   采麻 3 记×1.17s（命中相位 0.56）→ 2.995s ≈ 3.0s；砍树 5 记×1.0s → 4.56s；挖矿 5 记×1.0s → 4.56s；铲挖 5 记×1.8s → 7.74s
 func _update_gather_progress_vis() -> void:
 	if not gathering or gather_target == null or not is_instance_valid(gather_target) or gather_target.dead:
 		return
 	var r: ResourceNode3D = gather_target
-	if _swing_t > 0.0 and not _hit_done:
-		var dur := maxf(_swing_dur, 0.001)
-		var delay := clampf(_swing_delay, 0.02, dur)
-		var elapsed := clampf(dur - _swing_t, 0.0, delay)
-		var t := clampf(elapsed / delay, 0.0, 1.0)
-		# 轻微缓入缓出（起手稍慢、临近拔出/劈入时略快），整体是匀速缓慢在走
-		var e := lerpf(t, t * t * (3.0 - 2.0 * t), 0.30)
-		r.set_live_progress(r.eff_hits + _gather_hit_step(r) * e)
+	if _swing_t > 0.0 and _swing_mode == gather_kind:
+		var cyc := maxf(_swing_dur, 0.001)
+		var hit_frac := clampf(_swing_delay / cyc, 0.0, 1.0)
+		var total := (float(maxi(1, gather_cycles_need) - 1) + hit_frac) * cyc
+		var elapsed := float(gather_cycles_done) * cyc + clampf(cyc - _swing_t, 0.0, cyc)
+		var frac := clampf(elapsed / maxf(total, 0.001), 0.0, 1.0)
+		var remain := maxf(r.max_hp - gather_base_eff, 0.0001)
+		r.set_live_progress(minf(r.max_hp, gather_base_eff + remain * frac))
 	else:
 		r.clear_live_progress()
 
@@ -985,6 +1003,9 @@ func _end_gather(interrupted: bool) -> void:
 	_hit_done = true
 	_melee_locked = null
 	attack_cd = 0.0
+	gather_cycles_done = 0
+	gather_cycles_need = 1
+	gather_base_eff = 0.0
 
 
 # 单体索敌：优先正前方 ±60° 扇形（半径 ATTACK_RANGE 内）距离最近的 1 只；
@@ -1096,9 +1117,11 @@ func _do_hit() -> void:
 			to.y = 0.0
 			if to.length() <= GATHER_RANGE + 0.6:
 				var eff := 1.0
-				if model != null and MELEE_DEFS.has(model.weapon_kind):
+				if r.kind == "hemp":
+					eff = 1.0   # v0.75 徒手采麻固定 1.0/记（不看手里别的武器效率/伤害）
+				elif model != null and MELEE_DEFS.has(model.weapon_kind):
 					var md: Dictionary = MELEE_DEFS[model.weapon_kind]
-					eff = float(md.get("wood", 1.0)) if r.kind == "tree" else (float(md.get("hemp", 1.0)) if r.kind == "hemp" else float(md.get("stone", 1.0)))
+					eff = float(md.get("wood", 1.0)) if r.kind == "tree" else float(md.get("stone", 1.0))
 				r.hit(facing, eff)
 				if r.kind == "hemp":
 					hemp_plucked = true

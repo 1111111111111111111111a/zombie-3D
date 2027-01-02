@@ -5661,7 +5661,7 @@ func _run_geardemo(delta: float) -> void:
 				hud._touch_down(206, hud._fire_c())
 				hud.show_toast("⑥ 穿着粗麻装采麻：背心随躯干俯身、短裤跟着腿（粗麻须条垂在裤脚）")
 		7:
-			if _gear_t >= 2.8:
+			if _gear_t >= 3.45:
 				hud._touch_up(206)
 				hud.move_vec = Vector2.ZERO
 				hud.show_toast("⑦ 采完麻 → 回背包试「脱下 / 穿上」")
@@ -5809,48 +5809,53 @@ func _run_gatherbar_test() -> void:
 	var hemp := _spawn_hemp(Vector3(0.0, 0.0, -1.1), 9501, 1.0)
 	await get_tree().physics_frame
 	await get_tree().physics_frame
-	var samples: Array = []
-	var hit_phases: Array = []
-	var max_before_first_hit := 0.0
-	var last_eff := 0.0
-	var prev_pd := 0.0
-	var max_step := 0.0
+	var dt := 1.0 / 60.0
+	var live_frames := 0
+	var stall := 0
 	var non_mono := 0
-	var inter := 0
+	var max_step := 0.0
+	var prev_pd := -1.0
+	var last_eff := 0.0
+	var hit_phases: Array = []
+	var end_pd := 0.0
+	var gather_started: bool = false
 	player.try_attack()
-	var started: bool = player.gathering
-	for i in 260:
+	gather_started = player.gathering
+	for i in 420:
 		await get_tree().physics_frame
 		var pd: float = hemp.progress_display()
 		if hemp.eff_hits > last_eff + 0.001:
-			# 先记下这一帧的命中（含第 2 次命中后麻丛枯竭的那一帧），再判断是否结束
-			if hit_phases.is_empty():
-				max_before_first_hit = pd
 			last_eff = hemp.eff_hits
-			hit_phases.append(snappedf(player.model.pluck_phase / 1.10, 0.01))
+			hit_phases.append(snappedf(player.model.pluck_phase / Player3D.PLUCK_DUR, 0.01))
 		if hemp.dead or not player.gathering:
+			end_pd = pd
 			break
-		samples.append(pd)
-		if pd < prev_pd - 0.0005:
-			non_mono += 1
-		max_step = maxf(max_step, pd - prev_pd)
-		prev_pd = pd
-		if (pd > 0.04 and pd < 0.46) or (pd > 0.54 and pd < 0.96):
-			inter += 1
-	check.call("gather_started", started and samples.size() > 30)
-	check.call("bar_smooth_many_values", inter >= 20)
-	check.call("bar_no_node_jump", max_step < 0.12 and non_mono == 0)
-	check.call("bar_reaches_full_before_hit", max_before_first_hit >= 0.94)
-	check.call("hemp_two_plucks_fixed", hit_phases.size() == 2 and hemp.dead)
-	var ph_ok := hit_phases.size() == 2
+		if pd > 0.0001:
+			if prev_pd >= 0.0:
+				live_frames += 1
+				var d := pd - prev_pd
+				if d < 0.001:
+					stall += 1
+				if d < -0.0005:
+					non_mono += 1
+				max_step = maxf(max_step, d)
+			prev_pd = pd
+	var hemp_secs := float(live_frames) * dt
+	check.call("gather_started", gather_started and live_frames > 100)
+	check.call("hemp_three_plucks_fixed", hit_phases.size() == 3 and hemp.dead)
+	var ph_ok := hit_phases.size() == 3
 	for hp in hit_phases:
-		if absf(float(hp) - 0.56) > 0.07:
+		if absf(float(hp) - 0.56) > 0.06:
 			ph_ok = false
 	check.call("pluck_hit_at_phase_056", ph_ok)
+	# 固定 ≈3.0s 一次采完（全程连续匀速、中间没有停顿帧、没有节点跳变、结束时刚好走满）
+	check.call("hemp_fixed_3s", absf(hemp_secs - 3.0) <= 0.10)
+	check.call("bar_no_stall_no_jump", stall == 0 and non_mono == 0 and max_step < 0.05)
+	check.call("bar_full_at_end", end_pd >= 2.98)
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 	check.call("pluck_phase_released", player.model.pluck_phase < -0.5 and not player.model.pluck_active)
-	# 树：5 刀固定，进度同样连续走（每刀 20% 缓慢填，不再节点跳）
+	# 树：5 刀固定，连续过程 ≈4.56s（5 记×1.0s，末刀命中在 0.56 相位），进度条同样不停顿
 	var tree := _spawn_tree(Vector3(3.0, 0.0, -1.4), 9601, 1.0)
 	player.global_position = Vector3(2.2, 0.0, -1.4)
 	player.yaw = PI * 0.5
@@ -5858,13 +5863,14 @@ func _run_gatherbar_test() -> void:
 	player.facing = Vector3(-sin(player.yaw), 0.0, -cos(player.yaw))
 	await get_tree().physics_frame
 	player.try_attack()
-	var t_samples: Array = []
-	var t_prev := 0.0
-	var t_inter := 0
-	var t_max_step := 0.0
+	var t_live := 0
+	var t_stall := 0
 	var t_non_mono := 0
+	var t_max_step := 0.0
+	var t_prev := -1.0
 	var t_hits := 0
 	var t_last_eff := 0.0
+	var t_end_pd := 0.0
 	for i in 900:
 		await get_tree().physics_frame
 		var pd2: float = tree.progress_display()
@@ -5872,21 +5878,27 @@ func _run_gatherbar_test() -> void:
 			t_last_eff = tree.eff_hits
 			t_hits += 1
 		if tree.dead or not player.gathering:
+			t_end_pd = pd2
 			break
-		t_samples.append(pd2)
-		if pd2 < t_prev - 0.0005:
-			t_non_mono += 1
-		t_max_step = maxf(t_max_step, pd2 - t_prev)
-		t_prev = pd2
-		if fmod(pd2 * 5.0, 1.0) > 0.08 and fmod(pd2 * 5.0, 1.0) < 0.92:
-			t_inter += 1
+		if pd2 > 0.0001:
+			if t_prev >= 0.0:
+				t_live += 1
+				var d2 := pd2 - t_prev
+				if d2 < 0.0005:
+					t_stall += 1
+				if d2 < -0.0005:
+					t_non_mono += 1
+				t_max_step = maxf(t_max_step, d2)
+			t_prev = pd2
+	var tree_secs := float(t_live) * dt
 	check.call("tree_five_hits_fixed", t_hits == 5 and tree.dead)
-	check.call("tree_bar_smooth", t_inter >= 60 and t_max_step < 0.08 and t_non_mono == 0)
-	print("GATHERBAR_RESULT pass=%d fail=%d samples=%d tree_samples=%d hit_phases=%s items=%s" % [int(cnts["pass"]), int(cnts["fail"]), samples.size(), t_samples.size(), str(hit_phases), ",".join(results)])
+	check.call("tree_continuous_456s", absf(tree_secs - 4.56) <= 0.15)
+	check.call("tree_bar_no_stall", t_stall == 0 and t_non_mono == 0 and t_max_step < 0.05 and t_end_pd >= 4.98)
+	print("GATHERBAR_RESULT pass=%d fail=%d hemp_frames=%d(%.2fs) tree_frames=%d(%.2fs) hit_phases=%s items=%s" % [int(cnts["pass"]), int(cnts["fail"]), live_frames, hemp_secs, t_live, tree_secs, str(hit_phases), ",".join(results)])
 	get_tree().quit(0 if int(cnts["fail"]) == 0 else 1)
 
 
-# —————————————————— v0.74 采麻走条 + 相位对齐 俯视角 HUD 演示（--gatherbardemo，约 6s） ——————————————————
+# —————————————————— v0.75 连续固定时长采集 俯视角 HUD 演示（--gatherbardemo，约 6.5s） ——————————————————
 func _setup_gatherbardemo() -> void:
 	player.demo_control = false
 	player.demo_move = Vector3.ZERO
@@ -5907,7 +5919,7 @@ func _setup_gatherbardemo() -> void:
 		hud.visible = true
 		hud.title_alpha = 0.0
 		hud.close_bag()
-		hud.show_toast("v0.74 采麻：进度条随拔采动作缓慢连续走（不再按节点跳格）")
+		hud.show_toast("v0.75 采麻：连续固定时长 ≈3.0s，进度条全程匀速走满（中途不停顿）")
 	for r in get_tree().get_nodes_in_group("resources"):
 		if is_instance_valid(r) and (r as Node3D).global_position.distance_to(Vector3(0.0, 0.0, 0.0)) < 12.0:
 			r.queue_free()
@@ -5935,18 +5947,18 @@ func _run_gatherbardemo(delta: float) -> void:
 				_gb_step = 1
 				_gb_t = 0.0
 				hud._touch_down(301, hud._fire_c())
-				hud.show_toast("① 按住「采麻」：进度条从 0 开始随着手伸进麻丛→拔出缓慢连续填满（0.616s 拔出瞬间刚好走满半条）")
+				hud.show_toast("① 按住「采麻」：进度条从 0 开始全程匀速直线走满，中间不停、不顿、不跳格")
 		1:
-			if _gb_t >= 2.62:
+			if _gb_t >= 3.45:
 				hud._touch_up(301)
 				hud.move_vec = Vector2.ZERO
 				_gb_step = 2
 				_gb_t = 0.0
-				hud.show_toast("② 固定 2 次拔采拔完（第 2 条同样连续走满）→ 掉布料；手拔出瞬间 = 命中/碎屑/走满 同一帧")
+				hud.show_toast("② 固定 3 次拔采连续拔完一丛麻（≈3.0s）→ 掉布料；拔出瞬间 = 命中/碎屑/走满 同一帧")
 		2:
-			if _gb_t >= 1.9:
+			if _gb_t >= 2.0:
 				_gb_step = 3
 				_gb_t = 0.0
-				hud.show_toast("v0.74 采麻动作相位与命中/进度对齐（p=0.56 拔出瞬间），进度条缓慢走条不再节点跳")
+				hud.show_toast("v0.75 采集是连续固定时长过程：麻 3 记×1.17s≈3.0s · 树/矿 5 刀×1.0s≈4.56s")
 		3:
 			pass

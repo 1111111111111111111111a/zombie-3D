@@ -14,6 +14,8 @@ v0.73 穿戴装备第一批：**粗麻背心 + 粗麻短裤**（采麻得来的�
 
 v0.74 修采麻进度条与采麻动作：① **进度条改「缓慢连续走条」**——不再只在命中帧按节点跳格（原 0 → 50% → 100% 两跳），`ResourceNode3D` 新增连续显示值 `live_prog` / `set_live_progress()` / `clear_live_progress()` / `progress_display()`，`Player3D._update_gather_progress_vis()` 采集每帧按当前这一记的出手进度（起手 → 命中帧，轻微缓入缓出）把显示进度连续填到下一格：麻丛每拔一次 1.10s 内 0→50%、50%→100% 缓慢走满（p=0.56 拔出瞬间刚好走满并结算），世界里的进度条与右下采麻键外圈进度弧同源同步；砍树 / 挖矿 / 挖掘同样改连续走条（固定命中次数与采集规则不变，树的进度条每刀缓慢填 20%、5 刀碎，中断仍保留 50% 并清掉连续值）。② **采麻动作相位与挥动/命中对齐**——原来拔采动画相位用自由累加的 `_pluck_t`（每记多 1 帧会漂移、命中时手可能还没拔出），改为 `Humanoid.pluck_phase` 由 `Player3D` 按这一记的 `_swing_dur - _swing_t` 写入（0→1.10s 正好一周期，p=0.56 拔出瞬间 = 命中 = 碎屑/走满同一帧，未出手时停在起手位）。新增 `--gatherbar`（9 项无头断言：多值连续、无节点跳变、命中前走满、2 次拔采固定、命中相位 0.56±0.07、树 5 刀连续）与 `--gatherbardemo`（5.6s 俯视角 + 手机 HUD 采麻走条演示）。验收视频 `docs/gather_bar_v074.mp4`。
 
+v0.75 采集改成**一次连续的固定时长过程**（进度条中途不再顿/跳）：`ResourceNode3D.HITS_HEMP` 2→3，采麻固定 3 次拔采拔完一丛；`Player3D` 新增 `PLUCK_DUR 1.17`、`gather_cycles_done / gather_cycles_need / gather_base_eff`，一次采集开始就按「目标剩余进度 ÷ 每记 +1」算好要采几记，单记收势瞬间无缝接下一记（不留 1 帧空档），`_update_gather_progress_vis()` 重写为按整段固定时长算出**匀速直线**进度：`elapsed = 已采记数×单记 + (单记 − 剩余挥动时间)`，`frac = elapsed / ((记数 − 1 + 命中相位) × 单记)` 每帧写 `live_prog`（世界里进度条与右下采麻键外圈进度弧同源）。固定时长：采麻 3 记×1.17s ≈ **3.0s**（最后一记拔出在 0.56 相位 = 2.995s）、砍树/挖矿 5 刀×1.0s ≈ **4.56s**、工兵铲挖掘 5 记×1.8s ≈ 7.74s；中途松手/走开仍按旧规则保留 50% 进度并清掉连续值。`Humanoid.PLUCK_PERIOD` 改 1.17，拔采相位仍与走条/命中同一帧。`--gatherbar` 改为 10 项新口径断言（麻 3 次拔采固定、命中相位 0.56±0.06、全程 2.97s≈3.0s、逐帧无停顿无跳变单调递增、死亡帧满格；树 5 刀固定、4.53s≈4.56s 同样连续）；`--gatherbardemo` 改 3 记连续 ≈3.0s；`--geardemo` 采麻按住 2.8→3.45s。验收视频 `docs/gather_bar_v075.mp4`。
+
 ## 运行
 
 ```bash
@@ -27,8 +29,8 @@ godot --path . -- --mobgunclose
 godot --path . -- --builddemo          # v0.56 建造系统俯视角 + 手机 HUD 演示（约 35s，或手动 U 键自由建造）
 godot --path . --headless --fixed-fps 30 -- --build   # v0.56 建造系统无头自动化测试（19 项断言）
 godot --path . -- --geardemo           # v0.73 穿戴装备（粗麻背心/短裤）俯视角 + 手机 HUD 演示
-godot --path . -- --gatherbardemo      # v0.74 采麻进度条缓慢走条 + 动作相位对齐演示（约 6s）
-godot --path . --headless --fixed-fps 60 --quit-after 2000 -- --gatherbar   # v0.74 采麻走条/相位无头测试（9 项断言）
+godot --path . -- --gatherbardemo      # v0.75 连续固定时长采集演示（采麻 3 记 ≈3.0s，约 6.5s）
+godot --path . --headless --fixed-fps 60 --quit-after 2000 -- --gatherbar   # v0.75 连续固定时长采集无头测试（10 项断言）
 godot --path . --headless --fixed-fps 60 --quit-after 300 -- --gear   # v0.73 穿戴装备无头测试（12 项断言）
 
 # 自动演示（不接管输入，会走完砍树→挖矿→三只游荡者→破障冲撞者→收尾）

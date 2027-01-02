@@ -18,7 +18,7 @@ const STUMP_TIME := 3.0
 const RESPAWN_TREE := 26.0
 const RESPAWN_ROCK := 24.0
 const RARE_CHANCE := 0.15
-const HITS_HEMP := 2.0
+const HITS_HEMP := 3.0
 const RESPAWN_HEMP := 18.0
 
 # 美术定稿模型（GLB：原点 y=0、线性顶点色；树橡树 v9 / 松树 v7，石矿 v4）

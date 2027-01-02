@@ -156,6 +156,7 @@ var _dig_toss_done := false
 var pluck_active := false       # 徒手拔采麻丛循环（由 player3d 采集状态每帧驱动，抄《明日之后》采麻）
 var pluck_target: Node3D = null # 当前采麻目标麻丛
 var pluck_phase := -1.0            # v0.74 采麻相位（秒，由 player3d 按这一记的挥动时间写入；-1 时回退自由累加的 _pluck_t）
+const PLUCK_PERIOD := 1.17         # v0.75 采麻一记周期（与 Player3D.PLUCK_DUR 一致：3 记连续拔完一丛麻≈3.0s）
 var _pluck_t := 0.0
 var _pluck_w := 0.0
 var loot_active := false         # 蹲下翻找补给箱（由 main 搜刮状态每帧驱动）
@@ -6338,7 +6339,7 @@ func _pluck_lunge(u: float) -> float:
 func _pose_pluck_hemp() -> void:
 	var q_id := Quaternion.IDENTITY
 	root_visual.rotation = Vector3.ZERO
-	var ph := fposmod((pluck_phase if pluck_phase >= 0.0 else _pluck_t) / 1.10, 1.0)
+	var ph := fposmod((pluck_phase if pluck_phase >= 0.0 else _pluck_t) / PLUCK_PERIOD, 1.0)
 
 	var b_m := Vector3(0.0, 0.78, -0.88)
 	if pluck_target != null and is_instance_valid(pluck_target):
