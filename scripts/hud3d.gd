@@ -920,25 +920,6 @@ func _bag_filter_close_rect() -> Rect2:
 	var fp := _bag_filter_popup_rect()
 	return Rect2(fp.position.x + fp.size.x - 84.0, fp.position.y + 12.0, 70.0, 30.0)
 
-# —— 制作页：整面板 2 列 × 4 行配方卡片（随身绷带/弹药箱 + 6 个工具/保养配方） ——
-func _bag_recipes() -> Array:
-	if player == null:
-		return []
-	var out: Array = []
-	out.append_array(Player3D.CRAFT_RECIPES)
-	out.append_array(Player3D.TOOL_RECIPES)
-	return out
-
-func _bag_recipe_rect(i: int) -> Rect2:
-	var pr := _bag_panel_rect()
-	var col := i % 2
-	var row := int(i / 2)
-	return Rect2(pr.position.x + 24.0 + float(col) * 524.0, pr.position.y + 124.0 + float(row) * 122.0, 512.0, 112.0)
-
-func _bag_craft_btn_rect(i: int) -> Rect2:
-	var r := _bag_recipe_rect(i)
-	return Rect2(r.position.x + r.size.x - 112.0, r.position.y + r.size.y - 44.0, 100.0, 34.0)
-
 # —— 右侧：人物实时预览 + 8 个装备槽（左列 头盔/护甲/鞋子/裤子，右列 主武器/副武器/背包/挂饰） ——
 func _bag_char_panel_rect() -> Rect2:
 	var pr := _bag_panel_rect()
@@ -1241,27 +1222,10 @@ func _bag_click(pos: Vector2) -> bool:
 	if _bag_close_rect().has_point(pos) or not _bag_panel_rect().has_point(pos):
 		close_bag()
 		return true
-	for bi in 2:
-		if _bag_tab_rect(bi).has_point(pos):
-			bag_tab = bi
-			bag_discard_arm = ""
-			bag_discard_arm_t = 0.0
-			bag_detail_open = false
-			bag_filter_open = false
-			bag_wep_open = false
-			return true
-	if bag_tab == 1:
-		# 制作页：8 张配方卡片（随身绷带/弹药箱 + 6 个工具/保养）
-		var recipes := _bag_recipes()
-		for j in recipes.size():
-			if _bag_craft_btn_rect(j).has_point(pos):
-				var rid := String(recipes[j]["id"])
-				flash_button("craft_" + rid, 0.24)
-				trigger_ui("craft:" + rid)
-				return true
+	if _bag_tab_rect(0).has_point(pos):
 		return true
 
-	# —— 道具页（左格位 + 右人物与装备槽） ——
+	# —— 背包页（左格位 + 右人物与装备槽；背包里不做制作，制作去工作台） ——
 	if bag_wep_open:
 		if _bag_wep_close_rect().has_point(pos) or not _bag_wep_popup_rect().has_point(pos):
 			bag_wep_open = false
@@ -1606,20 +1570,12 @@ func _draw_bag_panel(c: Control) -> void:
 	c.draw_style_box(_sb_card, clr)
 	_draw_outlined(c, Vector2(clr.position.x, clr.position.y + 29.0), "关闭", 20, Color(1.0, 0.86, 0.62), HORIZONTAL_ALIGNMENT_CENTER, clr.size.x, 4)
 
-	# 顶部箱子页签：0 道具 / 1 制作
-	var tab_names := ["道具", "制作"]
-	for bi in 2:
-		var tr := _bag_tab_rect(bi)
-		var on := (bag_tab == bi)
-		c.draw_rect(tr, Color(0.34, 0.28, 0.12, 0.96) if on else Color(0.12, 0.13, 0.12, 0.96))
-		c.draw_rect(tr, Color(1.0, 0.82, 0.38, 0.9) if on else Color(0.6, 0.6, 0.55, 0.35), false, 2.0)
-		if on:
-			c.draw_rect(Rect2(tr.position.x + 12.0, tr.position.y + tr.size.y - 4.0, tr.size.x - 24.0, 3.0), Color(1.0, 0.84, 0.40, 0.95))
-		_draw_outlined(c, Vector2(tr.position.x, tr.position.y + 25.0), String(tab_names[bi]), 18, Color(1.0, 0.92, 0.66) if on else Color(0.80, 0.80, 0.76), HORIZONTAL_ALIGNMENT_CENTER, tr.size.x, 3)
-
-	if bag_tab == 1:
-		_draw_bag_craft_page(c, pr)
-		return
+	# 顶部：背包页签（v0.83.1 按用户口径：背包里不能制作，制作全部走工作台，不再有「制作」页）
+	var tr := _bag_tab_rect(0)
+	c.draw_rect(tr, Color(0.34, 0.28, 0.12, 0.96))
+	c.draw_rect(tr, Color(1.0, 0.82, 0.38, 0.9), false, 2.0)
+	c.draw_rect(Rect2(tr.position.x + 12.0, tr.position.y + tr.size.y - 4.0, tr.size.x - 24.0, 3.0), Color(1.0, 0.84, 0.40, 0.95))
+	_draw_outlined(c, Vector2(tr.position.x, tr.position.y + 25.0), "物资", 18, Color(1.0, 0.92, 0.66), HORIZONTAL_ALIGNMENT_CENTER, tr.size.x, 3)
 
 	_bag_preview_sync()
 	_draw_bag_cells(c, pr)
@@ -1848,26 +1804,6 @@ func _draw_bag_filter_popup(c: Control) -> void:
 		_draw_outlined(c, fr.position + Vector2(18.0, 30.0), String(BAG_FILTER_NAMES[fi]), 19, Color(1.0, 0.94, 0.72) if on else Color(0.90, 0.90, 0.84), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
 		_draw_outlined(c, Vector2(fr.position.x, fr.position.y + 30.0), "%d 件" % cnt, 15, Color(0.86, 0.80, 0.56) if on else Color(0.66, 0.70, 0.64), HORIZONTAL_ALIGNMENT_RIGHT, fr.size.x - 16.0, 3)
 		c.draw_string(font, fr.position + Vector2(18.0, 56.0), descs[fi], HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.58, 0.62, 0.56) if not on else Color(0.20, 0.17, 0.08))
-
-
-func _draw_bag_craft_page(c: Control, pr: Rect2) -> void:
-	c.draw_string(font, Vector2(pr.position.x + 26.0, pr.position.y + 116.0), "就地制作 · 无需工作台（工具类需靠近对应工作台或野外直接做）", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.66, 0.70, 0.62))
-	var recipes := _bag_recipes()
-	for j in recipes.size():
-		var rec: Dictionary = recipes[j]
-		var rid := String(rec["id"])
-		var r := _bag_recipe_rect(j)
-		c.draw_style_box(_sb_card, r)
-		_draw_recipe_icon(c, rec, r.position + Vector2(46.0, 48.0), 1.18)
-		_draw_outlined(c, r.position + Vector2(88.0, 34.0), String(rec["name"]), 19, Color(1.0, 0.92, 0.72), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-		c.draw_string(font, Vector2(r.position.x + 88.0, r.position.y + 58.0), String(rec.get("sub", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.70, 0.74, 0.68))
-		var ct := _bag_cost_text(rec["cost"])
-		c.draw_string(font, Vector2(r.position.x + 22.0, r.position.y + 94.0), "材料：" + String(ct[0]), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0, 0.52, 0.42) if bool(ct[1]) else Color(0.80, 0.96, 0.80))
-		var btn := _bag_craft_btn_rect(j)
-		c.draw_style_box(_sb_btn_ok, btn)
-		_draw_outlined(c, Vector2(btn.position.x, btn.position.y + 24.0), "制作", 17, Color(0.18, 0.14, 0.06), HORIZONTAL_ALIGNMENT_CENTER, btn.size.x, 3)
-		if _flash.has("craft_" + rid):
-			c.draw_rect(btn.grow(2.0), Color(0.55, 1.0, 0.62, 0.6 * clampf(float(_flash["craft_" + rid]) / 0.24, 0.0, 1.0)), false, 3.0)
 
 
 func _draw_bag_wep_popup(c: Control) -> void:

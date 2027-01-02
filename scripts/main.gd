@@ -3499,25 +3499,14 @@ func _run_survival(delta: float) -> void:
 
 	if _sv_once("bite_wave", t >= 17.6):
 		_spawn_mob_ring([40.0, 220.0], 2.0, true)
-		hud.show_toast("再受点伤，打开背包制作物资并吃罐头")
+		hud.show_toast("再受点伤，打开背包吃罐头（v0.83.1 背包里不能制作，制作去工作台）")
 	if _sv_once("bag_open", t >= 19.2):
 		for z in get_tree().get_nodes_in_group("zombies"):
 			if not z.dead:
 				z.queue_free()
 		hud._touch_down(3, hud._bag_c())
 		hud._touch_up(3)
-	if _sv_once("tab_craft", t >= 19.7):
-		# v0.83：背包改成「道具 / 制作」两个页签，先去制作页再点配方卡片
-		_click_bag_btn(hud._bag_tab_rect(1).get_center(), 4)
-	if _sv_once("craft_b", t >= 20.6):
-		_click_bag_btn(hud._bag_craft_btn_rect(0).get_center(), 4)
-	if _sv_once("craft_s", t >= 21.5):
-		_click_bag_btn(hud._bag_craft_btn_rect(1).get_center(), 4)
-	if _sv_once("craft_r", t >= 22.4):
-		_click_bag_btn(hud._bag_craft_btn_rect(1).get_center(), 4)
-	if _sv_once("tab_items_back", t >= 22.95):
-		_click_bag_btn(hud._bag_tab_rect(0).get_center(), 4)
-	if _sv_once("eat_food", t >= 23.4):
+	if _sv_once("eat_food", t >= 20.6):
 		# v0.82：先点背包格位里的「罐头」，再点右侧详情的「使用」（自动收起面板开始吃 2.4s）
 		var food_i := -1
 		var sh_entries: Array = player.bag_entries()
@@ -3531,7 +3520,7 @@ func _run_survival(delta: float) -> void:
 			_click_bag_btn(use_p, 6)
 	if _sv_once("slot_sg", t >= 26.8):
 		hud.trigger_ui("slot_shotgun")
-		hud.show_toast("切猎枪验证：搜刮 + 制作的备弹已到账")
+		hud.show_toast("切猎枪验证：搜刮到的备弹已到账")
 	if _sv_once("report", t >= 28.8):
 		var ra := player.model.reserve_ammo
 		print("SURVIVAL_RESULT kills=%d crates=%d bandage_heals=%d food_heals=%d crafts=%d inv=%s reserve=%s hp=%.1f" % [kills, int(_sv_stats["crates"]), int(_sv_stats["bandage_heals"]), int(_sv_stats["food_heals"]), int(_sv_stats["crafts"]), str(player.inv), str(ra), player.hp])
@@ -3823,12 +3812,9 @@ func _run_toolb(delta: float) -> void:
 			"openbag":
 				player.add_item("parts", 8)
 				hud.open_bag()
-				hud.bag_tab = 1
 			"craftcrow":
-				# 通过真实背包点击路径点撬棍配方（v0.83 制作页合并 8 张卡：随身 0-1 + 工具 2-7，撬棍索引 4）
-				var bc := hud._bag_craft_btn_rect(4).get_center()
-				hud._touch_down(51, bc)
-				hud._touch_up(51)
+				# v0.83.1 背包里不能制作：撬棍走工作台同源的配方制作动作（craft: 路由 -> player.craft_recipe）
+				hud.trigger_ui("craft:tool_crowbar")
 				print("TOOLB_CRAFT_CLICK broken_after=", player.is_weapon_broken("crowbar"), " dur=", player.weapon_cur_dur("crowbar"), " cur_wep=", player.model.weapon_kind)
 			"closebag":
 				var cc := hud._bag_close_rect().get_center()
@@ -5905,33 +5891,18 @@ func _run_bag_test() -> void:
 	check.call("discard_two_tap", armed_ok and after_ok and not hud.bag_detail_open)
 	# 10) 装备不可丢弃；材料/耗材可丢
 	check.call("gear_no_discard", not player.bag_discard("hemp_vest") and player.bag_item_count("hemp_vest") == 1)
-	# 11) 「制作」页签：合并 8 张配方卡（随身 2 + 工具 6），卡片互不重叠、按钮在卡内；真实点击制作撬棍（索引 4）+ 做绷带（索引 0）
-	hud._touch_down(313, hud._bag_tab_rect(1).get_center())
+	# 11) v0.83.1 用户口径「背包里面不能制作」：背包只有「物资」一页，无制作页/配方卡 API，点旧制作页签位置也不会进制作；
+	#     制作能力本身仍在（工作台同源的 player.craft_recipe 正常出绷带）
+	var no_craft_ui: bool = (not hud.has_method("_bag_recipes")) and (not hud.has_method("_bag_recipe_rect")) and (not hud.has_method("_bag_craft_btn_rect")) and (not hud.has_method("_draw_bag_craft_page")) and hud.bag_tab == 0
+	var tab1_r: Rect2 = hud._bag_tab_rect(1)
+	hud._touch_down(313, tab1_r.get_center())
 	hud._touch_up(313)
-	var recipes: Array = hud._bag_recipes()
-	var cards_ok: bool = hud.bag_tab == 1 and recipes.size() == Player3D.CRAFT_RECIPES.size() + Player3D.TOOL_RECIPES.size() and recipes.size() == 8
-	for i in recipes.size():
-		var rr: Rect2 = hud._bag_recipe_rect(i)
-		var br: Rect2 = hud._bag_craft_btn_rect(i)
-		if not pr.encloses(rr) or not rr.encloses(br):
-			cards_ok = false
-		for j in range(i + 1, recipes.size()):
-			if rr.intersects(hud._bag_recipe_rect(j)):
-				cards_ok = false
-	player.inv["parts"] = 8
-	player.weapon_broken["crowbar"] = true
-	player.weapon_dur["crowbar"] = 0.0
-	hud._touch_down(314, hud._bag_craft_btn_rect(4).get_center())
-	hud._touch_up(314)
-	var crow_ok: bool = not player.is_weapon_broken("crowbar") and player.weapon_cur_dur("crowbar") > 50.0
+	var still_no_craft: bool = hud.bag_tab == 0 and hud.bag_open and not hud.bag_wep_open and not hud.bag_detail_open
 	player.inv["cloth"] = 4
 	var band_before: int = int(player.inv["bandage"])
-	hud._touch_down(316, hud._bag_craft_btn_rect(0).get_center())
-	hud._touch_up(316)
-	check.call("craft_page_8cards_click", cards_ok and crow_ok and int(player.inv["bandage"]) == band_before + 1 and int(player.inv["cloth"]) == 2)
-	# 12) 回「道具」页 + 装备槽按钮穿脱 + 主副武器浮层（点底栏 / 点主武器槽 / 点「副」换 UZI / 返回）
-	hud._touch_down(315, hud._bag_tab_rect(0).get_center())
-	hud._touch_up(315)
+	var craft_ok: bool = player.craft_recipe("bandage") and int(player.inv["bandage"]) == band_before + 1 and int(player.inv["cloth"]) == 2
+	check.call("no_crafting_in_bag", no_craft_ui and still_no_craft and craft_ok)
+	# 12) 装备槽按钮穿脱 + 主副武器浮层（点底栏 / 点主武器槽 / 点「副」换 UZI / 返回）
 	var t0_ok: bool = hud.bag_tab == 0
 	hud._touch_down(317, hud._bag_gear_btn_rect(1).get_center())
 	hud._touch_up(317)
@@ -6039,21 +6010,15 @@ func _run_bagshot(delta: float) -> void:
 				_bagshot_t = 0.0
 				_bagshot_step = 2
 				hud.bag_wep_open = false
-				hud.bag_tab = 1
+				hud.bag_sel = "food"
+				hud.bag_detail_open = true
 		2:
 			if _bagshot_t >= 1.6:
 				_bagshot_t = 0.0
 				_bagshot_step = 3
-				hud.bag_tab = 0
-				hud.bag_sel = "food"
-				hud.bag_detail_open = true
-		3:
-			if _bagshot_t >= 1.6:
-				_bagshot_t = 0.0
-				_bagshot_step = 4
 				hud.bag_detail_open = false
 				hud.bag_filter_open = true
-		4:
+		3:
 			if _bagshot_t >= 1.6 and not _bagdemo_done:
 				_bagdemo_done = true
 				print("BAG_SHOT_DONE")
@@ -6159,29 +6124,22 @@ func _run_bagdemo(delta: float) -> void:
 			if _bagdemo_t >= 1.45:
 				_bagdemo_t = 0.0
 				_bagdemo_step = 16
-				_ud_tap(hud._bag_tab_rect(1).get_center(), 419)
-				hud.show_toast("⑯ 切「制作」页签：随身绷带/弹药箱 + 石斧/石镐/撬棍/工兵铲/火把/保养 8 张卡")
+				_ud_tap(hud._bag_equip_slot_rect("weapon_main").get_center(), 421)
+				hud.show_toast("⑯ 点右侧主武器槽 → 弹武器选择浮层（任意武器装到主/副）")
 		16:
-			if _bagdemo_t >= 1.7:
+			if _bagdemo_t >= 1.6:
 				_bagdemo_t = 0.0
 				_bagdemo_step = 17
-				_ud_tap(hud._bag_tab_rect(0).get_center(), 420)
-				_ud_tap(hud._bag_equip_slot_rect("weapon_main").get_center(), 421)
-				hud.show_toast("⑰ 回道具页，点右侧主武器槽 → 弹武器选择浮层（任意武器装到主/副）")
+				var uzi_row := int(hud.WEP_PICK_ORDER.find("uzi"))
+				_ud_tap(hud._bag_wep_btn_rect(uzi_row, 1).get_center(), 422)
+				hud.show_toast("⑰ 点 UZI 的「副」：装到副武器槽，浮层收起，副武器槽显示 UZI")
 		17:
 			if _bagdemo_t >= 1.6:
 				_bagdemo_t = 0.0
 				_bagdemo_step = 18
-				var uzi_row := int(hud.WEP_PICK_ORDER.find("uzi"))
-				_ud_tap(hud._bag_wep_btn_rect(uzi_row, 1).get_center(), 422)
-				hud.show_toast("⑱ 点 UZI 的「副」：装到副武器槽，浮层收起，副武器槽显示 UZI")
-		18:
-			if _bagdemo_t >= 1.6:
-				_bagdemo_t = 0.0
-				_bagdemo_step = 19
 				_ud_tap(hud._bag_close_rect().get_center(), 423)
-				hud.show_toast("v0.83 背包：左格位 + 点格子弹详情/筛选浮层 · 右实时人物与 8 装备槽 · 主副武器浮层 · 制作页")
-		19:
+				hud.show_toast("v0.83 背包：左格位 + 点格子弹详情/筛选浮层 · 右实时人物与 8 装备槽 · 主副武器浮层（背包不制作，制作去工作台）")
+		18:
 			if _bagdemo_t >= 1.4 and not _bagdemo_done:
 				_bagdemo_done = true
 				print("BAG_DEMO_RESULT open=%s wood=%d bandage=%d hemps=%s hp=%.0f used=%d slots=%s" % [str(hud.bag_open), int(player.inv["wood"]), int(player.inv["bandage"]), str(player.is_gear_on("hemp_vest")), player.hp, player.bag_used_slots(), str(player.wep_slots)])
