@@ -232,7 +232,8 @@ func _reload_c() -> Vector2:
 	return Vector2(_w - 270.0, _h - 244.0)
 
 func _crouch_c() -> Vector2:
-	return Vector2(262.0, _h - 138.0)
+	# v0.83.4 按市面手游布局口径：下蹲挪到右侧、右下攻击键的下方偏右（不再放在左下摇杆旁）
+	return Vector2(_w - 74.0, _h - 46.0)
 
 func _switch_btn_c() -> Vector2:
 	# v0.83.3 按用户口径：切换武器挪到右下攻击键旁边（类似其他手游「跳跃」键的位置：攻击键右上侧）；
@@ -461,20 +462,8 @@ func _on_draw() -> void:
 		c.draw_style_box(_bar_fill, Rect2(bar.position.x, bar.position.y, fw, bar.size.y))
 		c.draw_rect(Rect2(bar.position.x + 4.0, bar.position.y + 3.0, maxf(0.0, fw - 8.0), 5.0), Color(1.0, 0.68, 0.58, 0.32))
 
-	# —— 右上：资源 ——
-	var rw := 252.0
-	var rx := _w - 24.0 - rw
-	var rh := _res_panel_height()
-	c.draw_style_box(_bg, Rect2(rx, 24.0, rw, rh))
-	var cw := 122.0
-	_draw_res_cell(c, Rect2(rx + 2.0, 26.0, cw, 40.0), "wood", "木材", wood, Color(0.90, 0.87, 0.80))
-	_draw_res_cell(c, Rect2(rx + 126.0, 26.0, cw, 40.0), "stone", "石头", stone, Color(0.90, 0.87, 0.80))
-	_draw_res_cell(c, Rect2(rx + 2.0, 66.0, cw, 40.0), "cloth", "布料", int(inv_counts.get("cloth", 0)), Color(0.78, 0.84, 0.60))
-	_draw_res_cell(c, Rect2(rx + 126.0, 66.0, cw, 40.0), "parts", "零件", int(inv_counts.get("parts", 0)), Color(0.76, 0.83, 0.92))
-	_draw_res_cell(c, Rect2(rx + 2.0, 106.0, cw, 40.0), "bandage", "绷带", int(inv_counts.get("bandage", 0)), Color(0.62, 1.0, 0.68))
-	_draw_res_cell(c, Rect2(rx + 126.0, 106.0, cw, 40.0), "food", "罐头", int(inv_counts.get("food", 0)), Color(1.0, 0.82, 0.44))
-	if crystal > 0:
-		_draw_res_cell(c, Rect2(rx + 2.0, 146.0, cw * 2.0 + 4.0, 40.0), "stone", "稀有矿", crystal, Color(0.74, 0.92, 0.97))
+	# —— 右上：小地图（v0.83.4 按用户口径：右上角换成地图，不再显示材料收集数量/进度）——
+	_draw_minimap(c)
 
 	# —— 采集交互提示（靠近可采集物时在底部中央显示）——
 	if prompt != "":
@@ -496,7 +485,6 @@ func _on_draw() -> void:
 		_draw_outlined(c, Vector2(0.0, 52.0), "击杀  %d" % kills, 24, Color(0.97, 0.93, 0.84), HORIZONTAL_ALIGNMENT_CENTER, _w, 6)
 
 	# —— 手机触屏操作 UI + 小字键盘快捷键提示 ——
-	_draw_pickup_feed(c)
 	if touch_ui:
 		_draw_touch_ui(c)
 		_draw_survival_buttons(c)
@@ -672,9 +660,13 @@ func _draw_touch_ui(c: Control) -> void:
 	# 6) toast
 	if _toast_t > 0.0 and _toast != "":
 		var a := clampf(_toast_t / 0.4, 0.0, 1.0)
+		# v0.83.4 右上换成小地图后顶部中央可用宽度变窄：长提示自动缩字号，居中在「生命条右缘 ~ 地图左缘」之间
 		var fsz := 20
 		var tw := font.get_string_size(_toast, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x
-		var bx := (_w - tw) * 0.5 - 22.0
+		if tw > 560.0:
+			fsz = maxi(12, int(floor(20.0 * 560.0 / tw)))
+			tw = font.get_string_size(_toast, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x
+		var bx := 690.0 - (tw + 44.0) * 0.5
 		var by := 68.0
 		var sb := StyleBoxFlat.new()
 		sb.bg_color = Color(0.05, 0.06, 0.06, 0.68 * a)
@@ -1363,36 +1355,114 @@ func _draw_surv_icon(c: Control, kind: String, p: Vector2, sc: float = 1.0) -> v
 			_draw_stone_icon(c, p - Vector2(18.0, 0.0))
 
 
-func _res_panel_height() -> float:
-	return 164.0 if crystal > 0 else 126.0
+func _map_panel_rect() -> Rect2:
+	# v0.83.4 右上角小地图面板（240×260：标题 30 + 220×220 地图 + 下边距 10）
+	return Rect2(_w - 24.0 - 240.0, 24.0, 240.0, 260.0)
 
 
-func _draw_res_cell(c: Control, r: Rect2, kind: String, label: String, val: int, col: Color) -> void:
-	var cy := r.get_center().y
-	if kind == "wood" or kind == "stone":
-		_draw_surv_icon(c, kind, Vector2(r.position.x + 20.0, cy), 0.62)
-	else:
-		_draw_surv_icon(c, kind, Vector2(r.position.x + 22.0, cy), 0.56)
-	_draw_outlined(c, Vector2(r.position.x + 38.0, cy + 6.0), label, 15, col, HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-	_draw_outlined(c, Vector2(r.position.x + 68.0, cy + 6.0), "×%d" % val, 16, Color(0.99, 0.97, 0.92), HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 74.0, 4)
+func _map_inner_rect() -> Rect2:
+	var pr := _map_panel_rect()
+	return Rect2(pr.position.x + 10.0, pr.position.y + 30.0, 220.0, 220.0)
 
 
-func _draw_pickup_feed(c: Control) -> void:
-	if bag_open or _pickup_feed.is_empty():
-		return
-	var base_y := 24.0 + _res_panel_height() + 26.0
-	var rx := _w - 24.0
-	for i in range(mini(_pickup_feed.size(), 4)):
-		var e: Dictionary = _pickup_feed[i]
-		var a := clampf(float(e["t"]) / 0.5, 0.0, 1.0)
-		var col: Color = e["col"]
-		col.a = a
-		var yy := base_y + float(i) * 30.0
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.06, 0.07, 0.06, 0.55 * a)
-		sb.set_corner_radius_all(6)
-		c.draw_style_box(sb, Rect2(rx - 216.0, yy - 20.0, 216.0, 26.0))
-		_draw_outlined(c, Vector2(rx - 210.0, yy), String(e["text"]), 16, col, HORIZONTAL_ALIGNMENT_RIGHT, 204.0, 4)
+func _map_pt(wx: float, wz: float, ir: Rect2) -> Vector2:
+	# 世界 (x, z) → 地图像素：北（-z）朝上，东（+x）朝右；整张 128×128 局部图铺满内框
+	var sc := ir.size.x / WorldMap3D.SIZE
+	return Vector2(ir.position.x + (wx + WorldMap3D.HALF) * sc, ir.position.y + (wz + WorldMap3D.HALF) * sc)
+
+
+func _draw_minimap(c: Control) -> void:
+	var pr := _map_panel_rect()
+	var ir := _map_inner_rect()
+	var sc := ir.size.x / WorldMap3D.SIZE
+	c.draw_style_box(_bg, pr)
+	# 标题 + 指北
+	c.draw_string(font, Vector2(pr.position.x + 12.0, pr.position.y + 21.0), "营地 · 周边", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.94, 0.90, 0.78))
+	var nx := pr.position.x + pr.size.x - 38.0
+	var ny := pr.position.y + 16.0
+	_draw_outlined(c, Vector2(nx - 12.0, ny + 4.0), "N", 13, Color(0.86, 0.92, 0.98), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	c.draw_colored_polygon(PackedVector2Array([Vector2(nx + 8.0, ny - 8.0), Vector2(nx + 4.0, ny + 3.0), Vector2(nx + 12.0, ny + 3.0)]), Color(0.86, 0.92, 0.98, 0.92))
+
+	# 底色（地表）
+	c.draw_rect(ir, Color(0.075, 0.105, 0.085, 0.96))
+	# 林地 / 采石场 / 加油站水泥台
+	c.draw_circle(_map_pt(WorldMap3D.WOODS_C.x, WorldMap3D.WOODS_C.y, ir), WorldMap3D.WOODS_R * sc, Color(0.085, 0.185, 0.105, 0.85))
+	c.draw_circle(_map_pt(WorldMap3D.QUARRY_C.x, WorldMap3D.QUARRY_C.y, ir), WorldMap3D.QUARRY_R * sc, Color(0.235, 0.205, 0.155, 0.88))
+	var gp1 := _map_pt(WorldMap3D.GAS_PAD_MIN.x, WorldMap3D.GAS_PAD_MIN.y, ir)
+	var gp2 := _map_pt(WorldMap3D.GAS_PAD_MAX.x, WorldMap3D.GAS_PAD_MAX.y, ir)
+	c.draw_rect(Rect2(gp1, gp2 - gp1), Color(0.20, 0.20, 0.185, 0.92))
+	# 河（南侧 z > RIVER_MUD_Z 先泥滩后水面）
+	var y_mud := _map_pt(0.0, WorldMap3D.RIVER_MUD_Z, ir).y
+	var y_riv := _map_pt(0.0, WorldMap3D.RIVER_NORTH_Z, ir).y
+	c.draw_rect(Rect2(ir.position.x, y_mud, ir.size.x, ir.end.y - y_mud), Color(0.19, 0.165, 0.115, 0.92))
+	c.draw_rect(Rect2(ir.position.x, y_riv, ir.size.x, ir.end.y - y_riv), Color(0.10, 0.20, 0.30, 0.96))
+	# 土路支线
+	var trc := Color(0.34, 0.30, 0.22, 0.9)
+	for tr in WorldMap3D.TRACKS:
+		var tp := PackedVector2Array()
+		for p in tr:
+			tp.append(_map_pt(p.x, p.y, ir))
+		if tp.size() >= 2:
+			c.draw_polyline(tp, trc, maxf(2.0, WorldMap3D.TRACK_HALF_W * 2.0 * sc), true)
+	# 主公路（先深色路基再亮色路面）
+	var rp := PackedVector2Array()
+	for p in WorldMap3D.ROAD_PTS:
+		rp.append(_map_pt(p.x, p.y, ir))
+	if rp.size() >= 2:
+		c.draw_polyline(rp, Color(0.11, 0.105, 0.095, 0.95), maxf(4.0, WorldMap3D.ROAD_HALF_W * 2.0 * sc + 2.0), true)
+		c.draw_polyline(rp, Color(0.42, 0.40, 0.35, 0.95), maxf(3.0, WorldMap3D.ROAD_HALF_W * 2.0 * sc), true)
+	# 分区文字
+	var lcol := Color(0.80, 0.84, 0.74, 0.62)
+	var p_w := _map_pt(WorldMap3D.WOODS_C.x, WorldMap3D.WOODS_C.y, ir)
+	c.draw_string(font, Vector2(p_w.x - 30.0, p_w.y + 4.0), "林地", HORIZONTAL_ALIGNMENT_CENTER, 60.0, 11, lcol)
+	var p_q := _map_pt(WorldMap3D.QUARRY_C.x, WorldMap3D.QUARRY_C.y, ir)
+	c.draw_string(font, Vector2(p_q.x - 30.0, p_q.y + 4.0), "采石场", HORIZONTAL_ALIGNMENT_CENTER, 60.0, 11, Color(0.90, 0.82, 0.66, 0.62))
+	var p_g := _map_pt(WorldMap3D.GAS_C.x, WorldMap3D.GAS_C.y, ir)
+	c.draw_string(font, Vector2(minf(p_g.x - 34.0, ir.end.x - 72.0), p_g.y + 20.0), "加油站", HORIZONTAL_ALIGNMENT_CENTER, 68.0, 11, Color(0.84, 0.84, 0.82, 0.76))
+	c.draw_string(font, Vector2(ir.position.x + 6.0, y_riv + 16.0), "河", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.62, 0.80, 0.94, 0.7))
+	# 营地范围圈 + 标注
+	var pc := _map_pt(WorldMap3D.CAMP_C.x, WorldMap3D.CAMP_C.y, ir)
+	c.draw_circle(pc, WorldMap3D.CAMP_R * sc, Color(0.95, 0.78, 0.40, 0.07))
+	c.draw_arc(pc, WorldMap3D.CAMP_R * sc, 0.0, TAU, 40, Color(0.95, 0.78, 0.40, 0.72), 1.6, true)
+	c.draw_string(font, Vector2(pc.x - 24.0, pc.y - WorldMap3D.CAMP_R * sc - 5.0), "营地", HORIZONTAL_ALIGNMENT_CENTER, 48.0, 11, Color(0.98, 0.84, 0.48, 0.9))
+	# 工作台（青点）与未搜刮补给箱（琥珀小方块）
+	for k in stations_ref.keys():
+		var st = stations_ref[k]
+		if is_instance_valid(st) and st is Node3D:
+			var sp: Vector3 = (st as Node3D).global_position
+			c.draw_circle(_map_pt(sp.x, sp.z, ir), 2.6, Color(0.55, 0.86, 1.0, 0.95))
+	for cr in crates_ref:
+		if is_instance_valid(cr) and cr is Node3D and not bool(cr.get("looted")):
+			var cp: Vector3 = (cr as Node3D).global_position
+			var mp := _map_pt(cp.x, cp.z, ir)
+			c.draw_rect(Rect2(mp.x - 2.5, mp.y - 2.5, 5.0, 5.0), Color(1.0, 0.80, 0.34, 0.95))
+	# 出口标记
+	for ex in [WorldMap3D.EXIT_EAST, WorldMap3D.EXIT_NORTH]:
+		var ep := _map_pt(ex.x, ex.y, ir)
+		c.draw_colored_polygon(PackedVector2Array([ep + Vector2(0.0, -4.5), ep + Vector2(4.0, 3.0), ep + Vector2(-4.0, 3.0)]), Color(0.52, 1.0, 0.62, 0.92))
+	# 丧尸（40m 内、未死：小红点）
+	if player != null and is_inside_tree():
+		var ppos3: Vector3 = player.global_position
+		for z in get_tree().get_nodes_in_group("zombies"):
+			if is_instance_valid(z) and z is Node3D and not bool(z.get("dead")):
+				var zp: Vector3 = (z as Node3D).global_position
+				if Vector2(zp.x - ppos3.x, zp.z - ppos3.z).length() <= 40.0:
+					c.draw_circle(_map_pt(zp.x, zp.z, ir), 2.6, Color(1.0, 0.34, 0.28, 0.95))
+		# 主角箭头（朝向 = player.facing）
+		var pp := _map_pt(ppos3.x, ppos3.z, ir)
+		var fv: Vector3 = player.facing
+		var dir := Vector2(fv.x, fv.z)
+		if dir.length() < 0.01:
+			dir = Vector2(0.0, -1.0)
+		dir = dir.normalized()
+		var perp := Vector2(-dir.y, dir.x)
+		var tip := pp + dir * 8.5
+		var b1 := pp - dir * 5.0 + perp * 4.8
+		var b2 := pp - dir * 5.0 - perp * 4.8
+		c.draw_colored_polygon(PackedVector2Array([tip + dir * 1.5, b1 - dir * 1.0, b2 - dir * 1.0]), Color(0.08, 0.07, 0.05, 0.85))
+		c.draw_colored_polygon(PackedVector2Array([tip, b1, b2]), Color(1.0, 0.94, 0.72, 1.0))
+	# 内框描边
+	c.draw_rect(ir, Color(1.0, 1.0, 0.95, 0.16), false, 1.5)
 
 
 func _bag_cell_sb(q: int) -> StyleBoxFlat:
