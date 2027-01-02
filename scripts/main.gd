@@ -6039,7 +6039,7 @@ func _setup_hudshot() -> void:
 		hud.touch_ui = true
 		hud.visible = true
 		hud.title_alpha = 0.0
-		hud.show_toast("① 主界面：右下主键 = 当前武器 UI（柴刀）· 右侧「切换」圆键 = 换主/副武器（待切 UZI）")
+		hud.show_toast("① 主界面：背包在左下角 · 右下主键 = 当前武器 UI（柴刀）· 攻击键旁「切换」圆键 = 换主/副武器（UZI）")
 	_cam_pos = player.global_position + CAM_OFFSET
 	for z in get_tree().get_nodes_in_group("zombies"):
 		if is_instance_valid(z) and (z as Node3D).global_position.distance_to(Vector3(0.5, 0.0, 0.5)) < 30.0:
@@ -6054,7 +6054,7 @@ func _run_hudshot(delta: float) -> void:
 				_hudshot_t = 0.0
 				_hudshot_step = 1
 				_ud_tap(hud._switch_btn_c(), 431)
-				hud.show_toast("② 点右侧「切换」圆键 → 主键变当前枪械 UI（UZI · 开火 · 弹匣/备弹），切换键显示柴刀")
+				hud.show_toast("② 点攻击键旁的「切换」圆键 → 主键变当前枪械 UI（UZI · 开火 · 弹匣/备弹），切换键显示柴刀")
 		1:
 			if _hudshot_t >= 1.6:
 				_hudshot_t = 0.0

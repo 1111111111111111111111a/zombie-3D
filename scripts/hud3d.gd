@@ -226,7 +226,7 @@ func _fire_c() -> Vector2:
 	return Vector2(_w - 140.0, _h - 128.0)
 
 func _aim_c() -> Vector2:
-	return Vector2(_w - 58.0, _h - 262.0)
+	return Vector2(_w - 58.0, _h - 298.0)
 
 func _reload_c() -> Vector2:
 	return Vector2(_w - 270.0, _h - 244.0)
@@ -235,8 +235,9 @@ func _crouch_c() -> Vector2:
 	return Vector2(262.0, _h - 138.0)
 
 func _switch_btn_c() -> Vector2:
-	# v0.83.2：主界面去掉底部「主/副武器」两格与「换」键；右侧放一个「切换武器」圆键（显示另一把武器的 UI）
-	return Vector2(_w - 434.0, _h - 168.0)
+	# v0.83.3 按用户口径：切换武器挪到右下攻击键旁边（类似其他手游「跳跃」键的位置：攻击键右上侧）；
+	# 瞄准键顺势上移一格，避免两键相碰
+	return Vector2(_w - 56.0, _h - 206.0)
 
 func _to_canvas_pos(screen_pos: Vector2) -> Vector2:
 	return canvas.get_global_transform_with_canvas().affine_inverse() * screen_pos
@@ -803,7 +804,8 @@ func _bandage_c() -> Vector2:
 	return Vector2(_w - 346.0, _h - 162.0)
 
 func _bag_c() -> Vector2:
-	return Vector2(_w - 260.0, _h - 138.0)
+	# v0.83.3 按用户口径：背包圆键放到视野左下角（虚拟摇杆正上方靠左边缘）
+	return Vector2(58.0, _h - 282.0)
 
 func _bag_panel_rect() -> Rect2:
 	return Rect2(_w * 0.5 - 550.0, _h * 0.5 - 320.0, 1100.0, 640.0)
