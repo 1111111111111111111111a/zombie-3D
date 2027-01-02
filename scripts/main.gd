@@ -189,6 +189,12 @@ var _normal_play := false           # 正常游玩（无任何命令行演示开
 var _any_user_flag := false
 var _save_file := "user://zombie3d_save.json"
 var _death_bags: Array = []         # 死亡掉落背包节点
+# v0.86 拾取同步 2D 规范：地面掉落物走近高亮、按右下主键手动拾取；丧尸尸体滞留可搜（搜尸面板）
+const Pickup3DScript := preload("res://scripts/pickup3d.gd")
+const PICKUP_REACH := 1.80
+const CORPSE_REACH := 2.00
+const INTERACT_THREAT_R := 2.60
+var _ground_pickups: Array = []     # 地上待拾取的 Pickup3D
 var _respawn_t := -1.0
 var _play_secs := 0.0
 var _save_timer := 0.0
@@ -1442,6 +1448,8 @@ func _build_hud() -> void:
 	player.hp_changed.connect(_on_hp_changed)
 	player.inv_changed.connect(_on_inv_changed)
 	player.hurt.connect(_on_player_hurt)
+	if not player.interact_used.is_connected(_on_player_interact):
+		player.interact_used.connect(_on_player_interact)
 	hud.set_hp(player.hp, Player3D.MAX_HP)
 	hud.set_inv(player.inv)
 	hud.player = player
@@ -1522,7 +1530,9 @@ func _on_zombie_died(z: Zombie3D) -> void:
 		hud.set_kills(kills)
 	_shake = maxf(_shake, 0.5)
 	if _survival_loot_on:
-		_spawn_zombie_loot(z)
+		_fill_corpse_loot(z)
+		if hud != null:
+			hud.show_toast("击倒%s — 走近尸体按主键搜尸" % (z.corpse_kind_title() if z != null and is_instance_valid(z) else "丧尸"))
 
 
 func _update_occlusion() -> void:
@@ -3349,37 +3359,188 @@ func _loot_col(kind: String) -> Color:
 	return Color(0.95, 0.93, 0.86)
 
 
-func _spawn_survival_pickup(kind: String, n: int, pos: Vector3, idx: int) -> void:
-	if n <= 0:
+# ———————————————— v0.86 拾取 / 搜尸（同步 2D 规范） ————————————————
+func _set_interact_target(t: Node, kind: String) -> void:
+	if player == null:
 		return
-	var k_name := kind
-	var amt := n
-	var cb := func() -> void:
-		if player == null or not is_instance_valid(player):
+	if t != null and (not is_instance_valid(t) or t.is_queued_for_deletion()):
+		t = null
+		kind = ""
+	for gp in _ground_pickups:
+		if gp != null and is_instance_valid(gp):
+			gp.set_highlight(kind == "pickup" and gp == t)
+	for zz in get_tree().get_nodes_in_group("zombies"):
+		if zz != null and is_instance_valid(zz) and zz.has_method("set_corpse_highlight"):
+			zz.set_corpse_highlight(kind == "corpse" and zz == t)
+	player.interact_target = t
+	player.interact_kind = kind if t != null else ""
+
+
+func _clear_interact() -> void:
+	_set_interact_target(null, "")
+
+
+## 每帧：尸体到期未搜完 → 剩余先摊地上；再算最近的可交互目标（战斗优先：2.6m 内有活丧尸就不弹拾取/搜尸）
+func _update_ground_interact() -> void:
+	for i in range(_ground_pickups.size() - 1, -1, -1):
+		var gp0 = _ground_pickups[i]
+		if gp0 == null or not is_instance_valid(gp0) or gp0.is_queued_for_deletion():
+			_ground_pickups.remove_at(i)
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if z == null or not is_instance_valid(z) or not z.dead:
+			continue
+		if not z.corpse_spilled and float(z._dead_t) >= Zombie3D.CORPSE_LINGER and z.corpse_loot.size() > 0:
+			z.corpse_spilled = true
+			z.set_corpse_highlight(false)
+			var leftovers: Array = z.corpse_loot.duplicate()
+			z.corpse_loot.clear()
+			for j in leftovers.size():
+				var e: Dictionary = leftovers[j]
+				_spawn_ground_pickup(String(e["id"]), int(e["n"]), z.global_position + Vector3(0.0, 0.35, 0.0), j)
+	if player == null or hud == null:
+		return
+	if player.dead or player.hp <= 0.0 or hud.bag_open or hud.attr_open or hud.station_open or hud.build_open or player.is_healing() or (player._swing_t > 0.0 and player._swing_mode == "kick"):
+		_set_interact_target(null, "")
+		return
+	# LDoE 战斗优先：近身有活丧尸 → 主键先打怪
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if z == null or not is_instance_valid(z) or z.dead:
+			continue
+		var dz := Vector2(z.global_position.x - player.global_position.x, z.global_position.z - player.global_position.z).length()
+		if dz <= INTERACT_THREAT_R:
+			_set_interact_target(null, "")
 			return
-		player.add_item(k_name, amt)
+	var best: Node = null
+	var best_kind := ""
+	var best_d := 999.0
+	for gp in _ground_pickups:
+		if gp == null or not is_instance_valid(gp) or gp.is_queued_for_deletion():
+			continue
+		var d := Vector2(gp.global_position.x - player.global_position.x, gp.global_position.z - player.global_position.z).length()
+		if d <= PICKUP_REACH and d < best_d:
+			best_d = d
+			best = gp
+			best_kind = "pickup"
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if z == null or not is_instance_valid(z) or not z.dead or z.corpse_spilled:
+			continue
+		if z.corpse_loot.size() <= 0 or float(z._dead_t) >= Zombie3D.CORPSE_LINGER:
+			continue
+		var d2 := Vector2(z.global_position.x - player.global_position.x, z.global_position.z - player.global_position.z).length()
+		if d2 <= CORPSE_REACH and d2 < best_d:
+			best_d = d2
+			best = z
+			best_kind = "corpse"
+	_set_interact_target(best, best_kind)
+
+
+func _on_player_interact(kind: String, target: Node) -> void:
+	if player == null or target == null or not is_instance_valid(target):
+		return
+	if kind == "pickup" and target.get_script() == Pickup3DScript:
+		_try_take_pickup(target)
+	elif kind == "corpse":
+		_loot_corpse(target)
+
+
+func _try_take_pickup(p: Node3D) -> void:
+	if p == null or not is_instance_valid(p):
+		return
+	var nm := String(Player3D.ITEM_NAMES.get(p.id, p.id))
+	if not player.bag_can_add(p.id, p.n):
+		if hud != null:
+			hud.show_toast("背包满了 — %s 先留在地上" % nm)
+		return
+	player.add_item(p.id, p.n)
+	if _sfx_pick != null and is_instance_valid(_sfx_pick):
+		_sfx_pick.play()
+	if hud != null:
+		hud.push_pickup("+拾取：%s×%d" % [nm, p.n], _loot_col(p.id))
+	FX3D.spawn_number(self, player.global_position + Vector3(0.0, 2.05, 0.0), "+拾取：%s×%d" % [nm, p.n], _loot_col(p.id), hud.font if hud != null else null, 44)
+	player.add_prof("gather", 6)
+	player.add_noise(float(Player3D.NOISE_GAIN["loot"]))
+	_ground_pickups.erase(p)
+	p.queue_free()
+	_clear_interact()
+	if _normal_play:
+		save_now("", true)
+
+
+## v0.86 照《明日之后》口径：尸体摆在那里，走近按主键直接搜尸把东西拿进背包（不弹面板）；背包满就先留在尸体里，下次再来拿
+func _loot_corpse(z: Node) -> void:
+	if z == null or not is_instance_valid(z) or not z.dead:
+		return
+	if z.corpse_loot.size() <= 0:
+		if hud != null:
+			hud.show_toast("尸体里没什么可拿的了")
+		z.set_corpse_highlight(false)
+		return
+	var took_any := false
+	var full_nm := ""
+	var guard := 0
+	while z.corpse_loot.size() > 0 and guard < 32:
+		guard += 1
+		var e: Dictionary = z.corpse_loot[0]
+		var id := String(e["id"])
+		var n := int(e["n"])
+		var nm := String(Player3D.ITEM_NAMES.get(id, id))
+		if not player.bag_can_add(id, n):
+			full_nm = nm
+			break
+		player.add_item(id, n)
+		z.corpse_loot.remove_at(0)
 		if _sfx_pick != null and is_instance_valid(_sfx_pick):
 			_sfx_pick.play()
 		if hud != null:
-			hud.push_pickup("+%d %s" % [amt, String(Player3D.ITEM_NAMES.get(k_name, k_name))], _loot_col(k_name))
-	FX3D.spawn_pickup(self, pos, player, kind, 0.07 * float(idx), cb)
+			hud.push_pickup("+拿取：%s×%d" % [nm, n], _loot_col(id))
+			FX3D.spawn_number(self, player.global_position + Vector3(0.0, 2.05 + 0.36 * float(guard - 1), 0.0), "+拿取：%s×%d" % [nm, n], _loot_col(id), hud.font, 44)
+		player.add_prof("gather", 6)
+		took_any = true
+	if full_nm != "":
+		if hud != null:
+			hud.show_toast("背包满了 — %s 先留在尸体里" % full_nm)
+	elif z.corpse_loot.is_empty():
+		if hud != null and took_any:
+			hud.show_toast("搜完了：尸体空了")
+		z.set_corpse_highlight(false)
+	_clear_interact()
+	if took_any and _normal_play:
+		save_now("", true)
 
 
-func _spawn_zombie_loot(z: Zombie3D) -> void:
-	if player == null or z == null:
+## v0.86 同步 2D 规范：地面掉落物弹出落地后留在原地（Pickup3D），不再自动飞向角色；走近亮金圈+「拾取 名称×N」小牌，按主键手动拾取
+func _spawn_ground_pickup(kind: String, n: int, pos: Vector3, idx: int) -> void:
+	if n <= 0:
 		return
-	var pos: Vector3 = z.global_position + Vector3(0.0, 0.55, 0.0)
+	var p: Node3D = Pickup3DScript.new()
+	add_child(p)
+	var ang := float(idx) * 2.399 + rng.randf_range(-0.35, 0.35)
+	var rr := 0.34 + 0.06 * float(idx % 3) + rng.randf_range(0.0, 0.12)
+	var land := Vector3(pos.x + cos(ang) * rr, 0.0, pos.z + sin(ang) * rr)
+	var from := Vector3(pos.x, maxf(0.12, pos.y), pos.z)
+	p.setup(kind, n, from, land)
+	_ground_pickups.append(p)
+
+
+func _spawn_survival_pickup(kind: String, n: int, pos: Vector3, idx: int) -> void:
+	_spawn_ground_pickup(kind, n, pos, idx)
+
+
+## v0.86 击杀掉落收进尸体（照 2D v0.52：roll_drops → corpse_loot，地上不再漂浮掉落物）；走近按主键开搜尸面板逐件拿
+func _fill_corpse_loot(z: Zombie3D) -> void:
+	if player == null or z == null or not is_instance_valid(z):
+		return
 	var is_brute: bool = z.get("kind") == "brute"
 	var drops: Array = []
-	drops.append(["cloth", 2 if rng.randf() < 0.30 else 1])
+	drops.append({"id": "cloth", "n": 2 if rng.randf() < 0.30 else 1})
 	if rng.randf() < (0.90 if is_brute else 0.55):
-		drops.append(["parts", 2 if (is_brute and rng.randf() < 0.4) else 1])
+		drops.append({"id": "parts", "n": 2 if (is_brute and rng.randf() < 0.4) else 1})
 	if rng.randf() < (0.42 if is_brute else 0.17):
-		drops.append(["bandage", 1])
+		drops.append({"id": "bandage", "n": 1})
 	if rng.randf() < (0.32 if is_brute else 0.13):
-		drops.append(["food", 1])
-	for i in drops.size():
-		_spawn_survival_pickup(String(drops[i][0]), int(drops[i][1]), pos, i)
+		drops.append({"id": "food", "n": 1})
+	z.corpse_loot = drops
+	z.corpse_spilled = false
 
 
 func _open_loot_crate(c: Node3D) -> void:
@@ -3490,6 +3651,7 @@ func _update_survival(delta: float) -> void:
 				_open_loot_crate(near_c)
 		else:
 			hud.prompt = "停下站稳即可搜刮补给箱"
+	_update_ground_interact()
 
 
 # —— --survival 验收演示驱动：全部走真实 HUD 触控与动作回调路径 ——
@@ -3528,7 +3690,7 @@ func _run_survival(delta: float) -> void:
 				r.queue_free()
 		_spawn_mob_ring([-12.0, 22.0], 1.65, false)
 		_spawn_mob_ring([195.0], 2.0, false)
-		hud.show_toast("第一阶段：击杀丧尸掉落物资，走近自动拾取")
+		hud.show_toast("第一阶段：击杀丧尸后走近尸体按主键搜尸（v0.86 手动拾取/搜尸）")
 
 	if _sv_once("fire_on", t >= 0.35):
 		hud._touch_down(0, hud._fire_c())
@@ -3539,6 +3701,25 @@ func _run_survival(delta: float) -> void:
 		for z in get_tree().get_nodes_in_group("zombies"):
 			if not z.dead:
 				z.queue_free()
+	# v0.86 搜尸验收：走到尸体旁 → 按右下主键 → 打开搜尸面板 → 点「全部拿取」→ 尸体空了自动关面板
+	if _sv_once("corpse_walk", t >= 5.64):
+		var corpse: Node3D = null
+		for z in get_tree().get_nodes_in_group("zombies"):
+			if z.dead and z.corpse_loot.size() > 0:
+				corpse = z
+				break
+		if corpse != null:
+			var dir_c: Vector3 = player.global_position - corpse.global_position
+			dir_c.y = 0.0
+			if dir_c.length() < 0.05:
+				dir_c = Vector3(0.0, 0.0, 1.0)
+			player.global_position = corpse.global_position + dir_c.normalized() * 1.05
+			hud.show_toast("走到尸体旁：右下主键变成「搜尸」")
+	if _sv_once("corpse_press", t >= 5.80):
+		# 走近尸体按右下主键 → 直接搜尸拿进背包（不弹面板）
+		hud._touch_down(11, hud._fire_c())
+	if _sv_once("corpse_release", t >= 5.94):
+		hud._touch_up(11)
 
 	if _sv_once("bandage_btn", t >= 6.25):
 		hud._touch_down(1, hud._bandage_c())
@@ -3559,6 +3740,12 @@ func _run_survival(delta: float) -> void:
 			hud._update_joy_vec(hud._joy_c())
 	if _sv_once("joy_up", t >= 17.4):
 		hud._touch_up(2)
+	# v0.86 地面掉落物：补给箱开盖掉在地上的物资不再自动飞包 → 走近亮金圈，按右下主键「拾取」拿一件
+	if _sv_once("pickup_press", t >= 17.30):
+		hud._touch_down(14, hud._fire_c())
+		hud.show_toast("开盖物资落在地上：走近亮金圈，右下主键变「拾取」")
+	if _sv_once("pickup_release", t >= 17.50):
+		hud._touch_up(14)
 
 	if _sv_once("bite_wave", t >= 17.6):
 		_spawn_mob_ring([40.0, 220.0], 2.0, true)
@@ -4815,6 +5002,9 @@ func _run_cratedemo(delta: float) -> void:
 			player.gather_prompt = "停下站稳即可搜刮补给箱"
 	if _bd_once(9401, t >= 7.60):
 		hud.show_toast("站定自动搜刮 3.2s 开盖 · 箱子本身不再带光圈/信标/屏幕标签")
+	# v0.86 补给箱演示：开盖掉在地上的物资同样走近亮金圈 +「拾取」主键（正式游玩由 _update_survival 每帧驱动）
+	if t >= 4.20:
+		_update_ground_interact()
 
 
 func _run_cratedemo_cam(delta: float) -> void:
@@ -7993,6 +8183,7 @@ func _on_player_died() -> void:
 			hud.close_attr()
 		if hud.station_open and hud.has_method("close_station"):
 			hud.close_station()
+	_clear_interact()
 	_drop_death_bag()
 	_respawn_t = 1.8
 	if hud != null:

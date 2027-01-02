@@ -6,6 +6,7 @@ signal hp_changed(hp: float, max_hp: float)
 signal inv_changed(inv: Dictionary)
 signal hurt()
 signal hit_landed()
+signal interact_used(kind: String, target: Node)   # v0.86 主键手动交互：拾取地面掉落物 / 搜尸
 
 const WALK_SPEED := 3.4
 const RUN_SPEED := 5.8
@@ -151,6 +152,9 @@ const NOISE_GAIN := {
 }
 const NOISE_GUN := {"shotgun": 18.0, "uzi": 13.0, "pistol": 13.0, "rifle": 15.0}
 var noise := 0.0
+# v0.86 主键可交互目标（由 main 每帧按距离/战斗优先级写入；空 = 普通武器/采集）
+var interact_target: Node = null
+var interact_kind := ""   # "" / "pickup" / "corpse"
 const BANDAGE_DUR := 3.0
 const BANDAGE_HEAL := 40.0
 const FOOD_DUR := 2.4
@@ -361,21 +365,28 @@ func _physics_process(delta: float) -> void:
 			want_attack = false
 			if gathering and not _in_lock:
 				_end_gather(false)
-			var rmb := Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and not _in_lock
-			model.set_gun_aim(false if _in_lock else (aim_locked or touch_fire or mouse_l or rmb))
-			var f_now := (touch_fire or Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_J) or mouse_l) and not _in_lock
-			_aim_face_lock = false
-			if f_now and not model.is_reloading() and not model.is_switching():
-				if model.get_mag_ammo() <= 0:
-					model.start_reload()
-				else:
-					_update_gun_fire(delta)
-			elif not _in_lock and (touch_fire or mouse_l or rmb or aim_locked) and not model.is_reloading():
-				# 瞄准时即便没按住射击也朝最近目标缓转
-				var zt := _find_gun_target(22.0)
-				if zt != null:
-					look_at_pos(zt.global_position)
-					_aim_face_lock = true
+			# v0.86 持枪时贴近地面掉落物/可搜尸体：主键先变「拾取 / 搜尸」，不误开火（贴近收枪去捡，走开继续持枪）
+			if _interact_ready() and (touch_fire or mouse_l or Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_J)):
+				model.set_gun_aim(false)
+				aim_locked = false
+				_aim_face_lock = false
+				try_attack()
+			else:
+				var rmb := Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and not _in_lock
+				model.set_gun_aim(false if _in_lock else (aim_locked or touch_fire or mouse_l or rmb))
+				var f_now := (touch_fire or Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_J) or mouse_l) and not _in_lock
+				_aim_face_lock = false
+				if f_now and not model.is_reloading() and not model.is_switching():
+					if model.get_mag_ammo() <= 0:
+						model.start_reload()
+					else:
+						_update_gun_fire(delta)
+				elif not _in_lock and (touch_fire or mouse_l or rmb or aim_locked) and not model.is_reloading():
+					# 瞄准时即便没按住射击也朝最近目标缓转
+					var zt := _find_gun_target(22.0)
+					if zt != null:
+						look_at_pos(zt.global_position)
+						_aim_face_lock = true
 		else:
 			model.set_gun_aim(false)
 			aim_locked = false
@@ -1087,7 +1098,14 @@ func _kick_hit() -> void:
 
 
 func try_attack() -> void:
-	if attack_cd > 0.0 or (model != null and model.is_gun_equipped()):
+	if attack_cd > 0.0:
+		return
+	# v0.86 手动交互优先：靠近地面掉落物/可搜尸体时按主键 = 拾取 / 打开搜尸面板（不挥砍；枪也一样）
+	if _interact_ready() and not gathering:
+		attack_cd = 0.25
+		interact_used.emit(interact_kind, interact_target)
+		return
+	if model != null and model.is_gun_equipped():
 		return
 	var mode := _scan_action()
 	if mode == "chop" or mode == "mine" or mode == "pluck":
@@ -1389,8 +1407,31 @@ func get_gather_hint_target() -> ResourceNode3D:
 		return null
 	return scan_resource()
 
+## v0.86 主键交互（拾取/搜尸）是否此刻可用：活着、没开面板、不是治疗/踢击动作中
+func _interact_ready() -> bool:
+	if interact_target == null or not is_instance_valid(interact_target) or interact_kind == "":
+		return false
+	if ui_menu_open or is_healing() or hp <= 0.0 or dead:
+		return false
+	if _swing_t > 0.0 and _swing_mode == "kick":
+		return false
+	return true
+
+
 func gather_button_info() -> Dictionary:
 	var held: String = model.weapon_kind if model != null else "machete"
+	# v0.86 贴近掉落物/可搜尸体且无战斗威胁时：右下主键变成「拾取」/「搜尸」（优先于武器 UI 与采集）
+	if _interact_ready():
+		return {
+			"active": true,
+			"interact": true,
+			"action": "搜尸" if interact_kind == "corpse" else "拾取",
+			"target": interact_target,
+			"kind": "unarmed",
+			"dur": 0.0,
+			"max_dur": 0.0,
+			"ratio": 1.0,
+		}
 	var r := get_gather_hint_target()
 	# 靠近资源时按钮显示的是「将要自动换上的工具」图标与耐久（不占 HUD 栏位）
 	var k := gather_tool_for_kind(r.kind) if r != null else held
@@ -1541,6 +1582,15 @@ func bag_entries() -> Array:
 
 func bag_used_slots() -> int:
 	return bag_entries().size()
+
+
+## v0.86 搜尸/拾取用：背包还放得下吗（照 2D ITEMS.can_add：已有同种可叠；放新种类要占一格，满 20 格即满）
+func bag_can_add(id: String, _n: int = 1) -> bool:
+	if id == "ammo":
+		return true
+	if bag_item_count(id) > 0:
+		return true
+	return bag_used_slots() < BAG_CAPACITY
 
 
 func _bag_entry_less(a: Dictionary, b: Dictionary) -> bool:

@@ -578,19 +578,26 @@ func _draw_touch_ui(c: Control) -> void:
 	var gi := {}
 	if player != null and player.has_method("gather_button_info"):
 		gi = player.gather_button_info()
-	var gather_active: bool = bool(gi.get("active", false)) and not is_gun
+	var interact_active: bool = bool(gi.get("interact", false))
+	var gather_active: bool = interact_active or (bool(gi.get("active", false)) and not is_gun)
 	if build_open:
 		_draw_build_main_btn(c, fc)
-	elif not is_gun:
+	elif gather_active or not is_gun:
 		var gcol := Color(0.12, 0.30, 0.12, 0.64) if gather_active else Color(0.08, 0.09, 0.08, 0.58)
 		c.draw_circle(fc, 66.0, gcol)
 		c.draw_arc(fc, 66.0, 0.0, TAU, 48, Color(0.55, 1.0, 0.45, 0.9) if gather_active else Color(0.96, 0.76, 0.34, 0.55), 3.0 if gather_active else 2.5, true)
 		c.draw_arc(fc, 69.0, 0.0, TAU, 48, Color(1.0, 0.80, 0.38, 0.85 if fire_held else 0.0), 4.0, true)
 		# 采集中外圈进度弧
-		if gather_active and player.gathering and gi.get("target") != null and is_instance_valid(gi["target"]):
+		if gather_active and not interact_active and player.gathering and gi.get("target") != null and is_instance_valid(gi["target"]):
 			var tgt: ResourceNode3D = gi["target"]
 			c.draw_arc(fc, 72.0, -PI * 0.5, -PI * 0.5 + TAU * clampf(float(tgt.progress_display()) / maxf(1.0, float(tgt.max_hp)), 0.0, 1.0), 48, Color(0.75, 1.0, 0.45, 0.95), 4.0, true)
-		if gather_active:
+		if interact_active:
+			# v0.86 主键：拾取=手（拳头），搜尸=骷髅小图标
+			if String(gi.get("action", "")) == "搜尸":
+				_draw_corpse_icon(c, fc + Vector2(0.0, -15.0), Color(0.94, 0.90, 0.80))
+			else:
+				_draw_blade_or_fist(c, fc + Vector2(0.0, -19.0), "unarmed")
+		elif gather_active:
 			_draw_weapon_icon(c, String(gi.get("kind", kind)), fc + Vector2(0.0, -21.0), 1.08, Color(0.96, 0.93, 0.80))
 		elif kind == "unarmed":
 			_draw_blade_or_fist(c, fc + Vector2(0.0, -21.0), kind)
@@ -600,18 +607,22 @@ func _draw_touch_ui(c: Control) -> void:
 			_draw_weapon_icon(c, kind, fc + Vector2(0.0, -19.0), 0.94, Color(0.96, 0.92, 0.80) if not brk0 else Color(0.55, 0.50, 0.46))
 		var albl := String(gi.get("action", "挥砍")) if gather_active else ("徒手" if kind == "unarmed" else String(WEP_NAMES.get(kind, kind)))
 		_draw_outlined(c, Vector2(fc.x - 45.0, fc.y + 28.0), albl, 23, Color(0.72, 1.0, 0.54) if gather_active else Color(0.98, 0.94, 0.82), HORIZONTAL_ALIGNMENT_CENTER, 90.0, 5)
-		# 键下一条耐久条（LDoE 醒目标识）
-		var bw := 112.0 if gather_active else 88.0
-		var bh := 10.0 if gather_active else 6.0
-		var bx := fc.x - bw * 0.5
-		var by := fc.y + (52.0 if gather_active else 50.0)
-		c.draw_rect(Rect2(bx - 2, by - 2, bw + 4, bh + 4), Color(0.0, 0.0, 0.0, 0.72))
-		var dcol := Color(0.42, 0.90, 0.40) if float(gi.get("ratio", 1.0)) > 0.5 else (Color(0.96, 0.76, 0.22) if float(gi.get("ratio", 1.0)) > 0.2 else Color(0.96, 0.30, 0.24))
-		c.draw_rect(Rect2(bx, by, bw * float(gi.get("ratio", 1.0)), bh), dcol)
-		if gather_active:
-			c.draw_rect(Rect2(fc.x - 42.0, by + 12.0, 84.0, 17.0), Color(0.0, 0.0, 0.0, 0.55))
-			var dstr := "徒手 · 不耗耐久" if float(gi.get("max_dur", 0.0)) <= 0.0 else "耐久 %d/%d" % [int(round(float(gi.get("dur", 0)))), int(round(float(gi.get("max_dur", 1))))]
-			_draw_outlined(c, Vector2(fc.x - 55.0, by + 25.0), dstr, 13, Color(0.88, 0.98, 0.84), HORIZONTAL_ALIGNMENT_CENTER, 110.0, 3)
+		if interact_active:
+			# 拾取/搜尸：不再画耐久条，改为一行小字提示
+			_draw_outlined(c, Vector2(fc.x - 58.0, fc.y + 62.0), "按主键 · 动手", 14, Color(0.88, 0.98, 0.84), HORIZONTAL_ALIGNMENT_CENTER, 116.0, 3)
+		else:
+			# 键下一条耐久条（LDoE 醒目标识）
+			var bw := 112.0 if gather_active else 88.0
+			var bh := 10.0 if gather_active else 6.0
+			var bx := fc.x - bw * 0.5
+			var by := fc.y + (52.0 if gather_active else 50.0)
+			c.draw_rect(Rect2(bx - 2, by - 2, bw + 4, bh + 4), Color(0.0, 0.0, 0.0, 0.72))
+			var dcol := Color(0.42, 0.90, 0.40) if float(gi.get("ratio", 1.0)) > 0.5 else (Color(0.96, 0.76, 0.22) if float(gi.get("ratio", 1.0)) > 0.2 else Color(0.96, 0.30, 0.24))
+			c.draw_rect(Rect2(bx, by, bw * float(gi.get("ratio", 1.0)), bh), dcol)
+			if gather_active:
+				c.draw_rect(Rect2(fc.x - 42.0, by + 12.0, 84.0, 17.0), Color(0.0, 0.0, 0.0, 0.55))
+				var dstr := "徒手 · 不耗耐久" if float(gi.get("max_dur", 0.0)) <= 0.0 else "耐久 %d/%d" % [int(round(float(gi.get("dur", 0)))), int(round(float(gi.get("max_dur", 1))))]
+				_draw_outlined(c, Vector2(fc.x - 55.0, by + 25.0), dstr, 13, Color(0.88, 0.98, 0.84), HORIZONTAL_ALIGNMENT_CENTER, 110.0, 3)
 	else:
 		c.draw_circle(fc, 66.0, Color(0.24, 0.09, 0.06, 0.58))
 		c.draw_arc(fc, 66.0, 0.0, TAU, 48, Color(0.96, 0.76, 0.34, 0.55), 2.5, true)
@@ -689,6 +700,16 @@ func _draw_blade_or_fist(c: Control, p: Vector2, kind: String) -> void:
 		c.draw_rect(Rect2(p + Vector2(-11, 8), Vector2(24, 13)), Color(0.34, 0.32, 0.28))
 	else:
 		_draw_machete_icon(c, p, 1.05, Color(0.95, 0.90, 0.76))
+
+## v0.86 主键「搜尸」图标：一个小骷髅（头骨 + 下颌 + 眼窝）
+func _draw_corpse_icon(c: Control, p: Vector2, col: Color) -> void:
+	c.draw_circle(p + Vector2(0.0, -5.0), 16.0, col)
+	c.draw_rect(Rect2(p.x - 10.0, p.y + 7.0, 20.0, 9.0), col, true)
+	c.draw_rect(Rect2(p.x - 6.0, p.y + 16.0, 12.0, 5.0), col, true)
+	c.draw_circle(p + Vector2(-5.5, -5.0), 3.6, Color(0.10, 0.09, 0.08))
+	c.draw_circle(p + Vector2(5.5, -5.0), 3.6, Color(0.10, 0.09, 0.08))
+	c.draw_rect(Rect2(p.x - 1.5, p.y + 3.0, 3.0, 5.0), Color(0.10, 0.09, 0.08), true)
+
 
 func _draw_weapon_icon(c: Control, kind: String, p: Vector2, sc: float, col: Color) -> void:
 	match kind:

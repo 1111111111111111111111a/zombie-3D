@@ -4,6 +4,8 @@ extends CharacterBody3D
 
 signal died(z: Zombie3D)
 
+const Pickup3DScript := preload("res://scripts/pickup3d.gd")
+
 const ATK_DUR := 0.62
 const ATK_HIT_AT := 0.30
 const ATK_CD := 0.95
@@ -43,6 +45,18 @@ var _feed_yaw := 0.0
 var _feed_burst_t := 0.3
 var _feed_ph_off := 0.0
 var _dead_t := 0.0
+# v0.86 搜尸（同步 2D 规范）：丧尸倒下后战利品收进尸体里，尸体滞留 45s 可搜；走近金圈 +「搜尸 · 种类名」标签
+const CORPSE_LINGER := 45.0
+const CORPSE_FADE := 1.2
+var corpse_loot: Array = []      # [{id, n}] 由 main 在 died 回调里填入
+var corpse_spilled := false      # 到期未搜完 → main 已把剩余战利品摊到地上
+var corpse_highlighted := false
+var _corpse_searchable := false
+var _corpse_fade_started := false
+var _corpse_ring: MeshInstance3D
+var _corpse_ring_mat: StandardMaterial3D
+var _corpse_label: Label3D
+var _corpse_mark_t := 0.0
 var _knock := Vector3.ZERO
 var _stag_t := -1.0          # v0.18 被踢中后的趔趄后退计时
 var _stag_dur := 0.72
@@ -128,11 +142,26 @@ func _physics_process(delta: float) -> void:
 	if dead:
 		burn_t = 0.0
 		_dead_t += delta
-		if _dead_t > 3.4:
-			var a := 1.0 - clampf((_dead_t - 3.4) / 1.1, 0.0, 1.0)
-			model.set_alpha(a)
-			if _dead_t > 4.6:
-				queue_free()
+		# v0.86：尸体里有战利品（搜尸）→ 滞留 45s 再淡出；没有战利品（演示/测试模式）→ 保持旧版 3.4s 淡出
+		if not _corpse_searchable and corpse_loot.size() > 0:
+			_corpse_searchable = true
+			_ensure_corpse_marks()
+		if _corpse_searchable:
+			_update_corpse_marks(delta)
+			if _dead_t > CORPSE_LINGER:
+				if not _corpse_fade_started:
+					_corpse_fade_started = true
+					set_corpse_highlight(false)
+				var a2 := 1.0 - clampf((_dead_t - CORPSE_LINGER) / CORPSE_FADE, 0.0, 1.0)
+				model.set_alpha(a2)
+				if _dead_t > CORPSE_LINGER + CORPSE_FADE + 0.05:
+					queue_free()
+		else:
+			if _dead_t > 3.4:
+				var a := 1.0 - clampf((_dead_t - 3.4) / 1.1, 0.0, 1.0)
+				model.set_alpha(a)
+				if _dead_t > 4.6:
+					queue_free()
 		return
 	if burn_t > 0.0:
 		burn_t = maxf(0.0, burn_t - delta)
@@ -435,6 +464,50 @@ func apply_burn(dps: float, dur: float) -> void:
 		return
 	burn_dps = maxf(burn_dps * 0.5, dps) if burn_t > 0.0 else dps
 	burn_t = maxf(burn_t, dur)
+
+
+func corpse_kind_title() -> String:
+	return "大块头丧尸" if kind == "brute" else "丧尸"
+
+
+func _ensure_corpse_marks() -> void:
+	if _corpse_ring == null:
+		_corpse_ring = MeshInstance3D.new()
+		_corpse_ring.mesh = Pickup3DScript.build_ring_mesh(0.62 * scale_f, 0.085, 20, 0.52)
+		_corpse_ring_mat = Pickup3DScript.make_ring_mat(Color(1.0, 0.80, 0.30, 0.92))
+		_corpse_ring.material_override = _corpse_ring_mat
+		_corpse_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_corpse_ring.position = Vector3(0.0, 0.045, 0.0)
+		_corpse_ring.visible = false
+		add_child(_corpse_ring)
+	if _corpse_label == null:
+		_corpse_label = Pickup3DScript.make_label("搜尸 · %s" % corpse_kind_title(), 1.55)
+		add_child(_corpse_label)
+
+
+## 走近尸体高亮：金色虚线提醒圈（脉动）+ 头顶「搜尸 · 种类名」；尸体空了/淡出/拉开距离即隐藏
+func set_corpse_highlight(on: bool) -> void:
+	if on and not _corpse_searchable:
+		if corpse_loot.size() <= 0:
+			return
+		_corpse_searchable = true
+		_ensure_corpse_marks()
+	corpse_highlighted = on
+	if _corpse_ring != null:
+		_corpse_ring.visible = on and _dead_t <= CORPSE_LINGER
+	if _corpse_label != null:
+		_corpse_label.visible = on and _dead_t <= CORPSE_LINGER
+
+
+func _update_corpse_marks(delta: float) -> void:
+	if not corpse_highlighted:
+		return
+	_corpse_mark_t += delta
+	if _corpse_ring != null:
+		_corpse_ring.scale = Vector3.ONE * (1.0 + 0.05 * sin(_corpse_mark_t * 4.5))
+	if _corpse_ring_mat != null:
+		var a := 0.60 + 0.32 * (0.5 + 0.5 * sin(_corpse_mark_t * 5.0))
+		_corpse_ring_mat.albedo_color = Color(1.0, 0.80, 0.30, a)
 
 
 func _die(d: Vector3) -> void:
