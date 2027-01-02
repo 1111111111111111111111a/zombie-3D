@@ -55,9 +55,8 @@ var _dead_t := 0.0
 var _fall_yaw := 0.0
 var _opacity := 1.0
 var _marks: Array = []          # 已加上的砍痕 / 裂纹
+const WorldBarScript := preload("res://scripts/world_bar3d.gd")
 var _bar_root: Node3D
-var _bar_fill: MeshInstance3D
-var _bar_bg_mat: StandardMaterial3D
 var _stump: Node3D
 var _bar_top_y := 0.0
 var _canopy: Array = []
@@ -279,47 +278,11 @@ func _build_hemp() -> void:
 
 
 func _build_bar() -> void:
-	_bar_root = Node3D.new()
+	# v0.87 统一复用 WorldBar3D（与恢复读条同一套外观）
+	_bar_root = WorldBarScript.new()
 	_bar_root.position = Vector3(0.0, _bar_top_y if _bar_top_y > 0.0 else (4.30 if kind == "tree" else (1.45 if kind == "hemp" else 1.78)), 0.0)
-	_bar_root.visible = false
 	add_child(_bar_root)
-	var bg := MeshInstance3D.new()
-	var qb := QuadMesh.new()
-	qb.size = Vector2(1.20, 0.175)
-	bg.mesh = qb
-	var mb := StandardMaterial3D.new()
-	mb.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mb.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	mb.billboard_keep_scale = true
-	mb.albedo_color = Color(0.05, 0.05, 0.045, 0.80)
-	mb.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mb.no_depth_test = true
-	mb.render_priority = 1
-	mb.disable_receive_shadows = true
-	bg.material_override = mb
-	bg.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_bar_root.add_child(bg)
-	_bar_bg_mat = mb
-
-	_bar_fill = MeshInstance3D.new()
-	var qf := QuadMesh.new()
-	qf.size = Vector2(1.10, 0.105)
-	qf.center_offset = Vector3(0.55, 0.0, 0.0)   # 左对齐缩放
-	_bar_fill.mesh = qf
-	var mf := StandardMaterial3D.new()
-	mf.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mf.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-	mf.billboard_keep_scale = true
-	mf.albedo_color = Color(0.86, 0.72, 0.42) if kind == "tree" else (Color(0.64, 0.94, 0.48) if kind == "hemp" else Color(0.80, 0.84, 0.90))
-	mf.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mf.no_depth_test = true
-	mf.render_priority = 2
-	mf.disable_receive_shadows = true
-	_bar_fill.material_override = mf
-	_bar_fill.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_bar_fill.position = Vector3(-0.55, 0.0, 0.0)
-	_bar_root.add_child(_bar_fill)
-	_bar_root.visible = false
+	_bar_root.build(Color(0.86, 0.72, 0.42) if kind == "tree" else (Color(0.64, 0.94, 0.48) if kind == "hemp" else Color(0.80, 0.84, 0.90)))
 
 
 # 进度条显示的进度值：采集中用连续值 live_prog（随动作缓慢走），平时用 eff_hits
@@ -346,8 +309,7 @@ func _update_bar() -> void:
 		return
 	var pd := progress_display()
 	var ratio := clampf(pd / float(max_hp), 0.0, 1.0)
-	_bar_fill.scale.x = maxf(0.001, ratio)
-	_bar_root.visible = pd > 0.01 and not dead
+	_bar_root.set_bar_shown(pd > 0.01 and not dead, ratio)
 
 
 # —— 进度保留 50%：被中断时把已砍的进度砍半，砍痕/裂纹也回退到对应数量 ——

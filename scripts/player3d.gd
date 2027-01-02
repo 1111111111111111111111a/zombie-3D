@@ -14,6 +14,7 @@ const CROUCH_SPEED := 1.8        # 蹲走约为走路的一半，潜行更慢
 const CROUCH_SENSE_MUL := 0.60   # 蹲着时丧尸的察觉半径打六折
 const MAX_HP := 100.0
 const MAX_SATIETY := 100.0     # v0.83.5 饱食度上限（左上三维条：血量/饱食度/健康值）
+const WorldBarScript := preload("res://scripts/world_bar3d.gd")
 const MAX_HEALTH := 100.0      # v0.83.5 健康值上限（受击下降、绷带恢复）
 const SATIETY_DECAY := 0.05    # 饱食度自然消耗：每秒 -0.05（满到空约 33 分钟）
 const PROF_LEVEL_EXP := 100     # 三维熟练度：每 100 点升 1 级
@@ -211,6 +212,7 @@ var last_gear_text := ""
 var heal_kind := ""
 var heal_t := 0.0
 var heal_dur := 1.5
+var heal_bar: Node3D = null      # v0.87 恢复读条（包扎/吃罐头）与采集共用同款头顶世界进度条
 var ui_menu_open := false
 var build_mode := false       # 建造模式：不锁移动/摇杆，只抑制普通攻击、切枪、换弹和踢击
 var height_provider: Callable = Callable()   # v0.81 楼层：BuildSystem.surface_height(pos, cur_y) 提供脚下支撑高度
@@ -265,6 +267,13 @@ func _ready() -> void:
 	model.hide_backpack = true   # v0.72 素体默认不背背包（白短裤 + 裸上身，后续由装备系统挂）
 	model.build("player")
 	add_to_group("player")
+	# v0.87 恢复读条：与采集同款世界空间头顶条（深色底 + 左对齐填充，始终朝向镜头、不被遮挡）
+	heal_bar = WorldBarScript.new()
+	heal_bar.name = "HealBar"
+	heal_bar.top_level = true   # 不继承主角朝向/缩放，否则 billboard 条会被转斜/错位
+	heal_bar.position = Vector3(0.0, 2.12, 0.0)
+	add_child(heal_bar)
+	heal_bar.build(Color(0.64, 0.94, 0.48))
 
 
 # v0.81 楼层：脚下支撑高度（1F 地面=0 / 楼板 / 楼梯坡面）+ 按所在层切换可碰撞的墙层
@@ -415,6 +424,7 @@ func _physics_process(delta: float) -> void:
 			heal_t -= delta
 			if heal_t <= 0.0:
 				_finish_heal()
+	_update_heal_bar()
 	if ui_menu_open or is_healing():
 		mv = Vector3.ZERO
 		running = false
@@ -1647,6 +1657,18 @@ func heal_progress() -> float:
 	if not is_healing():
 		return 0.0
 	return clampf(1.0 - heal_t / maxf(heal_dur, 0.01), 0.0, 1.0)
+
+
+# v0.87：恢复读条（绷带=采麻绿、罐头=暖橙）直接复用采集头顶进度条样式，逐帧匀速走满
+func _update_heal_bar() -> void:
+	if heal_bar == null:
+		return
+	if heal_kind != "":
+		heal_bar.global_position = global_position + Vector3(0.0, 2.12, 0.0)
+		heal_bar.set_bar_color(Color(0.64, 0.94, 0.48) if heal_kind == "bandage" else Color(0.95, 0.78, 0.40))
+		heal_bar.set_bar_shown(true, heal_progress())
+	elif heal_bar.visible:
+		heal_bar.set_bar_shown(false)
 
 
 func start_heal(kind: String) -> bool:

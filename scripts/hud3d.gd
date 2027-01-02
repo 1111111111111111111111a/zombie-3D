@@ -838,8 +838,8 @@ func _bandage_c() -> Vector2:
 	return Vector2(_w - 346.0, _h - 162.0)
 
 func _bag_c() -> Vector2:
-	# v0.83.3 按用户口径：背包圆键放到视野左下角（虚拟摇杆正上方靠左边缘）
-	return Vector2(58.0, _h - 282.0)
+	# v0.87 按《地球末日生存》底部功能图标行口径：背包圆键放在屏幕下方偏右（不再挂左侧摇杆上方）
+	return Vector2(_w - 310.0, _h - 62.0)
 
 func _bag_panel_rect() -> Rect2:
 	return Rect2(_w * 0.5 - 550.0, _h * 0.5 - 320.0, 1100.0, 640.0)
@@ -1408,9 +1408,9 @@ func _draw_survival_buttons(c: Control) -> void:
 	_draw_surv_icon(c, "bandage", bc + Vector2(0.0, -9.0), 0.72)
 	_draw_outlined(c, Vector2(bc.x - 40.0, bc.y + 28.0), "包扎" if healing_band else "绷带", 14, Color(0.95, 0.96, 0.90), HORIZONTAL_ALIGNMENT_CENTER, 80.0, 4)
 	_draw_outlined(c, Vector2(bc.x + 6.0, bc.y - 22.0), "×%d" % band_n, 15, Color(1.0, 0.92, 0.65) if band_n > 0 else Color(1.0, 0.5, 0.4), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
-	if healing_band and player != null:
-		var hp_p := player.heal_progress()
-		c.draw_arc(bc, 41.0, -PI * 0.5, -PI * 0.5 + TAU * hp_p, 40, Color(0.42, 1.0, 0.54, 0.95), 4.5, true)
+	# v0.87 恢复读条改用与采集相同的世界空间头顶进度条（player.heal_bar），HUD 圆键上不再单独画恢复弧
+	if healing_band:
+		pass
 	elif _flash.has("bandage"):
 		c.draw_arc(bc, 40.5, 0.0, TAU, 40, Color(0.55, 1.0, 0.65, 0.85), 3.5, true)
 
@@ -1479,18 +1479,16 @@ func _draw_surv_icon(c: Control, kind: String, p: Vector2, sc: float = 1.0) -> v
 
 
 func _vitals_panel_rect() -> Rect2:
-	# v0.83.7 照《地球末日生存》左上角口径：无头像，只有一条血条，饱食度/健康值作为小图标+数字贴在血条右边
-	return Rect2(28.0, 24.0, 428.0, 68.0)
+	# v0.87 《地球末日生存》左上角口径：无底板、无头像，细圆角血条（保持红色）+ 条上方左名字右数值，饱食/健康/噪音小图标贴血条右侧
+	return Rect2(24.0, 18.0, 500.0, 58.0)
 
 
 func _draw_vitals(c: Control) -> void:
-	# v0.83.7 左上状态区（LDoE 口径）：一条血量条 + 血条右侧小图标数字（饱食度 / 健康值），不再有头像
-	var pr := _vitals_panel_rect()
-	var px := pr.position.x
-	var py := pr.position.y
-	var ph := pr.size.y
-	var cy := py + ph * 0.5
-	c.draw_style_box(_bg, pr)
+	var bx := 30.0
+	var py := 20.0
+	var bw := 252.0
+	var bh := 10.0
+	var by := py + 24.0
 	var hp_v: float = hp
 	var hp_m: float = maxf(hp_max, 1.0)
 	var sat_v := 100.0
@@ -1498,68 +1496,74 @@ func _draw_vitals(c: Control) -> void:
 	if player != null:
 		sat_v = float(player.satiety)
 		hlt_v = float(player.health_val)
-
-	# —— 唯一一条血条（心形图标 + 粗红条 + 当前/上限数值）——
-	var hc := Vector2(px + 28.0, cy + 1.0)
-	var hcol := Color(0.92, 0.26, 0.22)
-	c.draw_circle(hc + Vector2(-5.0, -3.0), 5.6, hcol)
-	c.draw_circle(hc + Vector2(5.0, -3.0), 5.6, hcol)
-	c.draw_colored_polygon(PackedVector2Array([hc + Vector2(-10.0, 0.4), hc + Vector2(10.0, 0.4), hc + Vector2(0.0, 11.5)]), hcol)
-	var bar_h := Rect2(px + 46.0, cy - 13.0, 216.0, 26.0)
-	c.draw_style_box(_bar_bg, bar_h)
 	var r_h := clampf(hp_v / hp_m, 0.0, 1.0)
+
+	# 条上方：左「幸存者」、右「当前 / 上限」（LDoE 顶部名字+数值布局）
+	_draw_outlined(c, Vector2(bx, py - 3.0), "幸存者", 15, Color(0.97, 0.96, 0.92), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	_draw_outlined(c, Vector2(bx + bw - 110.0, py - 3.0), "%d / %d" % [int(ceil(hp_v)), int(hp_m)], 15, Color(1.0, 0.92, 0.88), HORIZONTAL_ALIGNMENT_RIGHT, 110.0, 3)
+
+	# 细圆角血条：深色半透明槽（细描边）+ 红色填充 + 顶部细高光，不再用粗方块 + 厚重底板
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color(0.03, 0.035, 0.03, 0.72)
+	track.border_color = Color(0.0, 0.0, 0.0, 0.55)
+	track.set_border_width_all(1)
+	track.set_corner_radius_all(6)
+	c.draw_style_box(track, Rect2(bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0))
 	if r_h > 0.001:
-		var fw := maxf(8.0, bar_h.size.x * r_h)
-		c.draw_rect(Rect2(bar_h.position.x, bar_h.position.y, fw, bar_h.size.y), Color(0.56, 0.11, 0.12, 1.0))
-		c.draw_rect(Rect2(bar_h.position.x, bar_h.position.y, fw, bar_h.size.y * 0.48), Color(0.86, 0.26, 0.24, 1.0))
-		c.draw_rect(Rect2(bar_h.position.x + 3.0, bar_h.position.y + 3.0, maxf(0.0, fw - 6.0), 4.0), Color(1.0, 0.74, 0.66, 0.34))
-	_draw_outlined(c, Vector2(bar_h.position.x, bar_h.position.y + 19.0), "%d / %d" % [int(ceil(hp_v)), int(hp_m)], 14, Color(1.0, 0.97, 0.92), HORIZONTAL_ALIGNMENT_RIGHT, bar_h.size.x - 8.0, 3)
+		var fw := maxf(bh, bw * r_h)
+		var fill := StyleBoxFlat.new()
+		fill.bg_color = Color(0.86, 0.20, 0.16, 1.0)
+		fill.set_corner_radius_all(5)
+		c.draw_style_box(fill, Rect2(bx, by, fw, bh))
+		if fw > 10.0:
+			var hi := StyleBoxFlat.new()
+			hi.bg_color = Color(1.0, 0.58, 0.50, 0.40)
+			hi.set_corner_radius_all(2)
+			c.draw_style_box(hi, Rect2(bx + 2.5, by + 1.5, fw - 5.0, 3.0))
 
-	# —— 血条右侧：饱食度（罐头小图标 + 数字）——
-	var fx := px + 274.0
-	_draw_surv_icon(c, "food", Vector2(fx + 7.0, cy + 1.0), 0.50)
+	# 血条右侧小图标 + 数字：饱食度（罐头）/ 健康值（十字）
+	var cy := by + bh * 0.5
+	var fx := bx + bw + 16.0
+	_draw_surv_icon(c, "food", Vector2(fx + 7.0, cy), 0.42)
 	var sat_col := Color(0.98, 0.80, 0.44) if sat_v >= 25.0 else Color(1.0, 0.45, 0.32)
-	_draw_outlined(c, Vector2(fx + 20.0, cy + 7.0), "%d" % int(round(sat_v)), 17, sat_col, HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-	# —— 血条右侧：健康值（医疗十字小图标 + 数字）——
-	var gx := px + 338.0
-	var gc := Vector2(gx + 8.0, cy + 1.0)
+	_draw_outlined(c, Vector2(fx + 19.0, cy + 6.0), "%d" % int(round(sat_v)), 15, sat_col, HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	var gx := fx + 60.0
+	var gc := Vector2(gx + 7.0, cy)
 	var gcol := Color(0.42, 0.82, 0.52) if hlt_v >= 35.0 else Color(1.0, 0.50, 0.36)
-	c.draw_rect(Rect2(gc.x - 3.2, gc.y - 8.0, 6.4, 16.0), gcol)
-	c.draw_rect(Rect2(gc.x - 8.0, gc.y - 3.2, 16.0, 6.4), gcol)
-	_draw_outlined(c, Vector2(gx + 22.0, cy + 7.0), "%d" % int(round(hlt_v)), 17, gcol.lightened(0.28), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	c.draw_rect(Rect2(gc.x - 2.6, gc.y - 6.5, 5.2, 13.0), gcol)
+	c.draw_rect(Rect2(gc.x - 6.5, gc.y - 2.6, 13.0, 5.2), gcol)
+	_draw_outlined(c, Vector2(gx + 19.0, cy + 6.0), "%d" % int(round(hlt_v)), 15, gcol.lightened(0.28), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
 
-	# —— v0.85 噪音值：血条右侧三根竖格（wifi 信号格，照 2D 版 v1.36）——
-	# 亮 0 格 = 安静；1 黄 = 一档「有动静」；2 橙 = 二档「大声」；三格全红 + 闪 + 红框 = 三档「喧闹」（拉尸潮）
-	# 没攒满的那一档按 noise 比例从下往上先填一截半亮（黄→橙→红），攒满整格才升档
-	var nx0 := px + 390.0
-	var nbase := cy + 14.0
-	var nhs := [10.0, 15.0, 20.0]
+	# v0.85 噪音值（wifi 三格）保留，贴着状态区右侧
+	var nx0 := gx + 60.0
+	var nbase := cy + 9.0
+	var nhs := [8.0, 12.0, 16.0]
 	var ncols := [Color(0.90, 0.82, 0.40), Color(0.95, 0.60, 0.26), Color(0.96, 0.28, 0.22)]
 	var lit: int = clampi(noise_tier_v, 0, 3)
 	var n_bounds := [noise_t1, noise_t2, noise_t3]
 	var n_lows := [0.0, noise_t1, noise_t2]
 	for i in 3:
-		var bh: float = float(nhs[i])
-		var bx: float = nx0 + float(i) * 8.0
-		var by: float = nbase - bh
-		c.draw_rect(Rect2(bx - 1.0, by - 1.0, 7.0, bh + 2.0), Color(0.04, 0.04, 0.03, 0.80), true)
+		var bh_n: float = float(nhs[i])
+		var bx2: float = nx0 + float(i) * 7.0
+		var by2: float = nbase - bh_n
+		c.draw_rect(Rect2(bx2 - 1.0, by2 - 1.0, 6.0, bh_n + 2.0), Color(0.04, 0.04, 0.03, 0.80), true)
 		var frac: float = clampf((noise_v - float(n_lows[i])) / maxf(float(n_bounds[i]) - float(n_lows[i]), 0.001), 0.0, 1.0)
-		var fh: float = round(bh * frac)
+		var fh: float = round(bh_n * frac)
 		if i < lit:
 			var cc: Color = ncols[mini(i, 2)]
 			if lit >= 3:
-				cc.a = 0.60 + 0.40 * sin(Time.get_ticks_msec() * 0.014)     # 三档：整组红格闪
-			c.draw_rect(Rect2(bx, by, 5.0, bh), cc, true)
-			c.draw_rect(Rect2(bx, by, 5.0, 1.0), Color(1.0, 1.0, 1.0, 0.22), true)
+				cc.a = 0.60 + 0.40 * sin(Time.get_ticks_msec() * 0.014)
+			c.draw_rect(Rect2(bx2, by2, 4.0, bh_n), cc, true)
+			c.draw_rect(Rect2(bx2, by2, 4.0, 1.0), Color(1.0, 1.0, 1.0, 0.22), true)
 		elif i == lit and fh > 0.0:
 			var cp: Color = ncols[mini(i, 2)]
 			cp.a = 0.72
-			c.draw_rect(Rect2(bx, nbase - fh, 5.0, fh), cp, true)
+			c.draw_rect(Rect2(bx2, nbase - fh, 4.0, fh), cp, true)
 		else:
-			c.draw_rect(Rect2(bx, by, 5.0, bh), Color(0.30, 0.32, 0.25, 0.95), true)
-		c.draw_rect(Rect2(bx - 1.0, by - 1.0, 7.0, bh + 2.0), Color(0.56, 0.52, 0.38, 0.9), false, 1.0)
+			c.draw_rect(Rect2(bx2, by2, 4.0, bh_n), Color(0.30, 0.32, 0.25, 0.95), true)
+		c.draw_rect(Rect2(bx2 - 1.0, by2 - 1.0, 6.0, bh_n + 2.0), Color(0.56, 0.52, 0.38, 0.9), false, 1.0)
 	if lit >= 3:
-		c.draw_rect(Rect2(nx0 - 2.5, nbase - 23.0, 25.0, 25.0), Color(1.0, 0.36, 0.28, 0.9), false, 1.5)
+		c.draw_rect(Rect2(nx0 - 2.5, nbase - 18.5, 22.5, 20.5), Color(1.0, 0.36, 0.28, 0.9), false, 1.5)
 
 
 func _map_panel_rect() -> Rect2:
@@ -2347,7 +2351,8 @@ func _draw_build_piece_icon(c: Control, kind: String, p: Vector2) -> void:
 
 # ———————————————— v0.78 工作台制作面板（《明日之后》工作台口径：左配方列表 + 右材料/份数/制作 + 顶部制作队列） ————————————————
 func _station_btn_c() -> Vector2:
-	return Vector2(_w - 434.0, _h - 418.0)
+	# v0.87 工作台（装备台/弹药台/医药台/建材台/修理台）交互圆钮同样放到底部功能图标行，与背包并排
+	return Vector2(_w - 440.0, _h - 62.0)
 
 func _st_panel_rect() -> Rect2:
 	return Rect2(_w * 0.5 - 500.0, _h * 0.5 - 296.0, 1000.0, 592.0)
