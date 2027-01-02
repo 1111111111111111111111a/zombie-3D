@@ -139,6 +139,10 @@ var uidemo_mode := false         # v0.67 UI 演示：主/副武器切换 + 采�
 var geardemo_mode := false        # v0.73 穿戴装备验收演示：背包「穿戴装备」页制作粗麻短裤/背心 + 穿脱 + 穿着采麻（--geardemo）
 var geartest_mode := false        # v0.73 穿戴装备无头测试（--gear）
 var gearshot_mode := false        # v0.73 近景存图核对粗麻背心/短裤（--gearshot）
+var gatherbar_mode := false       # v0.74 采麻进度条连续走条 + 采麻动作相位对齐无头测试（--gatherbar）
+var gatherbardemo_mode := false   # v0.74 采麻走条 + 相位对齐俯视角 HUD 演示（--gatherbardemo）
+var _gb_t := 0.0
+var _gb_step := 0
 var _gear_step := 0
 var _gear_t := 0.0
 var _gear_done := false
@@ -262,6 +266,8 @@ func _ready() -> void:
 	geardemo_mode = "--geardemo" in OS.get_cmdline_user_args()
 	geartest_mode = "--gear" in OS.get_cmdline_user_args()
 	gearshot_mode = "--gearshot" in OS.get_cmdline_user_args()
+	gatherbar_mode = "--gatherbar" in OS.get_cmdline_user_args()
+	gatherbardemo_mode = "--gatherbardemo" in OS.get_cmdline_user_args()
 	topwalk_mode = "--topwalk" in OS.get_cmdline_user_args()
 	zomlife_mode = "--zomlife" in OS.get_cmdline_user_args()
 	builddemo_mode = "--builddemo" in OS.get_cmdline_user_args()
@@ -438,6 +444,8 @@ func _ready() -> void:
 		call_deferred("_run_gore_test")
 	if geartest_mode:
 		call_deferred("_run_gear_test")
+	if gatherbar_mode:
+		call_deferred("_run_gatherbar_test")
 	if slashrange_mode:
 		_setup_slashrange()
 	if mlock_mode:
@@ -464,6 +472,8 @@ func _ready() -> void:
 		_setup_uidemo()
 	if geardemo_mode:
 		_setup_geardemo()
+	if gatherbardemo_mode:
+		_setup_gatherbardemo()
 	if gearshot_mode:
 		_setup_gearshot()
 	if showcase_mode:
@@ -2679,6 +2689,8 @@ func _process(delta: float) -> void:
 		_run_uidemo(delta)
 	if geardemo_mode and cam != null and player != null:
 		_run_geardemo(delta)
+	if gatherbardemo_mode and cam != null and player != null:
+		_run_gatherbardemo(delta)
 	if gearshot_mode and cam != null and player != null:
 		_run_gearshot(delta)
 	if hud != null and player != null and not showcase_mode:
@@ -3089,7 +3101,7 @@ func _setup_survival() -> void:
 	_survival_core_on = survival_mode or not (
 		demo_mode or lootclose_mode or slashrange_mode or mlock_mode or mobgun_mode or sgdemo_mode
 		or mapdemo_mode or zomdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode
-		or gunpose_mode or topgun_mode or topwalk_mode or topdown_mode or toolclose_mode or geardemo_mode or geartest_mode or gearshot_mode
+		or gunpose_mode or topgun_mode or topwalk_mode or topdown_mode or toolclose_mode or geardemo_mode or geartest_mode or gearshot_mode or gatherbar_mode or gatherbardemo_mode
 		or builddemo_mode or buildtest_mode or goredemo_mode or goretest_mode or atmoshot_mode or cratedemo_mode or cardemo_mode or lightdemo_mode
 	)
 	if not _survival_core_on:
@@ -5767,3 +5779,174 @@ func _run_gearshot_cam(_delta: float) -> void:
 	cam.look_at(cu + look, Vector3.UP)
 	cam.h_offset = 0.0
 	cam.v_offset = 0.0
+
+
+# —————————————————— v0.74 采麻进度条连续走条 + 采麻动作相位对齐（--gatherbar 无头测试） ——————————————————
+func _run_gatherbar_test() -> void:
+	for i in 4:
+		await get_tree().physics_frame
+	var results: Array = []
+	var cnts := {"pass": 0, "fail": 0}
+	var check := func(name_s: String, ok: bool) -> void:
+		results.append("%s:%s" % [name_s, "OK" if ok else "FAIL"])
+		cnts["pass"] = int(cnts["pass"]) + (1 if ok else 0)
+		cnts["fail"] = int(cnts["fail"]) + (0 if ok else 1)
+	_bd_clear_area(Vector3(0.0, 0.0, 2.0), 20.0)
+	await get_tree().physics_frame
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.global_position = Vector3(0.0, 0.0, 0.0)
+	player.velocity = Vector3.ZERO
+	player.reset_motion()
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.facing = Vector3(0.0, 0.0, -1.0)
+	for wk in player.weapon_dur.keys():
+		player.weapon_dur[wk] = player.weapon_max_dur(String(wk))
+	player.model.set_gun_aim(false)
+	player.model.equip_weapon("machete")
+	var hemp := _spawn_hemp(Vector3(0.0, 0.0, -1.1), 9501, 1.0)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var samples: Array = []
+	var hit_phases: Array = []
+	var max_before_first_hit := 0.0
+	var last_eff := 0.0
+	var prev_pd := 0.0
+	var max_step := 0.0
+	var non_mono := 0
+	var inter := 0
+	player.try_attack()
+	var started: bool = player.gathering
+	for i in 260:
+		await get_tree().physics_frame
+		var pd: float = hemp.progress_display()
+		if hemp.eff_hits > last_eff + 0.001:
+			# 先记下这一帧的命中（含第 2 次命中后麻丛枯竭的那一帧），再判断是否结束
+			if hit_phases.is_empty():
+				max_before_first_hit = pd
+			last_eff = hemp.eff_hits
+			hit_phases.append(snappedf(player.model.pluck_phase / 1.10, 0.01))
+		if hemp.dead or not player.gathering:
+			break
+		samples.append(pd)
+		if pd < prev_pd - 0.0005:
+			non_mono += 1
+		max_step = maxf(max_step, pd - prev_pd)
+		prev_pd = pd
+		if (pd > 0.04 and pd < 0.46) or (pd > 0.54 and pd < 0.96):
+			inter += 1
+	check.call("gather_started", started and samples.size() > 30)
+	check.call("bar_smooth_many_values", inter >= 20)
+	check.call("bar_no_node_jump", max_step < 0.12 and non_mono == 0)
+	check.call("bar_reaches_full_before_hit", max_before_first_hit >= 0.94)
+	check.call("hemp_two_plucks_fixed", hit_phases.size() == 2 and hemp.dead)
+	var ph_ok := hit_phases.size() == 2
+	for hp in hit_phases:
+		if absf(float(hp) - 0.56) > 0.07:
+			ph_ok = false
+	check.call("pluck_hit_at_phase_056", ph_ok)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	check.call("pluck_phase_released", player.model.pluck_phase < -0.5 and not player.model.pluck_active)
+	# 树：5 刀固定，进度同样连续走（每刀 20% 缓慢填，不再节点跳）
+	var tree := _spawn_tree(Vector3(3.0, 0.0, -1.4), 9601, 1.0)
+	player.global_position = Vector3(2.2, 0.0, -1.4)
+	player.yaw = PI * 0.5
+	player.rotation.y = player.yaw
+	player.facing = Vector3(-sin(player.yaw), 0.0, -cos(player.yaw))
+	await get_tree().physics_frame
+	player.try_attack()
+	var t_samples: Array = []
+	var t_prev := 0.0
+	var t_inter := 0
+	var t_max_step := 0.0
+	var t_non_mono := 0
+	var t_hits := 0
+	var t_last_eff := 0.0
+	for i in 900:
+		await get_tree().physics_frame
+		var pd2: float = tree.progress_display()
+		if tree.eff_hits > t_last_eff + 0.001:
+			t_last_eff = tree.eff_hits
+			t_hits += 1
+		if tree.dead or not player.gathering:
+			break
+		t_samples.append(pd2)
+		if pd2 < t_prev - 0.0005:
+			t_non_mono += 1
+		t_max_step = maxf(t_max_step, pd2 - t_prev)
+		t_prev = pd2
+		if fmod(pd2 * 5.0, 1.0) > 0.08 and fmod(pd2 * 5.0, 1.0) < 0.92:
+			t_inter += 1
+	check.call("tree_five_hits_fixed", t_hits == 5 and tree.dead)
+	check.call("tree_bar_smooth", t_inter >= 60 and t_max_step < 0.08 and t_non_mono == 0)
+	print("GATHERBAR_RESULT pass=%d fail=%d samples=%d tree_samples=%d hit_phases=%s items=%s" % [int(cnts["pass"]), int(cnts["fail"]), samples.size(), t_samples.size(), str(hit_phases), ",".join(results)])
+	get_tree().quit(0 if int(cnts["fail"]) == 0 else 1)
+
+
+# —————————————————— v0.74 采麻走条 + 相位对齐 俯视角 HUD 演示（--gatherbardemo，约 6s） ——————————————————
+func _setup_gatherbardemo() -> void:
+	player.demo_control = false
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.demo_crouch = false
+	player.global_position = Vector3(0.0, 0.0, 0.15)
+	player.velocity = Vector3.ZERO
+	player.reset_motion()
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.facing = Vector3(0.0, 0.0, -1.0)
+	player.hp = player.MAX_HP
+	player.hp_changed.emit(player.hp, player.MAX_HP)
+	player.model.set_gun_aim(false)
+	player.model.equip_weapon("machete")
+	if hud != null:
+		hud.touch_ui = true
+		hud.visible = true
+		hud.title_alpha = 0.0
+		hud.close_bag()
+		hud.show_toast("v0.74 采麻：进度条随拔采动作缓慢连续走（不再按节点跳格）")
+	for r in get_tree().get_nodes_in_group("resources"):
+		if is_instance_valid(r) and (r as Node3D).global_position.distance_to(Vector3(0.0, 0.0, 0.0)) < 12.0:
+			r.queue_free()
+	var keep_t := []
+	for t in _trees:
+		if t != null and is_instance_valid(t):
+			keep_t.append(t)
+	_trees.clear()
+	for t in keep_t:
+		_trees.append(t)
+	for z in get_tree().get_nodes_in_group("zombies"):
+		z.queue_free()
+	_spawn_hemp(Vector3(0.0, 0.0, -0.73), 9701, 1.0)
+	_spawn_hemp(Vector3(1.55, 0.0, -0.73), 9702, 1.0)
+	_cam_pos = player.global_position + CAM_OFFSET
+	_gb_t = 0.0
+	_gb_step = 0
+
+
+func _run_gatherbardemo(delta: float) -> void:
+	_gb_t += delta
+	match _gb_step:
+		0:
+			if _gb_t >= 0.8:
+				_gb_step = 1
+				_gb_t = 0.0
+				hud._touch_down(301, hud._fire_c())
+				hud.show_toast("① 按住「采麻」：进度条从 0 开始随着手伸进麻丛→拔出缓慢连续填满（0.616s 拔出瞬间刚好走满半条）")
+		1:
+			if _gb_t >= 2.62:
+				hud._touch_up(301)
+				hud.move_vec = Vector2.ZERO
+				_gb_step = 2
+				_gb_t = 0.0
+				hud.show_toast("② 固定 2 次拔采拔完（第 2 条同样连续走满）→ 掉布料；手拔出瞬间 = 命中/碎屑/走满 同一帧")
+		2:
+			if _gb_t >= 1.9:
+				_gb_step = 3
+				_gb_t = 0.0
+				hud.show_toast("v0.74 采麻动作相位与命中/进度对齐（p=0.56 拔出瞬间），进度条缓慢走条不再节点跳")
+		3:
+			pass

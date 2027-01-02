@@ -40,6 +40,7 @@ var kind := "tree"
 var max_hp := HITS_TREE
 var hits := 0
 var eff_hits := 0.0   # 浮点采集进度（不同工具效率系数不同，如石斧伐木 1.6/刀、石镐挖矿 1.5/镐）
+var live_prog := -1.0  # v0.74 采集中「缓慢走条」的连续显示进度（>=0 时进度条/HUD 弧按它连续填充，-1 用 eff_hits）
 var dead := false
 var respawn_time := 0.0
 
@@ -321,16 +322,37 @@ func _build_bar() -> void:
 	_bar_root.visible = false
 
 
+# 进度条显示的进度值：采集中用连续值 live_prog（随动作缓慢走），平时用 eff_hits
+func progress_display() -> float:
+	return live_prog if live_prog >= 0.0 else eff_hits
+
+
+# v0.74：采集进行中由 player3d 每帧写入连续进度（不再只在命中帧跳一格）
+func set_live_progress(v: float) -> void:
+	if live_prog >= 0.0 and absf(v - live_prog) < 0.0004:
+		return
+	live_prog = maxf(0.0, v)
+	_update_bar()
+
+
+func clear_live_progress() -> void:
+	if live_prog >= 0.0:
+		live_prog = -1.0
+		_update_bar()
+
+
 func _update_bar() -> void:
 	if _bar_root == null:
 		return
-	var ratio := clampf(eff_hits / float(max_hp), 0.0, 1.0)
+	var pd := progress_display()
+	var ratio := clampf(pd / float(max_hp), 0.0, 1.0)
 	_bar_fill.scale.x = maxf(0.001, ratio)
-	_bar_root.visible = eff_hits > 0.01 and not dead
+	_bar_root.visible = pd > 0.01 and not dead
 
 
 # —— 进度保留 50%：被中断时把已砍的进度砍半，砍痕/裂纹也回退到对应数量 ——
 func soften_progress() -> void:
+	live_prog = -1.0
 	if dead or eff_hits <= 0.01:
 		return
 	if kind == "hemp":
@@ -479,6 +501,7 @@ func _die(d: Vector3) -> void:
 	_did_break = false
 	_stump_t = -1.0
 	_fall_yaw = atan2(d.x, d.z)
+	live_prog = -1.0
 	_bar_root.visible = false
 	if _body != null:
 		_body.collision_layer = 0
@@ -536,6 +559,7 @@ func _respawn() -> void:
 	dead = false
 	hits = 0
 	eff_hits = 0.0
+	live_prog = -1.0
 	_dead_t = 0.0
 	_stump_t = -1.0
 	_did_fall = false

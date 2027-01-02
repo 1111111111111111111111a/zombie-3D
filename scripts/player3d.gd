@@ -350,6 +350,11 @@ func _physics_process(delta: float) -> void:
 	model.chop_loop = gathering and (gather_kind == "chop" or gather_kind == "mine")
 	model.pluck_active = gathering and gather_kind == "pluck"
 	model.pluck_target = gather_target if gather_kind == "pluck" else null
+	if model.pluck_active:
+		# v0.74：拔采手部相位直接跟这一记的挥动时间对齐（0→1.10s 正好一个周期，p=0.56 拔出瞬间=命中/走满进度），不再自由累加漂移
+		model.pluck_phase = clampf(_swing_dur - maxf(_swing_t, 0.0), 0.0, _swing_dur) if _swing_t > 0.0 else 0.0
+	else:
+		model.pluck_phase = -1.0
 	model.heal_anim_kind = heal_kind
 	model.heal_anim_progress = heal_progress()
 	if has_input:
@@ -442,6 +447,8 @@ func _physics_process(delta: float) -> void:
 			_swing_t = -1.0
 			_melee_locked = null
 
+		# v0.74：采集中进度条缓慢连续走条（按这一记的出手进度填到下一格，命中帧刚好走满）
+	_update_gather_progress_vis()
 		# v0.67：采集完/走离后把临时工具换回主副武器
 	_update_auto_tool()
 	# LDoE 采集键提示：靠近可采集物且周围 2.6m 内无怪时，右下大圆键显示当前工具图标 + 砍伐/挖矿/挖掘/采麻 + 耐久条
@@ -939,7 +946,36 @@ func try_attack() -> void:
 	_start_swing("slash")
 
 
+# v0.74 采麻/砍树/挖矿的进度条「缓慢走」：命中前按当前这一记的出手进度（0→命中帧）把显示进度连续填到下一格，
+# 命中瞬间 hit() 结算 eff_hits 正好接上；不再出现的只在命中帧 0 → 50% → 100% 的节点式跳动。
+func _gather_hit_step(r: ResourceNode3D) -> float:
+	if r.kind == "hemp":
+		var eff := 1.0
+		if model != null and MELEE_DEFS.has(model.weapon_kind):
+			eff = float(MELEE_DEFS[model.weapon_kind].get("hemp", 1.0))
+		return maxf(0.05, eff)
+	return 1.0
+
+
+func _update_gather_progress_vis() -> void:
+	if not gathering or gather_target == null or not is_instance_valid(gather_target) or gather_target.dead:
+		return
+	var r: ResourceNode3D = gather_target
+	if _swing_t > 0.0 and not _hit_done:
+		var dur := maxf(_swing_dur, 0.001)
+		var delay := clampf(_swing_delay, 0.02, dur)
+		var elapsed := clampf(dur - _swing_t, 0.0, delay)
+		var t := clampf(elapsed / delay, 0.0, 1.0)
+		# 轻微缓入缓出（起手稍慢、临近拔出/劈入时略快），整体是匀速缓慢在走
+		var e := lerpf(t, t * t * (3.0 - 2.0 * t), 0.30)
+		r.set_live_progress(r.eff_hits + _gather_hit_step(r) * e)
+	else:
+		r.clear_live_progress()
+
+
 func _end_gather(interrupted: bool) -> void:
+	if gather_target != null and is_instance_valid(gather_target):
+		gather_target.clear_live_progress()
 	if interrupted and gather_target != null and is_instance_valid(gather_target) and not gather_target.dead:
 		gather_target.soften_progress()   # 拍一半的进度保留 50%
 	gathering = false

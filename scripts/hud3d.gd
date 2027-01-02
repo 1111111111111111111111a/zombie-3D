@@ -577,7 +577,7 @@ func _draw_touch_ui(c: Control) -> void:
 		# 采集中外圈进度弧
 		if gather_active and player.gathering and gi.get("target") != null and is_instance_valid(gi["target"]):
 			var tgt: ResourceNode3D = gi["target"]
-			c.draw_arc(fc, 72.0, -PI * 0.5, -PI * 0.5 + TAU * clampf(float(tgt.eff_hits) / maxf(1.0, float(tgt.max_hp)), 0.0, 1.0), 48, Color(0.75, 1.0, 0.45, 0.95), 4.0, true)
+			c.draw_arc(fc, 72.0, -PI * 0.5, -PI * 0.5 + TAU * clampf(float(tgt.progress_display()) / maxf(1.0, float(tgt.max_hp)), 0.0, 1.0), 48, Color(0.75, 1.0, 0.45, 0.95), 4.0, true)
 		if gather_active:
 			_draw_weapon_icon(c, String(gi.get("kind", kind)), fc + Vector2(0.0, -21.0), 1.08, Color(0.96, 0.93, 0.80))
 		else:
