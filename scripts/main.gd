@@ -150,6 +150,16 @@ var equipdemo_mode := false   # v0.77 8 个装备格子俯视角 HUD 演示（--
 var _eq_t := 0.0
 var _eq_step := 0
 var _eq_done := false
+var stationtest_mode := false   # v0.78 工作台制作系统无头测试（--station）
+var stationdemo_mode := false   # v0.78 工作台制作俯视角 HUD 演示（--stationdemo）
+var _stn_t := 0.0
+var _stn_step := 0
+var _stn_done := false
+var _stations: Array = []
+var _stations_by_kind: Dictionary = {}
+var _near_station = null
+const StationData := preload("res://scripts/stations3d.gd")
+const StationScript := preload("res://scripts/station3d.gd")
 var attrdemo_mode := false   # v0.76 人物属性面板俯视角 HUD 演示（--attrdemo）
 var attrtest_mode := false   # v0.76 人物属性无头测试（--attr）
 var _at_t := 0.0
@@ -280,6 +290,8 @@ func _ready() -> void:
 	gatherbardemo_mode = "--gatherbardemo" in OS.get_cmdline_user_args()
 	attrdemo_mode = "--attrdemo" in OS.get_cmdline_user_args()
 	equipdemo_mode = "--equipdemo" in OS.get_cmdline_user_args()
+	stationtest_mode = "--station" in OS.get_cmdline_user_args()
+	stationdemo_mode = "--stationdemo" in OS.get_cmdline_user_args()
 	attrtest_mode = "--attr" in OS.get_cmdline_user_args()
 	topwalk_mode = "--topwalk" in OS.get_cmdline_user_args()
 	zomlife_mode = "--zomlife" in OS.get_cmdline_user_args()
@@ -461,6 +473,8 @@ func _ready() -> void:
 		call_deferred("_run_gatherbar_test")
 	if attrtest_mode:
 		call_deferred("_run_attr_test")
+	if stationtest_mode:
+		call_deferred("_run_station_test")
 	if slashrange_mode:
 		_setup_slashrange()
 	if mlock_mode:
@@ -493,6 +507,8 @@ func _ready() -> void:
 		_setup_attrdemo()
 	if equipdemo_mode:
 		_setup_equipdemo()
+	if stationdemo_mode:
+		_setup_stationdemo()
 	if gearshot_mode:
 		_setup_gearshot()
 	if showcase_mode:
@@ -2415,6 +2431,31 @@ func _on_hud_action(action: String) -> void:
 				build_sys.manual_timer = 1.2
 				build_sys.confirm_current()
 		return
+	# v0.78 工作台制作（明日之后口径：选配方 → 定份数 → 排单当场扣料 → 队列走时间 → 出货）
+	if action == "st_open_near":
+		if _near_station != null:
+			_on_hud_action("open_station:" + String(_near_station.kind))
+		return
+	if action.begins_with("open_station:"):
+		var st_k := action.substr(13)
+		if _stations_by_kind.has(st_k) and hud != null:
+			if build_sys != null and build_sys.active:
+				build_sys.close_build()
+			hud.open_station(st_k)
+		return
+	if action.begins_with("st_craft:"):
+		var st_sp := action.split(":")
+		if st_sp.size() >= 4:
+			_station_craft(String(st_sp[1]), int(st_sp[2]), int(st_sp[3]))
+		return
+	if action.begins_with("st_cancel:"):
+		var st_sp2 := action.split(":")
+		if st_sp2.size() >= 3:
+			_station_cancel(String(st_sp2[1]), int(st_sp2[2]))
+		return
+	if action.begins_with("st_upgrade:"):
+		_station_upgrade(action.substr(11))
+		return
 	if action.begins_with("craft:"):
 		var rid := action.substr(6)
 		if player.craft_recipe(rid):
@@ -2714,6 +2755,10 @@ func _process(delta: float) -> void:
 		_run_attrdemo(delta)
 	if equipdemo_mode and cam != null and player != null:
 		_run_equipdemo(delta)
+	if (_stations.size() > 0) and hud != null and player != null:
+		_update_stations(delta)
+	if stationdemo_mode and cam != null and player != null:
+		_run_stationdemo(delta)
 	if gearshot_mode and cam != null and player != null:
 		_run_gearshot(delta)
 	if hud != null and player != null and not showcase_mode:
@@ -3126,7 +3171,11 @@ func _setup_survival() -> void:
 		or mapdemo_mode or zomdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode
 		or gunpose_mode or topgun_mode or topwalk_mode or topdown_mode or toolclose_mode or geardemo_mode or geartest_mode or gearshot_mode or gatherbar_mode or gatherbardemo_mode
 		or builddemo_mode or buildtest_mode or goredemo_mode or goretest_mode or atmoshot_mode or cratedemo_mode or cardemo_mode or lightdemo_mode
+		or stationtest_mode or stationdemo_mode
 	)
+	if _survival_core_on or stationtest_mode or stationdemo_mode:
+		if (_survival_core_on and not stationtest_mode and not stationdemo_mode) or stationdemo_mode:
+			_setup_stations()
 	if not _survival_core_on:
 		return
 	_survival_loot_on = true
@@ -3247,7 +3296,7 @@ func _open_loot_crate(c: Node3D) -> void:
 
 
 func _update_survival(delta: float) -> void:
-	player.ui_menu_open = hud.bag_open or hud.attr_open
+	player.ui_menu_open = hud.bag_open or hud.attr_open or hud.station_open
 	if hud.bag_open and build_sys != null and build_sys.active:
 		build_sys.close_build()
 	# 建造系统快捷键：U 开关建造模式，F 开关附近门；建造模式下 Tab/Q 旋转边、1–5 选件、空格/Enter 确认
@@ -3257,6 +3306,11 @@ func _update_survival(delta: float) -> void:
 		if _bkey_just(KEY_F, "f"):
 			build_sys.toggle_door_near(player.global_position)
 			hud.flash_button("door_toggle", 0.28)
+		if _bkey_just(KEY_E, "e"):
+			if hud.station_open:
+				hud.close_station()
+			elif _near_station != null:
+				_on_hud_action("open_station:" + String(_near_station.kind))
 		if build_sys.active and not hud.bag_open:
 			if _bkey_just(KEY_TAB, "tab") or _bkey_just(KEY_Q, "q"):
 				_on_hud_action("build_rotate")
@@ -6270,3 +6324,481 @@ func _run_equipdemo(delta: float) -> void:
 				_eq_done = true
 				var snap: Dictionary = player.equip_snapshot()
 				print("EQUIP_DEMO_RESULT armor=%s pants=%s main=%s sub=%s others_empty=%s" % [String(snap["armor"]), String(snap["pants"]), String(snap["weapon_main"]), String(snap["weapon_sub"]), str(String(snap["helmet"]) == "" and String(snap["shoes"]) == "" and String(snap["bag"]) == "" and String(snap["accessory"]) == "")])
+
+
+# —————————————————— v0.78 工作台制作系统（《明日之后》工作台口径，从 2D 版《废土孤影》station 搬来） ——————————————————
+func _setup_stations() -> void:
+	if not _stations.is_empty():
+		return
+	var spots := {
+		"gear": Vector3(1.8, 0.0, -0.4),
+		"bench": Vector3(4.2, 0.0, -0.4),
+		"repair": Vector3(6.6, 0.0, -0.4),
+	}
+	for k in StationData.ORDER:
+		var st: Node3D = StationScript.new()
+		st.name = "Station_" + String(k)
+		add_child(st)
+		st.global_position = spots[k]
+		st.setup(String(k), 0.0)
+		_stations.append(st)
+		_stations_by_kind[String(k)] = st
+	if hud != null:
+		hud.stations_ref = _stations_by_kind
+
+
+func _update_stations(delta: float) -> void:
+	if player == null or hud == null:
+		return
+	for st in _stations:
+		if not is_instance_valid(st):
+			continue
+		_tick_station(st, delta)
+	var best = null
+	var best_d := 2.9
+	for st in _stations:
+		if not is_instance_valid(st):
+			continue
+		var d: float = Vector2(player.global_position.x - st.global_position.x, player.global_position.z - st.global_position.z).length()
+		if d < best_d:
+			best_d = d
+			best = st
+	_near_station = best
+	if best != null and not hud.bag_open and not hud.attr_open and not hud.build_open:
+		hud.station_prompt = String(StationData.INFO[String(best.kind)]["prompt"])
+		hud._near_station_kind = String(best.kind)
+	else:
+		hud.station_prompt = ""
+		hud._near_station_kind = ""
+
+
+func _tick_station(st, delta: float) -> void:
+	var q: Array = st.queue
+	if q.is_empty():
+		return
+	var rr: Array = StationData.recipes_of(String(st.kind))
+	var guard := 0
+	while not q.is_empty() and guard < 16:
+		guard += 1
+		var head: Dictionary = q[0]
+		var idx: int = int(head.get("idx", -1))
+		if idx < 0 or idx >= rr.size():
+			q.pop_front()
+			continue
+		var rec: Dictionary = rr[idx]
+		var total: float = maxf(float(head.get("total", 1.0)), 0.05)
+		head["t"] = float(head.get("t", 0.0)) + delta
+		delta = 0.0
+		if float(head["t"]) < total:
+			break
+		head["t"] = float(head["t"]) - total
+		head["d"] = int(head.get("d", 0)) + 1
+		_station_deliver(st, rec)
+		if int(head["d"]) >= int(head.get("k", 1)):
+			q.pop_front()
+
+
+func _station_deliver(st, rec: Dictionary) -> void:
+	if player == null:
+		return
+	var txt := ""
+	if String(rec.get("out_kind", "")) != "":
+		var n: int = maxi(1, int(rec.get("n", 1)))
+		player.add_item(String(rec["out_kind"]), n)
+		txt = "%s ×%d" % [String(Player3D.ITEM_NAMES.get(String(rec["out_kind"]), String(rec["out_kind"]))), n]
+	elif rec.get("ammo") is Dictionary and player.model != null:
+		for ak in rec["ammo"].keys():
+			player.model.reserve_ammo[ak] = int(player.model.reserve_ammo.get(ak, 0)) + int(rec["ammo"][ak])
+		txt = String(rec["title"])
+	elif String(rec.get("out_tool", "")) != "":
+		var tk := String(rec["out_tool"])
+		player.weapon_broken[tk] = false
+		player.weapon_dur[tk] = player.weapon_max_dur(tk)
+		player.stats_b["tools_crafted"] = int(player.stats_b.get("tools_crafted", 0)) + 1
+		txt = "已做好「%s」（耐久满）" % String(rec["title"])
+	elif bool(rec.get("repair_current", false)) and player.model != null:
+		var ck: String = player.model.weapon_kind
+		if player.weapon_max_dur(ck) > 0.0:
+			player.weapon_broken[ck] = false
+			player.weapon_dur[ck] = player.weapon_max_dur(ck)
+		player.stats_b["repairs"] = int(player.stats_b.get("repairs", 0)) + 1
+		txt = "「%s」耐久已修满" % String(rec["title"])
+	elif bool(rec.get("repair_all", false)):
+		for wk in player.weapon_dur.keys():
+			if player.weapon_max_dur(String(wk)) > 0.0:
+				player.weapon_broken[wk] = false
+				player.weapon_dur[wk] = player.weapon_max_dur(String(wk))
+		player.stats_b["repairs"] = int(player.stats_b.get("repairs", 0)) + 1
+		txt = "全部近战耐久已修满"
+	if player.is_inside_tree():
+		player.crafted.emit("station")
+	if txt != "":
+		_play_surv_sfx("craft_done", -6.0)
+		if hud != null:
+			hud.show_toast("工作台出货：" + txt)
+			if hud.station_open:
+				hud.station_note("做好了：" + txt, true)
+		FX3D.spawn_number(self, player.global_position + Vector3(0.0, 2.25, 0.0), txt, Color(0.52, 0.96, 0.62), hud.font, 44)
+
+
+func _station_note(text: String, ok: bool = true) -> void:
+	if hud != null:
+		hud.station_note(text, ok)
+		if not hud.station_open:
+			hud.show_toast(text)
+
+
+func _station_craft(kind: String, idx: int, want_k: int) -> void:
+	var st = _stations_by_kind.get(kind, null)
+	if st == null or player == null:
+		return
+	var rr: Array = StationData.recipes_of(kind)
+	if idx < 0 or idx >= rr.size():
+		return
+	var rec: Dictionary = rr[idx]
+	var title := String(rec["title"])
+	if int(rec.get("req", 1)) > int(st.level):
+		_station_note("%s 要升到 Lv.%d 才解锁" % [title, int(rec.get("req", 1))], false)
+		return
+	if st.queue.size() >= int(StationData.MAX_QUEUE):
+		_station_note("队列满了（最多 %d 单），等前面的做完再来" % int(StationData.MAX_QUEUE), false)
+		return
+	if bool(rec.get("repair_current", false)):
+		if player.model == null or player.weapon_max_dur(player.model.weapon_kind) <= 0.0:
+			_station_note("先拿一把近战工具再来保养", false)
+			return
+	var cost: Dictionary = rec.get("cost", {})
+	var aff := 99
+	for ck in cost.keys():
+		aff = mini(aff, int(player.inv.get(ck, 0)) / maxi(1, int(cost[ck])))
+	if aff <= 0:
+		_station_note("材料不够：%s" % StationData.cost_text(cost), false)
+		return
+	var k: int = clampi(want_k, 1, mini(aff, int(StationData.MAX_K)))
+	for ck in cost.keys():
+		player.add_item(String(ck), -int(cost[ck]) * k)
+	var speed_mul: float = float(StationData.LV2_SPEED) if int(st.level) >= int(StationData.MAX_LEVEL) else 1.0
+	var unit_t: float = maxf(float(rec.get("time", 1.0)) * speed_mul, 0.05)
+	st.queue.append({"idx": idx, "k": k, "d": 0, "t": 0.0, "total": unit_t})
+	_station_note("排上了：%s ×%d（第 %d 单，%.1fs/份）" % [title, k, st.queue.size(), unit_t], true)
+
+
+func _station_cancel(kind: String, qi: int) -> void:
+	var st = _stations_by_kind.get(kind, null)
+	if st == null or player == null:
+		return
+	var q: Array = st.queue
+	if qi < 0 or qi >= q.size():
+		return
+	var rr: Array = StationData.recipes_of(kind)
+	var e: Dictionary = q[qi]
+	var idx: int = int(e.get("idx", -1))
+	if idx >= 0 and idx < rr.size():
+		var cost: Dictionary = rr[idx].get("cost", {})
+		var rem: int = maxi(0, int(e.get("k", 1)) - int(e.get("d", 0)))
+		for ck in cost.keys():
+			if rem > 0:
+				player.add_item(String(ck), int(cost[ck]) * rem)
+	q.remove_at(qi)
+	_station_note("取消制作，退回剩余 %d 份的材料" % maxi(0, int(e.get("k", 1)) - int(e.get("d", 0))), true)
+
+
+func _station_upgrade(kind: String) -> void:
+	var st = _stations_by_kind.get(kind, null)
+	if st == null or player == null:
+		return
+	if int(st.level) >= int(StationData.MAX_LEVEL):
+		_station_note("已经是 Lv.%d 满级了" % int(StationData.MAX_LEVEL), false)
+		return
+	var cost: Dictionary = StationData.INFO[kind].get("up_cost", {})
+	for ck in cost.keys():
+		if int(player.inv.get(ck, 0)) < int(cost[ck]):
+			_station_note("升级材料不够：需要 %s" % StationData.cost_text(cost), false)
+			return
+	for ck in cost.keys():
+		player.add_item(String(ck), -int(cost[ck]))
+	st.level = int(st.level) + 1
+	_play_surv_sfx("craft_done", -4.0)
+	_station_note("%s 升到 Lv.%d：解锁新配方，制作提速 25%%" % [String(StationData.INFO[kind]["name"]), int(st.level)], true)
+	if hud != null:
+		hud.show_toast("%s 升到 Lv.%d" % [String(StationData.INFO[kind]["name"]), int(st.level)])
+
+
+# —————————————————— v0.78 工作台制作无头测试（--station） ——————————————————
+func _run_station_test() -> void:
+	_setup_stations()
+	for i in 8:
+		await get_tree().physics_frame
+	if hud == null or player == null or _stations.size() != 3:
+		print("STATION_RESULT fail=1 items=no_setup")
+		get_tree().quit(1)
+		return
+	var results: Array = []
+	var cnts := {"pass": 0, "fail": 0}
+	var check := func(name_s: String, ok: bool) -> void:
+		results.append("%s:%s" % [name_s, "OK" if ok else "FAIL"])
+		cnts["pass"] = int(cnts["pass"]) + (1 if ok else 0)
+		cnts["fail"] = int(cnts["fail"]) + (0 if ok else 1)
+	# 让队列手动推进，测试里直接用 _tick_station 精确走时间
+	player.global_position = Vector3(1.8, 0.0, 0.9)
+	for st in _stations:
+		st.queue.clear()
+		st.level = 1
+	player.inv["wood"] = 40
+	player.inv["stone"] = 40
+	player.inv["cloth"] = 30
+	player.inv["parts"] = 40
+	player.inv["bandage"] = 0
+	player.inv_changed.emit(player.inv)
+	var gear = _stations_by_kind["gear"]
+	var bench = _stations_by_kind["bench"]
+	var repair = _stations_by_kind["repair"]
+	# 1) 三个设施齐全 + 配方表
+	check.call("stations_3", _stations_by_kind.has("gear") and _stations_by_kind.has("bench") and _stations_by_kind.has("repair"))
+	check.call("recipes_counts", StationData.recipes_of("gear").size() == 6 and StationData.recipes_of("bench").size() == 6 and StationData.recipes_of("repair").size() == 2)
+	# 2) Lv.1 锁着 req=2 的柴刀
+	var parts0 := int(player.inv["parts"])
+	_station_craft("gear", 5, 1)
+	check.call("lv1_locked", gear.queue.is_empty() and int(player.inv["parts"]) == parts0 and gear.level == 1)
+	# 3) 排单当场扣料 + 份数
+	player.inv["cloth"] = 10
+	var cloth0 := int(player.inv["cloth"])
+	_station_craft("bench", 0, 3)   # 绷带 布×2 ×3份
+	check.call("enqueue_deduct_k3", bench.queue.size() == 1 and int(bench.queue[0]["k"]) == 3 and int(player.inv["cloth"]) == cloth0 - 6 and absf(float(bench.queue[0]["total"]) - 1.0) < 0.001)
+	# 4) 走时间：做完 1 份 → 出 1 卷；没到时间不提前出
+	_tick_station(bench, 0.5)
+	check.call("mid_no_output", int(player.inv["bandage"]) == 0 and int(bench.queue[0]["d"]) == 0)
+	_tick_station(bench, 0.5)
+	check.call("unit1_done", int(player.inv["bandage"]) == 1 and int(bench.queue[0]["d"]) == 1 and bench.queue.size() == 1)
+	_tick_station(bench, 2.0)
+	check.call("order_done_k3", int(player.inv["bandage"]) == 3 and bench.queue.is_empty())
+	# 5) 队列上限 6 单：第 7 单被拒
+	for i in 6:
+		_station_craft("bench", 1, 1)   # 猎枪弹 零件×3
+	var parts_try := int(player.inv["parts"])
+	_station_craft("bench", 1, 1)
+	check.call("queue_max_6", bench.queue.size() == 6 and int(player.inv["parts"]) == parts_try)
+	# 6) 取消退料：退还未完成的份数
+	bench.queue.clear()
+	player.inv["parts"] = 20
+	_station_craft("bench", 2, 2)   # 步枪弹 零件×3 ×2份
+	_tick_station(bench, 1.5)        # 做完 1 份
+	var parts_mid := int(player.inv["parts"])
+	_station_cancel("bench", 0)
+	check.call("cancel_refund", int(player.inv["parts"]) == parts_mid + 3 and bench.queue.is_empty())
+	# 7) 升级 Lv.2：扣料 + 满级拒绝
+	gear.level = 1
+	var wood_b := int(player.inv["wood"])
+	_station_upgrade("gear")
+	check.call("upgrade_lv2", gear.level == 2 and int(player.inv["wood"]) == wood_b - 6)
+	_station_upgrade("gear")
+	check.call("upgrade_capped", gear.level == 2)
+	# 8) Lv.2 解锁柴刀 + 提速 25%
+	_station_craft("gear", 5, 1)
+	check.call("lv2_unlock_speed", gear.queue.size() == 1 and absf(float(gear.queue[0]["total"]) - 3.0 * 0.75) < 0.001)
+	gear.queue.clear()
+	# 9) 工具出货：石斧到账（耐久满、非损坏）
+	player.weapon_dur["stone_axe"] = 1.0
+	player.weapon_broken["stone_axe"] = true
+	gear.level = 1
+	_station_craft("gear", 0, 1)
+	_tick_station(gear, 2.0)
+	check.call("tool_deliver", absf(float(player.weapon_dur["stone_axe"]) - player.weapon_max_dur("stone_axe")) < 0.01 and not bool(player.weapon_broken.get("stone_axe", false)))
+	# 10) 弹药出货进备弹
+	player.model.reserve_ammo["shotgun"] = 0
+	_station_craft("bench", 1, 1)
+	_tick_station(bench, 2.0)
+	check.call("ammo_deliver", int(player.model.reserve_ammo.get("shotgun", 0)) == 4)
+	# 11) 保养当前近战
+	player.model.equip_weapon("machete")
+	player.weapon_dur["machete"] = 12.0
+	player.weapon_broken["machete"] = false
+	_station_craft("repair", 0, 1)
+	_tick_station(repair, 2.0)
+	check.call("repair_current", absf(float(player.weapon_dur["machete"]) - player.weapon_max_dur("machete")) < 0.01)
+	# 12) Lv.2 大修全部近战
+	player.inv["parts"] = 20
+	player.inv["stone"] = 20
+	repair.level = 2
+	player.weapon_dur["crowbar"] = 5.0
+	player.weapon_dur["shovel"] = 3.0
+	player.weapon_broken["shovel"] = true
+	_station_craft("repair", 1, 1)
+	_tick_station(repair, 3.0)
+	check.call("repair_all", absf(float(player.weapon_dur["crowbar"]) - player.weapon_max_dur("crowbar")) < 0.01 and absf(float(player.weapon_dur["shovel"]) - player.weapon_max_dur("shovel")) < 0.01 and not bool(player.weapon_broken.get("shovel", false)))
+	# 13) HUD：靠近提示 + 圆钮点开面板 + 点配方行 / 步进 / 制作按钮走 st_craft
+	_update_stations(0.016)
+	await get_tree().physics_frame
+	check.call("hud_near_prompt", hud.station_prompt == "装备台" and _near_station == gear)
+	var hit_btn: bool = hud._touch_down(-9, hud._station_btn_c())
+	check.call("hud_open_by_btn", hit_btn and hud.station_open and hud.station_kind == "gear")
+	hud._touch_down(90, hud._st_row_rect(1).get_center())
+	hud._touch_up(90)
+	check.call("hud_select_row", hud.station_sel == 1)
+	player.inv["wood"] = 20
+	player.inv["stone"] = 20
+	player.inv["parts"] = 20
+	hud._touch_down(91, hud._st_plus_rect().get_center())
+	hud._touch_up(91)
+	hud._touch_down(92, hud._st_plus_rect().get_center())
+	hud._touch_up(92)
+	var qty_ok: bool = hud.station_qty == 3
+	gear.queue.clear()
+	hud._touch_down(93, hud._st_craft_rect().get_center())
+	hud._touch_up(93)
+	check.call("hud_qty_craft", qty_ok and gear.queue.size() == 1 and int(gear.queue[0]["k"]) == 3)
+	gear.queue.clear()
+	hud._touch_down(94, hud._st_up_rect().get_center())
+	hud._touch_up(94)
+	check.call("hud_click_upgrade", hud.station_open and gear.level == 2)
+	hud._touch_down(95, hud._st_close_rect().get_center())
+	hud._touch_up(95)
+	check.call("hud_close", not hud.station_open)
+	# 14) 面板打开时锁角色操作
+	hud.open_station("bench")
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	_update_survival(0.016)
+	check.call("menu_lock", player.ui_menu_open)
+	hud.close_station()
+	print("STATION_RESULT pass=%d fail=%d items=%s" % [int(cnts["pass"]), int(cnts["fail"]), ",".join(results)])
+	get_tree().quit(0 if int(cnts["fail"]) == 0 else 1)
+
+
+# —————————————————— v0.78 工作台制作 俯视角 HUD 演示（--stationdemo，约 11.5s） ——————————————————
+func _setup_stationdemo() -> void:
+	player.demo_control = false
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.demo_crouch = false
+	player.global_position = Vector3(1.8, 0.0, 1.9)
+	player.velocity = Vector3.ZERO
+	player.reset_motion()
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.facing = Vector3(0.0, 0.0, -1.0)
+	player.hp = player.MAX_HP
+	player.hp_changed.emit(player.hp, player.MAX_HP)
+	player.model.set_gun_aim(false)
+	player.model.equip_weapon("machete")
+	player.wep_slots = ["machete", "rifle"]
+	player.wep_slot = 0
+	player.inv["wood"] = 24
+	player.inv["stone"] = 16
+	player.inv["cloth"] = 12
+	player.inv["parts"] = 30
+	player.inv["bandage"] = 0
+	player.inv_changed.emit(player.inv)
+	player.weapon_dur["crowbar"] = 20.0
+	player.weapon_broken["crowbar"] = false
+	player.model.reserve_ammo["rifle"] = 0
+	for r in get_tree().get_nodes_in_group("resources"):
+		if is_instance_valid(r) and (r as Node3D).global_position.distance_to(Vector3(2.0, 0.0, 0.0)) < 14.0:
+			r.queue_free()
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if is_instance_valid(z):
+			z.queue_free()
+	_setup_stations()
+	for k in _stations_by_kind.keys():
+		var st = _stations_by_kind[k]
+		st.queue.clear()
+		st.level = 1
+	if hud != null:
+		hud.touch_ui = true
+		hud.visible = true
+		hud.title_alpha = 0.0
+		hud.close_bag()
+		hud.attr_open = false
+		hud.station_open = false
+		hud.station_prompt = ""
+		hud.show_toast("v0.78 工作台制作：营地摆了 装备台 / 建材台 / 修理台 三台（《明日之后》口径）")
+	_cam_pos = player.global_position + CAM_OFFSET
+	_stn_t = 0.0
+	_stn_step = 0
+	_stn_done = false
+
+
+func _run_stationdemo(delta: float) -> void:
+	_stn_t += delta
+	var gear = _stations_by_kind.get("gear", null)
+	var bench = _stations_by_kind.get("bench", null)
+	match _stn_step:
+		0:
+			if _stn_t >= 0.8:
+				_stn_step = 1
+				_stn_t = 0.0
+				_ud_tap(hud._station_btn_c(), 601)
+				hud.show_toast("① 靠近装备台弹出圆钮（按 E 也行）→ 点开工作台面板：左配方列表 + 右材料/份数/制作 + 顶部制作队列")
+		1:
+			if _stn_t >= 1.8:
+				_stn_step = 2
+				_stn_t = 0.0
+				_ud_tap(hud._st_row_rect(2).get_center(), 602)
+				hud.show_toast("② 点左侧配方「撬棍」→ 右边显示所需材料（有/需）、单份耗时、已排队数")
+		2:
+			if _stn_t >= 0.9:
+				_stn_step = 3
+				_stn_t = 0.0
+				_ud_tap(hud._st_plus_rect().get_center(), 603)
+				_ud_tap(hud._st_plus_rect().get_center(), 604)
+				hud.show_toast("③ −/＋ 定份数：一张单 1~10 份（只占 1 个队列格），材料按份数一次算清")
+		3:
+			if _stn_t >= 0.8:
+				_stn_step = 4
+				_stn_t = 0.0
+				_ud_tap(hud._st_craft_rect().get_center(), 605)
+				hud.show_toast("④ 点「制 作」→ 排进队列（最多 6 单），排单当场扣料；队头按份走时间、做完自动进背包")
+		4:
+			if _stn_t >= 1.4:
+				_stn_step = 5
+				_stn_t = 0.0
+				_ud_tap(hud._st_close_rect().get_center(), 606)
+		5:
+			if _stn_t >= 0.4:
+				_stn_step = 6
+				_stn_t = 0.0
+				player.global_position = Vector3(4.2, 0.0, 1.5)
+				player.velocity = Vector3.ZERO
+				player.reset_motion()
+				player.facing = Vector3(0.0, 0.0, -1.0)
+		6:
+			if _stn_t >= 0.8:
+				_stn_step = 7
+				_stn_t = 0.0
+				_ud_tap(hud._station_btn_c(), 607)
+				hud.show_toast("⑤ 走到旁边的建材工作台点圆钮：每台工作台有各自的等级和制作队列（装备台那单还在后台继续做）")
+		7:
+			if _stn_t >= 1.4:
+				_stn_step = 8
+				_stn_t = 0.0
+				_ud_tap(hud._st_row_rect(2).get_center(), 608)
+				_ud_tap(hud._st_craft_rect().get_center(), 609)
+				hud.show_toast("⑥ 建材台排一单「步枪弹 ×20」：两台工作台队列各自独立走")
+		8:
+			if _stn_t >= 1.1:
+				_stn_step = 9
+				_stn_t = 0.0
+				_ud_tap(hud._st_up_rect().get_center(), 610)
+				hud.show_toast("⑦ 点右上「升级 Lv.2」：扣材料 → 解锁 req=2 配方，整台制作提速 25%")
+		9:
+			if _stn_t >= 1.0:
+				_stn_step = 10
+				_stn_t = 0.0
+				_ud_tap(hud._st_row_rect(5).get_center(), 611)
+				hud.show_toast("⑧ Lv.2 解锁「精制绷带 ×2」（材料不够也能看，列表绿点 = 材料够、红点 = 缺料）")
+		10:
+			if _stn_t >= 1.0:
+				_stn_step = 11
+				_stn_t = 0.0
+				_ud_tap(hud._st_craft_rect().get_center(), 612)
+				hud.show_toast("⑨ 再排一单精制绷带：队列里可点任意小格取消并退回剩余份数的材料")
+		11:
+			if _stn_t >= 1.2:
+				_stn_step = 12
+				_stn_t = 0.0
+				_ud_tap(hud._st_close_rect().get_center(), 613)
+				hud.show_toast("v0.78 工作台制作完成：装备台（撬棍 ×3 做完入包）· 建材台升 Lv.2 并出步枪弹 / 精制绷带")
+		12:
+			if _stn_t >= 1.8 and not _stn_done:
+				_stn_done = true
+				print("STATION_DEMO_RESULT gear_lv=%d bench_lv=%d gear_q=%d bench_q=%d crowbar_dur=%.0f bandage=%d rifle_ammo=%d wood=%d stone=%d cloth=%d parts=%d" % [int(gear.level), int(bench.level), gear.queue.size(), bench.queue.size(), float(player.weapon_dur.get("crowbar", 0.0)), int(player.inv.get("bandage", 0)), int(player.model.reserve_ammo.get("rifle", 0)), int(player.inv.get("wood", 0)), int(player.inv.get("stone", 0)), int(player.inv.get("cloth", 0)), int(player.inv.get("parts", 0))])

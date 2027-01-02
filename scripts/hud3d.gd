@@ -57,6 +57,18 @@ var build_piece := "wall"
 var build_target_sub := ""
 var build_cost_hint := ""
 var door_prompt := ""
+# —— v0.78 工作台制作面板（照 2D 版《废土孤影》station_ui / 《明日之后》：左配方列表 + 右材料制作 + 底制作队列）——
+const StationData := preload("res://scripts/stations3d.gd")
+var station_open := false
+var station_kind := "gear"
+var station_sel := 0
+var station_qty := 1
+var station_prompt := ""
+var station_toast := ""
+var station_toast_ok := true
+var station_toast_t := 0.0
+var stations_ref: Dictionary = {}   # kind -> Station3D 节点（level / queue 由 main 推进）
+var _near_station_kind := ""        # 当前靠近的工作台类型（由 main 每帧写）
 var ground_tap := Vector2.ZERO
 var mouse_canvas_pos := Vector2(-100, -100)
 var mouse_has_pos := false
@@ -135,6 +147,8 @@ func _process(delta: float) -> void:
 		hurt_flash = maxf(0.0, hurt_flash - delta * 2.6)
 	if _toast_t > 0.0:
 		_toast_t = maxf(0.0, _toast_t - delta)
+	if station_toast_t > 0.0:
+		station_toast_t = maxf(0.0, station_toast_t - delta)
 	for k in _flash.keys():
 		_flash[k] = float(_flash[k]) - delta
 		if float(_flash[k]) <= 0.0:
@@ -216,6 +230,8 @@ func _build_close_rect() -> Rect2:
 	return Rect2(328.0, _h - 190.0, 42.0, 38.0)
 
 func _touch_down(idx: int, pos: Vector2) -> bool:
+	if station_open:
+		return _station_click(pos)
 	if attr_open:
 		return _attr_click(pos)
 	if bag_open:
@@ -225,6 +241,9 @@ func _touch_down(idx: int, pos: Vector2) -> bool:
 		return true
 	if door_prompt != "" and pos.distance_to(_door_btn_c()) <= 40.0:
 		trigger_ui("door_toggle")
+		return true
+	if station_prompt != "" and pos.distance_to(_station_btn_c()) <= 40.0:
+		trigger_ui("st_open_near")
 		return true
 	if build_open:
 		return _build_click(idx, pos)
@@ -334,7 +353,7 @@ func _input(event: InputEvent) -> void:
 		else:
 			_touch_up(event.index)
 	elif event is InputEventScreenDrag:
-		if bag_open or attr_open:
+		if bag_open or attr_open or station_open:
 			get_viewport().set_input_as_handled()
 			return
 		if event.index == _joy_id:
@@ -456,6 +475,8 @@ func _on_draw() -> void:
 		_draw_bag_panel(c)
 	if attr_open:
 		_draw_attr_panel(c)
+	if station_open:
+		_draw_station_panel(c)
 	if build_open:
 		_draw_build_bar(c)
 	c.draw_string(font, Vector2(338.0, _h - 2.0), "键盘：WASD 移动  1 主武器  2 副武器  Q 切换  R 换弹  U 建造  F 开关门  空格 攻击/建造确认  C 蹲  B 背包  V 属性  G 绷带", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.94, 0.93, 0.88, 0.46))
@@ -861,6 +882,7 @@ func open_bag() -> void:
 		trigger_ui("toggle_build")
 	if attr_open:
 		attr_open = false
+	station_open = false
 	bag_open = true
 	bag_tab = 0
 	move_vec = Vector2.ZERO
@@ -913,6 +935,7 @@ func _attr_pager_rect(which: int) -> Rect2:
 func open_attr() -> void:
 	if bag_open:
 		close_bag()
+	station_open = false
 	if build_open:
 		trigger_ui("toggle_build")
 	attr_open = true
@@ -1516,6 +1539,16 @@ func _draw_build_buttons(c: Control) -> void:
 		_draw_outlined(c, Vector2(dp.x + 24.0, dp.y - 20.0), "F", 12, Color(0.85, 1.0, 0.85), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
 		if _flash.has("door_toggle"):
 			c.draw_arc(dp, 38.0, 0.0, TAU, 40, Color(0.55, 1.0, 0.62, 0.9), 3.5, true)
+	# v0.78 靠近工作台时的交互圆钮（「装」「建」「修」+ 设施名，点开制作面板）
+	if station_prompt != "" and not station_open:
+		var sp := _station_btn_c()
+		var sk := "gear"
+		if _near_station_kind != "":
+			sk = _near_station_kind
+		c.draw_circle(sp, 33.0, Color(0.16, 0.22, 0.34, 0.88) if sk == "gear" else (Color(0.28, 0.22, 0.12, 0.88) if sk == "bench" else Color(0.20, 0.24, 0.22, 0.88)))
+		c.draw_arc(sp, 33.0, 0.0, TAU, 40, Color(0.62, 0.86, 1.0, 0.9), 2.5, true)
+		_draw_outlined(c, Vector2(sp.x - 32.0, sp.y + 8.0), station_prompt, 18, Color(0.92, 0.96, 1.0), HORIZONTAL_ALIGNMENT_CENTER, 64.0, 4)
+		_draw_outlined(c, Vector2(sp.x + 22.0, sp.y - 20.0), "E", 12, Color(0.90, 0.96, 1.0), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
 
 
 func _draw_build_bar(c: Control) -> void:
@@ -1654,3 +1687,355 @@ func _draw_build_piece_icon(c: Control, kind: String, p: Vector2) -> void:
 				var bx := p.x - 18.0 + float(i) * 9.0
 				c.draw_colored_polygon(PackedVector2Array([Vector2(bx - 4.0, p.y + 12.0), Vector2(bx, p.y - 18.0 + float(i % 2) * 4.0), Vector2(bx + 4.0, p.y + 12.0)]), wood)
 				c.draw_colored_polygon(PackedVector2Array([Vector2(bx - 1.5, p.y - 10.0), Vector2(bx, p.y - 18.0 + float(i % 2) * 4.0), Vector2(bx + 1.5, p.y - 10.0)]), Color(0.88, 0.80, 0.62))
+
+
+# ———————————————— v0.78 工作台制作面板（《明日之后》工作台口径：左配方列表 + 右材料/份数/制作 + 顶部制作队列） ————————————————
+func _station_btn_c() -> Vector2:
+	return Vector2(_w - 434.0, _h - 418.0)
+
+func _st_panel_rect() -> Rect2:
+	return Rect2(_w * 0.5 - 500.0, _h * 0.5 - 296.0, 1000.0, 592.0)
+
+func _st_close_rect() -> Rect2:
+	var pr := _st_panel_rect()
+	return Rect2(pr.position.x + pr.size.x - 118.0, pr.position.y + 20.0, 94.0, 42.0)
+
+func _st_up_rect() -> Rect2:
+	var pr := _st_panel_rect()
+	return Rect2(pr.position.x + 598.0, pr.position.y + 18.0, 256.0, 46.0)
+
+func _st_queue_rect() -> Rect2:
+	var pr := _st_panel_rect()
+	return Rect2(pr.position.x + 24.0, pr.position.y + 84.0, pr.size.x - 48.0, 76.0)
+
+func _st_slot_rect(j: int) -> Rect2:
+	var pr := _st_panel_rect()
+	return Rect2(pr.position.x + 188.0 + float(j) * 102.0, pr.position.y + 94.0, 96.0, 56.0)
+
+func _st_list_rect() -> Rect2:
+	var pr := _st_panel_rect()
+	return Rect2(pr.position.x + 24.0, pr.position.y + 172.0, 380.0, 358.0)
+
+func _st_row_rect(i: int) -> Rect2:
+	var pr := _st_panel_rect()
+	return Rect2(pr.position.x + 30.0, pr.position.y + 178.0 + float(i) * 58.0, 368.0, 54.0)
+
+func _st_detail_rect() -> Rect2:
+	var pr := _st_panel_rect()
+	return Rect2(pr.position.x + 416.0, pr.position.y + 172.0, 560.0, 358.0)
+
+func _st_minus_rect() -> Rect2:
+	var pr := _st_panel_rect()
+	return Rect2(pr.position.x + 448.0, pr.position.y + 428.0, 46.0, 42.0)
+
+func _st_qty_rect() -> Rect2:
+	var pr := _st_panel_rect()
+	return Rect2(pr.position.x + 498.0, pr.position.y + 428.0, 74.0, 42.0)
+
+func _st_plus_rect() -> Rect2:
+	var pr := _st_panel_rect()
+	return Rect2(pr.position.x + 576.0, pr.position.y + 428.0, 46.0, 42.0)
+
+func _st_craft_rect() -> Rect2:
+	var pr := _st_panel_rect()
+	return Rect2(pr.position.x + 698.0, pr.position.y + 418.0, 252.0, 62.0)
+
+func open_station(kind: String) -> void:
+	if build_open:
+		trigger_ui("toggle_build")
+	if bag_open:
+		close_bag()
+	if attr_open:
+		attr_open = false
+	station_open = true
+	station_kind = kind
+	station_sel = 0
+	station_qty = 1
+	station_toast = ""
+	station_toast_t = 0.0
+	move_vec = Vector2.ZERO
+	fire_held = false
+	_joy_id = -99
+	_fire_id = -99
+	_knob_off = Vector2.ZERO
+
+
+func close_station() -> void:
+	station_open = false
+	move_vec = Vector2.ZERO
+	fire_held = false
+	_joy_id = -99
+	_fire_id = -99
+	_knob_off = Vector2.ZERO
+
+
+func station_note(text: String, ok: bool = true) -> void:
+	station_toast = text
+	station_toast_ok = ok
+	station_toast_t = 2.0
+
+
+func _st_cur_station():
+	return stations_ref.get(station_kind, null)
+
+func _st_max_k(rec: Dictionary) -> int:
+	var km: int = int(StationData.MAX_K)
+	var cost: Dictionary = rec.get("cost", {})
+	for ck in cost.keys():
+		var need: int = maxi(1, int(cost[ck]))
+		km = mini(km, int(inv_counts.get(ck, 0)) / need)
+	return maxi(km, 0)
+
+
+func _st_step_qty(dir: int) -> void:
+	var recipes: Array = StationData.recipes_of(station_kind)
+	if station_sel < 0 or station_sel >= recipes.size():
+		return
+	var km: int = maxi(_st_max_k(recipes[station_sel]), 1)
+	station_qty = clampi(station_qty + dir, 1, km)
+
+
+func _station_click(pos: Vector2) -> bool:
+	if _st_close_rect().has_point(pos) or not _st_panel_rect().has_point(pos):
+		close_station()
+		return true
+	var recipes: Array = StationData.recipes_of(station_kind)
+	if _st_up_rect().has_point(pos):
+		flash_button("st_up", 0.24)
+		trigger_ui("st_upgrade:" + station_kind)
+		return true
+	for i in recipes.size():
+		if _st_row_rect(i).has_point(pos):
+			if station_sel != i:
+				station_sel = i
+				station_qty = 1
+			return true
+	var st = _st_cur_station()
+	if st != null:
+		for j in mini(st.queue.size(), int(StationData.MAX_QUEUE)):
+			if _st_slot_rect(j).has_point(pos):
+				flash_button("st_q%d" % j, 0.22)
+				trigger_ui("st_cancel:%s:%d" % [station_kind, j])
+				return true
+	if station_sel < 0 or station_sel >= recipes.size():
+		return true
+	if _st_minus_rect().has_point(pos):
+		_st_step_qty(-1)
+		return true
+	if _st_plus_rect().has_point(pos):
+		_st_step_qty(1)
+		return true
+	if _st_craft_rect().has_point(pos):
+		flash_button("st_craft", 0.24)
+		trigger_ui("st_craft:%s:%d:%d" % [station_kind, station_sel, station_qty])
+		return true
+	return true
+
+
+func _draw_rec_icon(c: Control, rec: Dictionary, p: Vector2, sc: float, col: Color) -> void:
+	var ik: String = String(StationData.recipe_icon(rec))
+	if SLOT_KINDS.has(ik):
+		_draw_weapon_icon(c, ik, p, sc, col)
+	else:
+		_draw_surv_icon(c, ik, p, sc)
+
+
+func _draw_cell_icon(c: Control, k: String, p: Vector2, sc: float, col: Color) -> void:
+	if SLOT_KINDS.has(k):
+		_draw_weapon_icon(c, k, p, sc, col)
+	else:
+		_draw_surv_icon(c, k, p, sc)
+
+
+func _draw_station_panel(c: Control) -> void:
+	c.draw_rect(Rect2(0.0, 0.0, _w, _h), Color(0.02, 0.025, 0.02, 0.62))
+	var pr := _st_panel_rect()
+	c.draw_style_box(_sb_panel, pr)
+	var info: Dictionary = StationData.info(station_kind)
+	var st = _st_cur_station()
+	var lv: int = int(st.level) if st != null else 1
+	var recipes: Array = StationData.recipes_of(station_kind)
+	station_sel = clampi(station_sel, 0, maxi(recipes.size() - 1, 0))
+
+	# —— 标题栏 ——
+	_draw_outlined(c, pr.position + Vector2(28.0, 44.0), "%s  Lv.%d" % [String(info.get("name", "工作台")), lv], 27, Color(0.99, 0.93, 0.78), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+	c.draw_string(font, pr.position + Vector2(30.0, 70.0), String(info.get("desc", "")), HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.80, 0.86, 0.78))
+	var cr := _st_close_rect()
+	c.draw_style_box(_sb_card, cr)
+	_draw_outlined(c, Vector2(cr.position.x, cr.position.y + 29.0), "关闭", 20, Color(1.0, 0.86, 0.62), HORIZONTAL_ALIGNMENT_CENTER, cr.size.x, 4)
+	# 升级按钮（明日之后：花材料升 Lv.2 → 解锁配方 + 提速 25%）
+	var ur := _st_up_rect()
+	if lv >= int(StationData.MAX_LEVEL):
+		c.draw_style_box(_sb_btn_dim, ur)
+		_draw_outlined(c, Vector2(ur.position.x, ur.position.y + 22.0), "已满级 Lv.2", 18, Color(0.68, 0.72, 0.66), HORIZONTAL_ALIGNMENT_CENTER, ur.size.x, 4)
+		_draw_outlined(c, Vector2(ur.position.x, ur.position.y + 40.0), "制作提速 25% · 新配方已解锁", 12, Color(0.60, 0.66, 0.60), HORIZONTAL_ALIGNMENT_CENTER, ur.size.x, 3)
+	else:
+		var up_cost: Dictionary = info.get("up_cost", {})
+		var up_ok: bool = true
+		var up_parts := PackedStringArray()
+		for ck in up_cost.keys():
+			var have := int(inv_counts.get(ck, 0))
+			var need := int(up_cost[ck])
+			if have < need:
+				up_ok = false
+			up_parts.append("%s %d/%d" % [String({"wood": "木", "stone": "石", "cloth": "布", "parts": "件"}.get(ck, ck)), have, need])
+		c.draw_style_box(_sb_btn_ok if up_ok else _sb_btn_dim, ur)
+		_draw_outlined(c, Vector2(ur.position.x, ur.position.y + 20.0), "升级 Lv.2 · 解锁新配方", 17, Color(0.92, 1.0, 0.92) if up_ok else Color(0.62, 0.64, 0.60), HORIZONTAL_ALIGNMENT_CENTER, ur.size.x, 4)
+		_draw_outlined(c, Vector2(ur.position.x, ur.position.y + 39.0), " ".join(up_parts), 13, Color(1.0, 0.90, 0.62) if up_ok else Color(1.0, 0.62, 0.46), HORIZONTAL_ALIGNMENT_CENTER, ur.size.x, 3)
+		if _flash.has("st_up"):
+			c.draw_rect(ur.grow(2.0), Color(0.45, 1.0, 0.55, 0.35), false, 3.0)
+
+	# —— 制作队列（最多 6 单，队头按份走进度）——
+	var qr := _st_queue_rect()
+	c.draw_rect(qr, Color(0.10, 0.085, 0.06, 0.96), true)
+	c.draw_rect(qr, Color(0.46, 0.36, 0.20, 0.85), false, 1.5)
+	var q: Array = st.queue if st != null else []
+	var qn: int = q.size()
+	c.draw_string(font, qr.position + Vector2(12.0, 30.0), "制作队列", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(0.96, 0.90, 0.74))
+	c.draw_string(font, qr.position + Vector2(12.0, 52.0), "%d / %d 单" % [qn, int(StationData.MAX_QUEUE)], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(1.0, 0.86, 0.52) if qn > 0 else Color(0.72, 0.74, 0.68))
+	c.draw_string(font, qr.position + Vector2(12.0, 69.0), "点小格取消退料", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.62, 0.64, 0.58))
+	for j in int(StationData.MAX_QUEUE):
+		var sr := _st_slot_rect(j)
+		if j < qn:
+			var e: Dictionary = q[j]
+			var ridx: int = int(e.get("idx", 0))
+			var recj: Dictionary = recipes[ridx] if ridx >= 0 and ridx < recipes.size() else {}
+			var is_head: bool = j == 0
+			c.draw_rect(sr, Color(0.22, 0.18, 0.10, 0.96) if is_head else Color(0.14, 0.13, 0.11, 0.94), true)
+			c.draw_rect(sr, Color(1.0, 0.84, 0.42, 0.95) if is_head else Color(0.55, 0.48, 0.34, 0.75), false, 2.0 if is_head else 1.2)
+			if not recj.is_empty():
+				_draw_rec_icon(c, recj, sr.position + Vector2(24.0, 24.0), 0.58, Color(0.92, 0.90, 0.80))
+				var kk: int = int(e.get("k", 1))
+				var dd: int = int(e.get("d", 0))
+				c.draw_string(font, sr.position + Vector2(44.0, 20.0), "×%d" % kk, HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1.0, 0.90, 0.62))
+				c.draw_string(font, sr.position + Vector2(44.0, 38.0), "第%d份" % mini(dd + 1, kk), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.80, 0.82, 0.76))
+				if is_head:
+					var total: float = maxf(float(e.get("total", 1.0)), 0.05)
+					var frac: float = clampf(float(e.get("t", 0.0)) / total, 0.0, 1.0)
+					c.draw_rect(Rect2(sr.position.x + 3.0, sr.position.y + sr.size.y - 9.0, sr.size.x - 6.0, 6.0), Color(0.08, 0.08, 0.06, 0.95))
+					c.draw_rect(Rect2(sr.position.x + 3.0, sr.position.y + sr.size.y - 9.0, (sr.size.x - 6.0) * frac, 6.0), Color(0.52, 0.96, 0.58))
+					c.draw_string(font, sr.position + Vector2(4.0, sr.size.y - 13.0), "剩 %.1fs" % maxf(total - float(e.get("t", 0.0)), 0.0), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.86, 1.0, 0.88))
+			if _flash.has("st_q%d" % j):
+				c.draw_rect(sr.grow(2.0), Color(1.0, 0.55, 0.40, 0.6), false, 2.5)
+		else:
+			c.draw_rect(sr, Color(0.08, 0.075, 0.06, 0.80), true)
+			c.draw_rect(sr, Color(0.34, 0.30, 0.22, 0.55), false, 1.0)
+			c.draw_string(font, sr.position + Vector2(0.0, 33.0), "空", HORIZONTAL_ALIGNMENT_CENTER, sr.size.x, 14, Color(0.42, 0.40, 0.34, 0.8))
+
+	# —— 左：配方列表（竖排 6 行，选中金框；能做绿点 / 锁 Lv.N / 已排×N）——
+	var lr := _st_list_rect()
+	c.draw_rect(lr, Color(0.10, 0.085, 0.06, 0.96), true)
+	c.draw_rect(lr, Color(0.46, 0.36, 0.20, 0.85), false, 1.5)
+	for i in recipes.size():
+		if i >= 6:
+			break
+		var r: Dictionary = recipes[i]
+		var rrect := _st_row_rect(i)
+		var locked: bool = int(r.get("req", 1)) > lv
+		var sel: bool = i == station_sel
+		if sel:
+			c.draw_rect(rrect, Color(0.26, 0.20, 0.11, 0.98), true)
+			c.draw_rect(rrect, Color(1.0, 0.84, 0.42, 0.85), false, 1.5)
+			c.draw_rect(Rect2(rrect.position.x, rrect.position.y, 3.0, rrect.size.y), Color(1.0, 0.84, 0.42), true)
+		else:
+			c.draw_rect(rrect, Color(0.13, 0.115, 0.085, 0.92), true)
+		_draw_rec_icon(c, r, rrect.position + Vector2(28.0, 27.0), 0.62, Color(0.42, 0.40, 0.36) if locked else Color(0.95, 0.92, 0.82))
+		_draw_outlined(c, rrect.position + Vector2(52.0, 23.0), String(r["title"]), 17, Color(0.58, 0.55, 0.47) if locked else (Color(1.0, 0.88, 0.56) if sel else Color(0.96, 0.92, 0.82)), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+		c.draw_string(font, rrect.position + Vector2(52.0, 43.0), String(r.get("desc", "")), HORIZONTAL_ALIGNMENT_LEFT, 250.0, 12, Color(0.66, 0.70, 0.64) if not locked else Color(0.50, 0.48, 0.42))
+		# 右侧状态：已排队数 / 解锁等级 / 能做绿点 / 缺料红点
+		var qp := 0
+		for e in q:
+			if int(e.get("idx", -1)) == i:
+				qp += int(e.get("k", 1)) - int(e.get("d", 0))
+		if qp > 0:
+			c.draw_string(font, Vector2(rrect.position.x + rrect.size.x - 74.0, rrect.position.y + 22.0), "已排×%d" % qp, HORIZONTAL_ALIGNMENT_RIGHT, 66.0, 12, Color(1.0, 0.86, 0.50))
+		elif locked:
+			c.draw_string(font, Vector2(rrect.position.x + rrect.size.x - 74.0, rrect.position.y + 22.0), "Lv.%d 解锁" % int(r.get("req", 1)), HORIZONTAL_ALIGNMENT_RIGHT, 66.0, 12, Color(0.82, 0.66, 0.42))
+		else:
+			var okc: bool = _st_max_k(r) > 0
+			c.draw_circle(rrect.position + Vector2(rrect.size.x - 16.0, 17.0), 5.0, Color(0.42, 0.88, 0.42) if okc else Color(0.86, 0.42, 0.32))
+
+	# —— 右：选中配方详情（材料 有/需 + 份数 −/+ + 制作大按钮）——
+	var dr := _st_detail_rect()
+	c.draw_rect(dr, Color(0.115, 0.095, 0.065, 0.97), true)
+	c.draw_rect(dr, Color(0.46, 0.36, 0.20, 0.85), false, 1.5)
+	if recipes.size() > 0:
+		var rec: Dictionary = recipes[station_sel]
+		var locked2: bool = int(rec.get("req", 1)) > lv
+		var cost: Dictionary = rec.get("cost", {})
+		var aff_k: int = _st_max_k(rec)
+		var km: int = maxi(aff_k, 1)
+		station_qty = clampi(station_qty, 1, km)
+		# 标题：图标 + 名称 + 已排
+		_draw_rec_icon(c, rec, dr.position + Vector2(54.0, 36.0), 1.05, Color(0.42, 0.40, 0.36) if locked2 else Color(1.0, 0.94, 0.82))
+		_draw_outlined(c, dr.position + Vector2(90.0, 38.0), String(rec["title"]), 25, Color(0.60, 0.57, 0.48) if locked2 else Color(0.99, 0.93, 0.78), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+		c.draw_string(font, dr.position + Vector2(92.0, 62.0), String(rec.get("desc", "")), HORIZONTAL_ALIGNMENT_LEFT, 440.0, 14, Color(0.78, 0.82, 0.74))
+		var qp2 := 0
+		for e in q:
+			if int(e.get("idx", -1)) == station_sel:
+				qp2 += int(e.get("k", 1)) - int(e.get("d", 0))
+		if qp2 > 0:
+			c.draw_string(font, Vector2(dr.position.x + dr.size.x - 164.0, dr.position.y + 36.0), "已排 ×%d" % qp2, HORIZONTAL_ALIGNMENT_RIGHT, 150.0, 15, Color(1.0, 0.86, 0.50))
+		# 材料明细
+		c.draw_string(font, dr.position + Vector2(32.0, 96.0), "所需材料", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1.0, 0.88, 0.58))
+		var mi := 0
+		for ck in cost.keys():
+			var have := int(inv_counts.get(ck, 0))
+			var need_each := int(cost[ck])
+			var need := need_each
+			var ly: float = 124.0 + float(mi) * 36.0
+			var row_bg := Rect2(dr.position.x + 26.0, dr.position.y + ly - 22.0, dr.size.x - 52.0, 32.0)
+			c.draw_rect(row_bg, Color(0.08, 0.07, 0.05, 0.85), true)
+			_draw_cell_icon(c, String(ck), row_bg.position + Vector2(20.0, 16.0), 0.46, Color(0.92, 0.90, 0.80))
+			c.draw_string(font, row_bg.position + Vector2(42.0, 22.0), String(Player3D.ITEM_NAMES.get(ck, ck)), HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color(0.94, 0.92, 0.84))
+			var enough: bool = have >= need
+			c.draw_string(font, Vector2(row_bg.position.x + 150.0, row_bg.position.y + 22.0), "已有 %d / 需要 %d" % [have, need], HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.58, 0.96, 0.62) if enough else Color(1.0, 0.56, 0.42))
+			if station_qty > 1:
+				c.draw_string(font, Vector2(row_bg.position.x + row_bg.size.x - 132.0, row_bg.position.y + 22.0), "×%d 份 = %d" % [station_qty, need * station_qty], HORIZONTAL_ALIGNMENT_RIGHT, 120.0, 14, Color(1.0, 0.86, 0.52) if have >= need * station_qty else Color(1.0, 0.56, 0.42))
+			mi += 1
+		if mi == 0:
+			c.draw_string(font, dr.position + Vector2(32.0, 128.0), "无需材料", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.80, 0.86, 0.78))
+		# 单份耗时（Lv2 提速）
+		var speed_mul: float = float(StationData.LV2_SPEED) if lv >= int(StationData.MAX_LEVEL) else 1.0
+		var unit_t: float = float(rec.get("time", 1.0)) * speed_mul
+		c.draw_string(font, dr.position + Vector2(32.0, 188.0), "单份耗时 %.1fs%s · 队列最多 %d 单" % [unit_t, "（Lv.2 提速 25%）" if lv >= int(StationData.MAX_LEVEL) else "", int(StationData.MAX_QUEUE)], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.80, 0.84, 0.78))
+		if locked2:
+			c.draw_string(font, dr.position + Vector2(32.0, 210.0), "把设施升到 Lv.%d 解锁这个配方" % int(rec.get("req", 2)), HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color(0.98, 0.72, 0.46))
+		# 份数步进器
+		c.draw_string(font, dr.position + Vector2(32.0, 248.0), "份数", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(1.0, 0.88, 0.58))
+		var mr := _st_minus_rect()
+		var qtr := _st_qty_rect()
+		var plr := _st_plus_rect()
+		var can_dec: bool = station_qty > 1
+		var can_inc: bool = station_qty < km
+		c.draw_style_box(_sb_card if can_dec else _sb_btn_dim, mr)
+		_draw_outlined(c, Vector2(mr.position.x, mr.position.y + 28.0), "−", 24, Color(1.0, 0.90, 0.62) if can_dec else Color(0.5, 0.5, 0.46), HORIZONTAL_ALIGNMENT_CENTER, mr.size.x, 4)
+		c.draw_rect(qtr, Color(0.07, 0.06, 0.05, 0.95), true)
+		c.draw_rect(qtr, Color(0.58, 0.46, 0.26, 0.85), false, 1.2)
+		_draw_outlined(c, Vector2(qtr.position.x, qtr.position.y + 29.0), "×%d" % station_qty, 22, Color(1.0, 0.92, 0.66), HORIZONTAL_ALIGNMENT_CENTER, qtr.size.x, 4)
+		c.draw_style_box(_sb_card if can_inc else _sb_btn_dim, plr)
+		_draw_outlined(c, Vector2(plr.position.x, plr.position.y + 28.0), "＋", 22, Color(1.0, 0.90, 0.62) if can_inc else Color(0.5, 0.5, 0.46), HORIZONTAL_ALIGNMENT_CENTER, plr.size.x, 4)
+		# 制作按钮
+		var cbr := _st_craft_rect()
+		var can_c: bool = (not locked2) and aff_k > 0 and qn < int(StationData.MAX_QUEUE)
+		c.draw_style_box(_sb_btn_ok if can_c else _sb_btn_dim, cbr)
+		if locked2:
+			_draw_outlined(c, Vector2(cbr.position.x, cbr.position.y + 40.0), "Lv.%d 解锁" % int(rec.get("req", 2)), 24, Color(0.62, 0.60, 0.54), HORIZONTAL_ALIGNMENT_CENTER, cbr.size.x, 4)
+		elif qn >= int(StationData.MAX_QUEUE):
+			_draw_outlined(c, Vector2(cbr.position.x, cbr.position.y + 40.0), "队列已满", 24, Color(0.62, 0.60, 0.54), HORIZONTAL_ALIGNMENT_CENTER, cbr.size.x, 4)
+		elif aff_k <= 0:
+			_draw_outlined(c, Vector2(cbr.position.x, cbr.position.y + 40.0), "材料不足", 24, Color(0.62, 0.60, 0.54), HORIZONTAL_ALIGNMENT_CENTER, cbr.size.x, 4)
+		else:
+			_draw_outlined(c, Vector2(cbr.position.x, cbr.position.y + 28.0), "制  作", 27, Color(0.92, 1.0, 0.92), HORIZONTAL_ALIGNMENT_CENTER, cbr.size.x, 4)
+			c.draw_string(font, Vector2(cbr.position.x, cbr.position.y + 51.0), "排 1 单 · %d 份 · 当场扣料" % station_qty, HORIZONTAL_ALIGNMENT_CENTER, cbr.size.x, 13, Color(0.80, 0.96, 0.82))
+		if _flash.has("st_craft"):
+			c.draw_rect(cbr.grow(2.0), Color(0.45, 1.0, 0.55, 0.4), false, 3.0)
+		# 底部说明行
+		c.draw_string(font, dr.position + Vector2(32.0, 340.0), "靠近工作台点圆钮 / 按 E 打开 · 走开也会继续做", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.60, 0.64, 0.58))
+
+	# —— 底部操作提示（排上了 / 做好了 / 材料不够…）——
+	if station_toast_t > 0.0 and station_toast != "":
+		var tc: Color = Color(0.56, 0.98, 0.62) if station_toast_ok else Color(1.0, 0.58, 0.44)
+		_draw_outlined(c, pr.position + Vector2(30.0, pr.size.y - 22.0), station_toast, 17, tc, HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+	else:
+		c.draw_string(font, pr.position + Vector2(30.0, pr.size.y - 22.0), "《明日之后》工作台口径：选配方 → 定份数 → 制作排队；离台也继续做，做完自动进背包", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.62, 0.66, 0.60))

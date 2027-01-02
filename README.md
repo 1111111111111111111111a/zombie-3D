@@ -19,6 +19,7 @@ v0.75 采集改成**一次连续的固定时长过程**（进度条中途不再�
 v0.76 人物属性系统（从 2D 像素版《废土孤影》ApocalypseDemo 的 attrs.gd / attr_ui.gd / player.get_attr 搬过来）：新增 `scripts/attrs.gd`（8 大类 → 属性组 → 子项：生存 14 / 战斗 22 / 射击 7 / 近战 7 / 采集 6 / 机动 3 / 隐蔽 2 / 环境 5，共 66 项，id、fmt、desc 与原表一一对应；`on` 按 3D 版实际接入的机制标注，未接入项面板显示灰「—」）；`Player3D` 新增 `attr_flat` / `attr_pct` 词条字典与 `get_attr(id)`（公式 `(base + flat) × max(1 + pct, 0)`）、`_attr_base(id)`（直接取 3D 现有常量：hp_max=MAX_HP 100、move_speed=3.4、sprint_speed=RUN/WALK ×1.71、reach_max=当前武器 range（柴刀 1.70 / 撬棍 1.76…）、arc_deg=120°、recover=0.10s、rare_drop=15%、gather_yield=50%、detect_dist=蹲伏感知 ×0.60、bag_slots=物资 6 类等）、`attr_text(id)`（近战 / 远程攻击随武器与枪械的伤害文案）；HUD 新增「属」圆钮（建造 / 绷带 / 背包那一列）+ 人物属性面板（720×504：标题、关闭、8 大类页签、属性 / 子项 / 当前值 / 管什么 四列表格每页 8 行、上一页 / 下一页与页码、共 N 项说明），面板打开时锁角色操作、与背包 / 建造互斥，键盘 V 开关。新增 `--attr`（13 项无头断言：8 大类 / 66 行、id 唯一、数值与 3D 常量一致、文本型伤害、reach 跟武器变、flat/pct 公式、未启用显示「—」、HUD 点按钮开面板 / 切大类 / 翻页 / 关闭、菜单锁定与背包互斥）与 `--attrdemo`（约 12s 俯视角 + 手机 HUD 演示：点「属性」→ 生存 → 战斗 → 机动 → 隐蔽 → 关闭）。验收视频 `docs/attrs_v076_topdown.mp4`。
 
 v0.77 装备格子（把 2D 版《废土孤影》人物装备栏 / items.EQUIP_SLOTS 那 8 个装备槽搬过来）：`Player3D` 新增 `EQUIP_SLOTS`（`helmet / armor / weapon_main / weapon_sub / shoes / pants / bag / accessory`）、`EQUIP_NAMES`、`EQUIP_LEFT / EQUIP_RIGHT`（左列 头盔 / 护甲 / 鞋子 / 裤子，右列 主武器 / 副武器 / 背包 / 挂饰）、`equip_other`（预留槽位）、`equipped_in(slot)` / `equip_snapshot()` / `equip_item_name(slot)`；3D 已接入的槽位：主武器 / 副武器 ← `wep_slots`（跟底部两格同步）、护甲 ← 粗麻背心（`gear_on.vest`）、裤子 ← 粗麻短裤（`gear_on.shorts`），其余 4 槽先预留（显示「未装备 · 预留槽位」）；新增装备词条表 `GEAR_MODS`（id → `{"flat":{attr:值}, "pct":{attr:比例}}`，当前为空）与 `_sync_equip_attrs()`——`equip_gear / unequip_slot` 时按 8 槽当前穿戴重算 `attr_flat / attr_pct`，后续装备词条直接填表即可。HUD「穿戴装备」页改成 2 个列 × 4 行共 8 个装备格子（槽名 + 图标 + 装备名 + 状态 / 预留，已穿戴金框；粗麻短裤的「制作 / 穿上 / 脱下」按钮在裤子槽、背心在护甲槽），底部一行「当前装备」8 槽汇总；`--gear` 扩到 15 项断言（+ `equip_slots_eight`、`equip_slots_toggle_and_sync`、`equip_slots_layout`），新增 `--equipdemo`（约 7.6s 俯视角 + 手机 HUD：开背包 → 穿戴装备页 → 制作粗麻短裤进裤子槽 → 制作粗麻背心进护甲槽）。验收视频 `docs/equip_slots_v077_topdown.mp4`。
+v0.78 工作台制作系统 + 配方制作界面（照 2D 版《废土孤影》station / station_ui 搬进 3D，制作口径对标《明日之后》工作台）：新增 `scripts/stations3d.gd`（3 台设施：**装备制作台** 石斧/石镐/撬棍/工兵铲/火把，Lv.2 解锁柴刀；**建材工作台** 绷带/猎枪弹×4/步枪弹×20/手枪弹×12/UZI弹×32，Lv.2 解锁精制绷带×2；**修理台** 保养当前近战，Lv.2 解锁大修全部近战；`MAX_QUEUE=6`、`MAX_LEVEL=2`、`LV2_SPEED=0.75` 提速 25%、配方 `{id,title,cost,time,req,desc}`，材料沿用 3D 现有 wood/stone/cloth/parts）与 `scripts/station3d.gd`（程序化工作台 3D 造型：木台面 + 挂板工具剪影 / 木板垛+军绿弹药箱+绷带卷+麻绳圈 / 钢台面+砂轮架+油壶+工具箱，带静态碰撞挡人）。制作流程（明日之后口径）：靠近工作台（≤2.9m）右下出现「装备台 / 建材台 / 修理台」圆钮（键盘 E）→ 点开 1000×592 工作台面板：**顶部** 设施名 + Lv 徽章 + 「升级 Lv.2（带材料进度）」按钮 + **制作队列 6 格**（队头金框、按份进度条与「剩 x.xs」、点任意小格取消并退回剩余份数材料）；**左** 竖排配方列表（图标 + 名称 + 说明 + 右侧「已排×N」/「Lv.N 解锁」/ 绿点能做·红点缺料，选中金框）；**右** 选中配方详情（大图标 + 名称 + 所需材料「已有/需要」逐条变色 + 份数 `− ×N ＋`（1~10 份占 1 单）+ 单份耗时 + 大字「制 作」按钮）；排单**当场扣料**、队头每份按 `time`（Lv.2 ×0.75）走完自动出货入包（绷带进背包、弹药进备弹、工具/武器做好耐久满、保养修满耐久），关面板/走开也会继续做；`main.gd` 新增 `_setup_stations / _update_stations / _station_craft / _station_cancel / _station_upgrade / _station_deliver` 与 HUD 动作 `st_open_near / open_station / st_craft / st_cancel / st_upgrade`；新增 `--station`（23 项无头断言：三设施与配方数、Lv.1 锁 req=2、排单扣料与份数、半程不出货、逐份出货入包、队列上限 6、取消退料、升 Lv.2 扣料与满级拒升、Lv.2 解锁与提速、工具/弹药/保养/大修出货、HUD 圆钮开面板 / 选行 / 步进 / 制作 / 升级 / 关闭、面板锁定角色）与 `--stationdemo`（约 11.5s 俯视角 + 手机 HUD：开装备台 → 选撬棍 → +2 份 → 制作排队 → 走到建材台 → 排队步枪弹 → 升 Lv.2 → 解锁精制绷带排队 → 关闭看入包）。既有基线 `--attr 13/13`、`--gear 15/15`、`--gatherbar 10/10`、`--build 19/19`、`--gore 15/15`、`--mlock`、`--survival`、`--uidemo` 全部保持通过。验收视频 `docs/station_v078_topdown.mp4`。
 
 ## 运行
 
@@ -35,6 +36,8 @@ godot --path . --headless --fixed-fps 30 -- --build   # v0.56 建造系统无头
 godot --path . -- --geardemo           # v0.73 穿戴装备（粗麻背心/短裤）俯视角 + 手机 HUD 演示
 godot --path . -- --attrdemo           # v0.76 人物属性面板（8 大类属性总表）俯视角 + 手机 HUD 演示
 godot --path . -- --equipdemo          # v0.77 装备格子（8 个装备槽）俯视角 + 手机 HUD 演示
+godot --path . -- --stationdemo        # v0.78 工作台制作（装备台/建材台/修理台 + 配方 UI）俯视角 + 手机 HUD 演示
+godot --path . --headless --fixed-fps 60 --quit-after 400 -- --station   # v0.78 工作台制作无头测试（23 项断言）
 godot --path . -- --gatherbardemo      # v0.75 连续固定时长采集演示（采麻 3 记 ≈3.0s，约 6.5s）
 godot --path . --headless --fixed-fps 60 --quit-after 2000 -- --gatherbar   # v0.75 连续固定时长采集无头测试（10 项断言）
 godot --path . --headless --fixed-fps 60 --quit-after 300 -- --gear   # v0.73/v0.77 穿戴装备 + 8 装备格子无头测试（15 项断言）
@@ -337,6 +340,8 @@ scripts/build_piece3d.gd     建造单件（木地板/三级墙/开关门/窗墙
 scripts/build_system3d.gd    建造系统主控（2m 网格与格边吸附、四模式、幽灵预览、地刺结算）
 scripts/resource_node3d.gd   树与石头（砍/挖、倒下/碎裂、半透明）
 scripts/hud3d.gd             HUD 自绘
+scripts/stations3d.gd        v0.78 工作台数据表（设施 INFO / 分台配方 RECIPES / Lv.2 提速）
+scripts/station3d.gd         v0.78 工作台 3D 造型与状态（level / queue）
 scripts/demo_bot.gd          自动演示时间线
 scripts/model_kit.gd         倒角方盒 / 多边形挤出网格生成器（主角建模用）
 scripts/face_mesh.gd         主角头部四边面网格（块面 + 眼眶/嘴部环线 + CC 细分）
