@@ -2509,9 +2509,9 @@ func _loot_panel_rect() -> Rect2:
 	var drows := clampi(loot_entries.size(), 4, 8)
 	var body_h := float(drows) * 44.0 - 4.0
 	var h := 92.0 + body_h
-	# 右侧弹出，尽量落在小地图下方（1~4 行 220×264 正好整块在小地图下沿以下；条目多时向上顶，始终不越过屏幕底）
+	# v0.86.4 靠右但留出边距（参考明日之后：右侧留约 7.5% 屏宽，不贴死右缘，也不回到居中；仍在小地图下方弹出）
 	var y := minf(268.0, _h - h - 12.0)
-	return Rect2(_w - 220.0 - 18.0, maxf(y, 12.0), 220.0, h)
+	return Rect2(_w - 220.0 - 72.0, maxf(y, 12.0), 220.0, h)
 
 func _loot_body_h() -> float:
 	var drows := clampi(loot_entries.size(), 4, 8)

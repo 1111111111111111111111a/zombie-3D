@@ -2110,16 +2110,16 @@ const SLASH_SWEEP := [
 const SLASH_BACK := [
 	[0.00, SLASH_READY, "s"],
 	[0.17, {
-		# 左肩上方起手：右手横过胸前抬到左肩上方，刀尖朝左上后，刀面侧向；身子左拧
-		"rgrip": Vector3(-0.08, 0.60, -0.10), "rtip": Vector3(-0.42, 0.86, 0.28), "rflat": Vector3(0.90, 0.02, 0.30),
+		# 左肩外侧上方起手（v0.86.4）：右手越过胸口但伸到左肩外（x=-0.20），刀尖朝左前上方甩出去、刀面朝上——旧版拳头缩在脖子前 (x=-0.08,z=-0.10) 刀尖又朝后，俯视像反手把刀往自己身上插
+		"rgrip": Vector3(-0.20, 0.62, -0.16), "rtip": Vector3(-0.62, 0.72, -0.30), "rflat": Vector3(0.65, 0.70, 0.31),
 		"al": Vector3(-0.30, 0.0, -0.40), "fl": 1.00,
 		"twist": 0.34, "lean": 0.06, "roll": -0.03,
 		"ll": 0.40, "sl": -0.54, "lr": -0.30, "sr": -0.48,
 		"rx": -0.03, "ftl": 0.0, "ftr": -0.24, "hx": -0.04,
 	}, "out"],
 	[0.25, {
-		# 蓄住：再抬高一点、身子再左拧一点
-		"rgrip": Vector3(-0.10, 0.64, -0.08), "rtip": Vector3(-0.36, 0.90, 0.26), "rflat": Vector3(0.90, 0.02, 0.30),
+		# 蓄住：手再往左肩外送一点、刀尖再立高一点，身子再左拧一点
+		"rgrip": Vector3(-0.22, 0.66, -0.18), "rtip": Vector3(-0.64, 0.74, -0.24), "rflat": Vector3(0.68, 0.68, 0.25),
 		"al": Vector3(-0.34, 0.0, -0.42), "fl": 1.05,
 		"twist": 0.40, "lean": 0.09, "roll": -0.035,
 		"ll": 0.38, "sl": -0.52, "lr": -0.31, "sr": -0.49,
@@ -4630,10 +4630,12 @@ func play_attack(dur: float = 0.42, mode: String = "slash", variant: int = -1) -
 		z_atk_v = nv % nset
 		_z_atk_last = z_atk_v
 	if mode == "slash" and kind == "player":
+		# v0.86.4 单手刀（柴刀/撬棍/火把等）只在 3 套单手挥砍里轮换，不再轮到双手大砍刀/长刀套组——柴刀用双手套组左拳硬贴右拳、刀横在腹前，俯视像反手把刀往自己肚子上插
+		var sh_sets: int = 3 if weapon_kind in ["machete", "crowbar", "torch", "unarmed"] else SLASH_SETS.size()
 		if _slash_gap > 1.6:
 			slash_v = 0
 		else:
-			slash_v = (slash_v + 1) % SLASH_SETS.size()
+			slash_v = (slash_v + 1) % sh_sets
 		_slash_gap = 0.0
 	attack_mode = mode
 	attack_t = dur
