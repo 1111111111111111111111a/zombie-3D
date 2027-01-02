@@ -146,6 +146,10 @@ var _gb_step := 0
 var _gear_step := 0
 var _gear_t := 0.0
 var _gear_done := false
+var equipdemo_mode := false   # v0.77 8 个装备格子俯视角 HUD 演示（--equipdemo）
+var _eq_t := 0.0
+var _eq_step := 0
+var _eq_done := false
 var attrdemo_mode := false   # v0.76 人物属性面板俯视角 HUD 演示（--attrdemo）
 var attrtest_mode := false   # v0.76 人物属性无头测试（--attr）
 var _at_t := 0.0
@@ -275,6 +279,7 @@ func _ready() -> void:
 	gatherbar_mode = "--gatherbar" in OS.get_cmdline_user_args()
 	gatherbardemo_mode = "--gatherbardemo" in OS.get_cmdline_user_args()
 	attrdemo_mode = "--attrdemo" in OS.get_cmdline_user_args()
+	equipdemo_mode = "--equipdemo" in OS.get_cmdline_user_args()
 	attrtest_mode = "--attr" in OS.get_cmdline_user_args()
 	topwalk_mode = "--topwalk" in OS.get_cmdline_user_args()
 	zomlife_mode = "--zomlife" in OS.get_cmdline_user_args()
@@ -486,6 +491,8 @@ func _ready() -> void:
 		_setup_gatherbardemo()
 	if attrdemo_mode:
 		_setup_attrdemo()
+	if equipdemo_mode:
+		_setup_equipdemo()
 	if gearshot_mode:
 		_setup_gearshot()
 	if showcase_mode:
@@ -2705,6 +2712,8 @@ func _process(delta: float) -> void:
 		_run_gatherbardemo(delta)
 	if attrdemo_mode and cam != null and player != null:
 		_run_attrdemo(delta)
+	if equipdemo_mode and cam != null and player != null:
+		_run_equipdemo(delta)
 	if gearshot_mode and cam != null and player != null:
 		_run_gearshot(delta)
 	if hud != null and player != null and not showcase_mode:
@@ -5577,6 +5586,26 @@ func _run_gear_test() -> void:
 	hud._touch_up(883)
 	check.call("hud_click_toggle_vest", tab_ok and off_ok and player.is_gear_on("hemp_vest"))
 	hud.close_bag()
+	# 13) v0.77 装备格子（8 槽）：护甲←粗麻背心、裤子←粗麻短裤、主/副武器跟 wep_slots 同步、其余 4 槽预留为空
+	var snap: Dictionary = player.equip_snapshot()
+	var slots_ok: bool = snap.size() == 8 and String(snap["armor"]) == "hemp_vest" and String(snap["pants"]) == "hemp_shorts" \
+		and String(snap["weapon_main"]) == String(player.wep_slots[0]) and String(snap["weapon_sub"]) == String(player.wep_slots[1]) \
+		and String(snap["helmet"]) == "" and String(snap["shoes"]) == "" and String(snap["bag"]) == "" and String(snap["accessory"]) == ""
+	check.call("equip_slots_eight", slots_ok)
+	# 14) 脱背心 ⇄ 护甲槽清空；穿回 ⇄ 回填中文名；穿脱时 _sync_equip_attrs 会按 GEAR_MODS 重算词条（不留手改残留）
+	player.unequip_slot("vest")
+	var armor_cleared: bool = player.equipped_in("armor") == "" and player.equip_item_name("armor") == ""
+	player.equip_gear("hemp_vest")
+	var armor_back: bool = player.equipped_in("armor") == "hemp_vest" and player.equip_item_name("armor") == "粗麻背心"
+	player.attr_flat["move_speed"] = 99.0
+	player.equip_gear("hemp_vest")
+	check.call("equip_slots_toggle_and_sync", armor_cleared and armor_back and not player.attr_flat.has("move_speed"))
+	# 15) HUD 8 格布局：头盔/护甲/鞋子/裤子 在左列，主武器/副武器/背包/挂饰 在右列，不重叠
+	var lr: Rect2 = hud._bag_equip_slot_rect("helmet")
+	var ar: Rect2 = hud._bag_equip_slot_rect("armor")
+	var wr: Rect2 = hud._bag_equip_slot_rect("weapon_main")
+	var gr: Rect2 = hud._bag_equip_slot_rect("accessory")
+	check.call("equip_slots_layout", absf(lr.position.x - ar.position.x) < 0.5 and absf(ar.position.y - lr.position.y - 78.0) < 0.5 and wr.position.x > ar.position.x + ar.size.x and gr.position.y > wr.position.y and hud._bag_gear_btn_rect(1).has_point(ar.get_center() + Vector2(20.0, 15.0)))
 	print("GEAR_RESULT pass=%d fail=%d items=%s" % [int(cnts["pass"]), int(cnts["fail"]), ",".join(results)])
 	get_tree().quit(0 if int(cnts["fail"]) == 0 else 1)
 
@@ -6160,3 +6189,84 @@ func _run_attrdemo(delta: float) -> void:
 			if _at_t >= 1.5 and not _at_done:
 				_at_done = true
 				print("ATTR_DEMO_RESULT open=%s cat=%d closed=%s hp=%d move=%.2f" % [str(hud.attr_open), hud.attr_cat, str(not hud.attr_open), int(player.get_attr("hp_max")), player.get_attr("move_speed")])
+
+
+# —————————————————— v0.77 装备格子（8 槽）俯视角 HUD 演示（--equipdemo，约 7.6s） ——————————————————
+func _setup_equipdemo() -> void:
+	player.demo_control = false
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.demo_crouch = false
+	player.global_position = Vector3(0.0, 0.0, 3.0)
+	player.velocity = Vector3.ZERO
+	player.reset_motion()
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.facing = Vector3(0.0, 0.0, -1.0)
+	player.hp = player.MAX_HP
+	player.hp_changed.emit(player.hp, player.MAX_HP)
+	player.model.set_gun_aim(false)
+	player.model.equip_weapon("machete")
+	player.gear_on = {"vest": "", "shorts": ""}
+	player.gear_owned = {"hemp_shorts": false, "hemp_vest": false}
+	player.model.set_gear("vest", "")
+	player.model.set_gear("shorts", "")
+	player.wep_slots = ["machete", "rifle"]
+	player.wep_slot = 0
+	player.inv["cloth"] = 10
+	player.inv_changed.emit(player.inv)
+	for r in get_tree().get_nodes_in_group("resources"):
+		if is_instance_valid(r) and (r as Node3D).global_position.distance_to(Vector3(0.0, 0.0, 3.0)) < 14.0:
+			r.queue_free()
+	for z in get_tree().get_nodes_in_group("zombies"):
+		z.queue_free()
+	if hud != null:
+		hud.touch_ui = true
+		hud.visible = true
+		hud.title_alpha = 0.0
+		hud.close_bag()
+		hud.attr_open = false
+		hud.show_toast("v0.77 装备格子：从 2D 版人物装备栏搬来的 8 个槽位")
+	_cam_pos = player.global_position + CAM_OFFSET
+	_eq_t = 0.0
+	_eq_step = 0
+	_eq_done = false
+
+
+func _run_equipdemo(delta: float) -> void:
+	_eq_t += delta
+	match _eq_step:
+		0:
+			if _eq_t >= 0.8:
+				_eq_step = 1
+				_eq_t = 0.0
+				_ud_tap(hud._bag_c(), 501)
+		1:
+			if _eq_t >= 0.7:
+				_eq_step = 2
+				_eq_t = 0.0
+				_ud_tap(hud._bag_tab_rect(3).get_center(), 502)
+				hud.show_toast("① 「穿戴装备」页 = 8 个装备格子：左列 头盔 / 护甲 / 鞋子 / 裤子，右列 主武器 / 副武器 / 背包 / 挂饰")
+		2:
+			if _eq_t >= 1.7:
+				_eq_step = 3
+				_eq_t = 0.0
+				_ud_tap(hud._bag_gear_btn_rect(0).get_center(), 503)
+				hud.show_toast("② 点「制作 布×3」→ 粗麻短裤进「裤子」槽并自动穿上（金框 = 已穿戴）")
+		3:
+			if _eq_t >= 1.4:
+				_eq_step = 4
+				_eq_t = 0.0
+				_ud_tap(hud._bag_gear_btn_rect(1).get_center(), 504)
+				hud.show_toast("③ 点「制作 布×4」→ 粗麻背心进「护甲」槽；主 / 副武器槽跟底部两格同步")
+		4:
+			if _eq_t >= 1.8:
+				_eq_step = 5
+				_eq_t = 0.0
+				_ud_tap(hud._bag_close_rect().get_center(), 505)
+				hud.show_toast("④ 关背包：粗麻背心 + 粗麻短裤穿好；头盔 / 鞋子 / 背包 / 挂饰槽已预留")
+		5:
+			if _eq_t >= 1.6 and not _eq_done:
+				_eq_done = true
+				var snap: Dictionary = player.equip_snapshot()
+				print("EQUIP_DEMO_RESULT armor=%s pants=%s main=%s sub=%s others_empty=%s" % [String(snap["armor"]), String(snap["pants"]), String(snap["weapon_main"]), String(snap["weapon_sub"]), str(String(snap["helmet"]) == "" and String(snap["shoes"]) == "" and String(snap["bag"]) == "" and String(snap["accessory"]) == "")])

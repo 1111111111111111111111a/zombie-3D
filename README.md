@@ -18,6 +18,8 @@ v0.75 采集改成**一次连续的固定时长过程**（进度条中途不再�
 
 v0.76 人物属性系统（从 2D 像素版《废土孤影》ApocalypseDemo 的 attrs.gd / attr_ui.gd / player.get_attr 搬过来）：新增 `scripts/attrs.gd`（8 大类 → 属性组 → 子项：生存 14 / 战斗 22 / 射击 7 / 近战 7 / 采集 6 / 机动 3 / 隐蔽 2 / 环境 5，共 66 项，id、fmt、desc 与原表一一对应；`on` 按 3D 版实际接入的机制标注，未接入项面板显示灰「—」）；`Player3D` 新增 `attr_flat` / `attr_pct` 词条字典与 `get_attr(id)`（公式 `(base + flat) × max(1 + pct, 0)`）、`_attr_base(id)`（直接取 3D 现有常量：hp_max=MAX_HP 100、move_speed=3.4、sprint_speed=RUN/WALK ×1.71、reach_max=当前武器 range（柴刀 1.70 / 撬棍 1.76…）、arc_deg=120°、recover=0.10s、rare_drop=15%、gather_yield=50%、detect_dist=蹲伏感知 ×0.60、bag_slots=物资 6 类等）、`attr_text(id)`（近战 / 远程攻击随武器与枪械的伤害文案）；HUD 新增「属」圆钮（建造 / 绷带 / 背包那一列）+ 人物属性面板（720×504：标题、关闭、8 大类页签、属性 / 子项 / 当前值 / 管什么 四列表格每页 8 行、上一页 / 下一页与页码、共 N 项说明），面板打开时锁角色操作、与背包 / 建造互斥，键盘 V 开关。新增 `--attr`（13 项无头断言：8 大类 / 66 行、id 唯一、数值与 3D 常量一致、文本型伤害、reach 跟武器变、flat/pct 公式、未启用显示「—」、HUD 点按钮开面板 / 切大类 / 翻页 / 关闭、菜单锁定与背包互斥）与 `--attrdemo`（约 12s 俯视角 + 手机 HUD 演示：点「属性」→ 生存 → 战斗 → 机动 → 隐蔽 → 关闭）。验收视频 `docs/attrs_v076_topdown.mp4`。
 
+v0.77 装备格子（把 2D 版《废土孤影》人物装备栏 / items.EQUIP_SLOTS 那 8 个装备槽搬过来）：`Player3D` 新增 `EQUIP_SLOTS`（`helmet / armor / weapon_main / weapon_sub / shoes / pants / bag / accessory`）、`EQUIP_NAMES`、`EQUIP_LEFT / EQUIP_RIGHT`（左列 头盔 / 护甲 / 鞋子 / 裤子，右列 主武器 / 副武器 / 背包 / 挂饰）、`equip_other`（预留槽位）、`equipped_in(slot)` / `equip_snapshot()` / `equip_item_name(slot)`；3D 已接入的槽位：主武器 / 副武器 ← `wep_slots`（跟底部两格同步）、护甲 ← 粗麻背心（`gear_on.vest`）、裤子 ← 粗麻短裤（`gear_on.shorts`），其余 4 槽先预留（显示「未装备 · 预留槽位」）；新增装备词条表 `GEAR_MODS`（id → `{"flat":{attr:值}, "pct":{attr:比例}}`，当前为空）与 `_sync_equip_attrs()`——`equip_gear / unequip_slot` 时按 8 槽当前穿戴重算 `attr_flat / attr_pct`，后续装备词条直接填表即可。HUD「穿戴装备」页改成 2 个列 × 4 行共 8 个装备格子（槽名 + 图标 + 装备名 + 状态 / 预留，已穿戴金框；粗麻短裤的「制作 / 穿上 / 脱下」按钮在裤子槽、背心在护甲槽），底部一行「当前装备」8 槽汇总；`--gear` 扩到 15 项断言（+ `equip_slots_eight`、`equip_slots_toggle_and_sync`、`equip_slots_layout`），新增 `--equipdemo`（约 7.6s 俯视角 + 手机 HUD：开背包 → 穿戴装备页 → 制作粗麻短裤进裤子槽 → 制作粗麻背心进护甲槽）。验收视频 `docs/equip_slots_v077_topdown.mp4`。
+
 ## 运行
 
 ```bash
@@ -32,9 +34,10 @@ godot --path . -- --builddemo          # v0.56 建造系统俯视角 + 手机 HU
 godot --path . --headless --fixed-fps 30 -- --build   # v0.56 建造系统无头自动化测试（19 项断言）
 godot --path . -- --geardemo           # v0.73 穿戴装备（粗麻背心/短裤）俯视角 + 手机 HUD 演示
 godot --path . -- --attrdemo           # v0.76 人物属性面板（8 大类属性总表）俯视角 + 手机 HUD 演示
+godot --path . -- --equipdemo          # v0.77 装备格子（8 个装备槽）俯视角 + 手机 HUD 演示
 godot --path . -- --gatherbardemo      # v0.75 连续固定时长采集演示（采麻 3 记 ≈3.0s，约 6.5s）
 godot --path . --headless --fixed-fps 60 --quit-after 2000 -- --gatherbar   # v0.75 连续固定时长采集无头测试（10 项断言）
-godot --path . --headless --fixed-fps 60 --quit-after 300 -- --gear   # v0.73 穿戴装备无头测试（12 项断言）
+godot --path . --headless --fixed-fps 60 --quit-after 300 -- --gear   # v0.73/v0.77 穿戴装备 + 8 装备格子无头测试（15 项断言）
 godot --path . --headless --fixed-fps 60 --quit-after 300 -- --attr   # v0.76 人物属性无头测试（13 项断言）
 
 # 自动演示（不接管输入，会走完砍树→挖矿→三只游荡者→破障冲撞者→收尾）

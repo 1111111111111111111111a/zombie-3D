@@ -144,6 +144,16 @@ const GEAR_DEFS := {
 const GEAR_ORDER := ["hemp_shorts", "hemp_vest"]
 var gear_owned := {"hemp_shorts": false, "hemp_vest": false}
 var gear_on := {"vest": "", "shorts": ""}
+# ============ v0.77：装备格子（从 2D 版《废土孤影》char_ui / items.EQUIP_SLOTS 搬来）============
+# 8 个装备槽：左列 头盔 / 护甲 / 鞋子 / 裤子，右列 主武器 / 副武器 / 背包 / 挂饰
+# 3D 已接入：主副武器（wep_slots）、护甲（粗麻背心 vest）、裤子（粗麻短裤 shorts）；其余槽位先预留
+const EQUIP_SLOTS := ["helmet", "armor", "weapon_main", "weapon_sub", "shoes", "pants", "bag", "accessory"]
+const EQUIP_NAMES := {"helmet": "头盔", "armor": "护甲", "weapon_main": "主武器", "weapon_sub": "副武器", "shoes": "鞋子", "pants": "裤子", "bag": "背包", "accessory": "挂饰"}
+const EQUIP_LEFT := ["helmet", "armor", "shoes", "pants"]
+const EQUIP_RIGHT := ["weapon_main", "weapon_sub", "bag", "accessory"]
+# 装备词条：装备 id → {"flat": {属性id: 固定值}, "pct": {属性id: 比例(0.15=+15%)}}；穿上 / 脱下时自动写进 attr_flat / attr_pct
+const GEAR_MODS := {}
+var equip_other := {"helmet": "", "shoes": "", "bag": "", "accessory": ""}
 var last_gear_text := ""
 var heal_kind := ""
 var heal_t := 0.0
@@ -1495,6 +1505,7 @@ func equip_gear(id: String) -> bool:
 	gear_on[slot] = id
 	if model != null:
 		model.set_gear(slot, id)
+	_sync_equip_attrs()
 	return true
 
 
@@ -1504,6 +1515,61 @@ func unequip_slot(slot: String) -> void:
 	gear_on[slot] = ""
 	if model != null:
 		model.set_gear(slot, "")
+	_sync_equip_attrs()
+
+
+# ———————————————— v0.77 装备格子接口（8 槽） ————————————————
+## 某个装备槽里当前穿的东西 id（空串 = 未装备）
+func equipped_in(slot: String) -> String:
+	match slot:
+		"weapon_main":
+			return String(wep_slots[0]) if wep_slots.size() > 0 else ""
+		"weapon_sub":
+			return String(wep_slots[1]) if wep_slots.size() > 1 else ""
+		"armor":
+			return String(gear_on.get("vest", ""))
+		"pants":
+			return String(gear_on.get("shorts", ""))
+	return String(equip_other.get(slot, ""))
+
+
+## 8 个装备槽快照 {slot: id}
+func equip_snapshot() -> Dictionary:
+	var out := {}
+	for sl in EQUIP_SLOTS:
+		out[sl] = equipped_in(sl)
+	return out
+
+
+## 槽内装备的中文名（空串 = 未装备）
+func equip_item_name(slot: String) -> String:
+	var id := equipped_in(slot)
+	if id == "":
+		return ""
+	if GEAR_DEFS.has(id):
+		return String(GEAR_DEFS[id]["name"])
+	return String(Humanoid.WEAPON_CN.get(id, id))
+
+
+func _gear_slot_to_equip(slot: String) -> String:
+	return "armor" if slot == "vest" else ("pants" if slot == "shorts" else slot)
+
+
+## 按当前 8 槽穿戴重算人物属性词条（attr_flat / attr_pct ← GEAR_MODS）
+func _sync_equip_attrs() -> void:
+	attr_flat.clear()
+	attr_pct.clear()
+	for sl in EQUIP_SLOTS:
+		var id := equipped_in(sl)
+		if id == "" or not GEAR_MODS.has(id):
+			continue
+		var mod: Dictionary = GEAR_MODS[id]
+		var fl: Dictionary = mod.get("flat", {})
+		for k in fl.keys():
+			attr_flat[k] = float(attr_flat.get(k, 0.0)) + float(fl[k])
+		var pc: Dictionary = mod.get("pct", {})
+		for k in pc.keys():
+			attr_pct[k] = float(attr_pct.get(k, 0.0)) + float(pc[k])
 
 
 ## 穿上 ↔ 脱下 切换（未拥有返回 false）
