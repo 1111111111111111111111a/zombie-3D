@@ -120,7 +120,24 @@ const BANDAGE_DUR := 3.0
 const BANDAGE_HEAL := 40.0
 const FOOD_DUR := 2.4
 const FOOD_HEAL := 25.0
-const ITEM_NAMES := {"bandage": "绷带", "food": "罐头", "cloth": "布料", "parts": "零件", "wood": "木材", "stone": "石头"}
+const ITEM_NAMES := {"bandage": "绷带", "food": "罐头", "cloth": "布料", "parts": "零件", "wood": "木材", "stone": "石头", "crystal": "稀有矿"}
+# —— v0.82 背包（照《明日之后》：格位网格 + 容量 + 分类 + 品质 + 整理 + 选中详情/使用/丢弃）——
+const BAG_CAPACITY := 20   # 5 列 × 4 行格位
+# q 品质：0 普通白 / 1 优秀绿 / 2 稀有蓝 / 3 史诗紫；cat：consume 耗材 / material 材料 / gear 装备
+const BAG_ITEM_DEFS := {
+	"bandage": {"name": "绷带", "cat": "consume", "q": 1, "desc": "撕成条的白棉布，读条 3.0 秒包扎恢复 40 生命。移动或受击会打断。"},
+	"food": {"name": "罐头", "cat": "consume", "q": 1, "desc": "过期但还能吃的肉罐头，读条 2.4 秒进食恢复 25 生命。"},
+	"ammo": {"name": "通用弹药", "cat": "consume", "q": 2, "desc": "所有枪械共用同一种弹药，换弹时优先从背包补入弹匣。"},
+	"cloth": {"name": "布料", "cat": "material", "q": 0, "desc": "采麻搓成的粗麻布。缝粗麻短裤 / 背心，也能做绷带和火把。"},
+	"parts": {"name": "零件", "cat": "material", "q": 1, "desc": "废铁里拆出的金属零件。做弹药箱、撬棍、工兵铲，也能保养近战。"},
+	"wood": {"name": "木材", "cat": "material", "q": 0, "desc": "砍树获得的木料。做石斧、石镐、工兵铲和火把。"},
+	"stone": {"name": "石头", "cat": "material", "q": 0, "desc": "挖矿获得的石料。做石斧、石镐。"},
+	"crystal": {"name": "稀有矿", "cat": "material", "q": 3, "desc": "矿脉深处的晶体，稀有材料，后续高级配方使用。"},
+	"hemp_shorts": {"name": "粗麻短裤", "cat": "gear", "q": 1, "desc": "粗麻布手缝 · 麻绳裤腰 · 外侧贴袋。缝好后穿在「裤子」装备槽。"},
+	"hemp_vest": {"name": "粗麻背心", "cat": "gear", "q": 1, "desc": "无袖麻袋布 · 麻绳腰带 · 侧缝绑绳。缝好后穿在「护甲」装备槽。"},
+}
+const BAG_ORDER_IDS := ["bandage", "food", "ammo", "cloth", "parts", "wood", "stone", "crystal", "hemp_shorts", "hemp_vest"]
+var bag_order: Array = ["cloth", "parts", "bandage", "food"]   # 入手顺序；点「整理」按 类别→品质 重排
 const CRAFT_RECIPES := [
 	{"id": "bandage", "out_kind": "bandage", "name": "绷带 ×1", "sub": "3.0s 恢复 40 生命", "cost": {"cloth": 2}},
 	{"id": "ammo_box", "out_kind": "", "ammo": {"ammo": 30}, "name": "粗制弹药箱", "sub": "开箱得弹药 ×30 · 所有枪械共用", "cost": {"parts": 3}},
@@ -1342,8 +1359,99 @@ func take_damage(dmg: float) -> void:
 
 
 func add_item(kind: String, n: int) -> void:
-	inv[kind] = maxi(0, int(inv.get(kind, 0)) + n)
+	var before := int(inv.get(kind, 0))
+	inv[kind] = maxi(0, before + n)
+	var after := int(inv[kind])
+	if before <= 0 and after > 0 and not bag_order.has(kind):
+		bag_order.append(kind)
+	elif after <= 0:
+		bag_order.erase(kind)
 	inv_changed.emit(inv)
+
+
+# ———————————————— v0.82 背包数据（明日之后口径） ————————————————
+func bag_item_count(id: String) -> int:
+	if id == "ammo":
+		return int(model.reserve_ammo.get("ammo", 0)) if model != null else 0
+	if GEAR_DEFS.has(id):
+		return 1 if bool(gear_owned.get(id, false)) else 0
+	return int(inv.get(id, 0))
+
+
+func bag_entries() -> Array:
+	var ids: Array = []
+	for id in bag_order:
+		if not ids.has(id):
+			ids.append(String(id))
+	for id in BAG_ORDER_IDS:
+		if not ids.has(id):
+			ids.append(String(id))
+	var out: Array = []
+	for id in ids:
+		var n := bag_item_count(String(id))
+		if n <= 0:
+			continue
+		var def: Dictionary = BAG_ITEM_DEFS.get(id, {})
+		out.append({
+			"id": String(id),
+			"name": String(def.get("name", ITEM_NAMES.get(id, id))),
+			"cat": String(def.get("cat", "material")),
+			"q": int(def.get("q", 0)),
+			"count": n,
+			"usable": id == "bandage" or id == "food",
+			"equip": GEAR_DEFS.has(id),
+			"equipped": GEAR_DEFS.has(id) and is_gear_on(String(id)),
+		})
+	return out
+
+
+func bag_used_slots() -> int:
+	return bag_entries().size()
+
+
+func _bag_entry_less(a: Dictionary, b: Dictionary) -> bool:
+	var rank := {"consume": 0, "material": 1, "gear": 2}
+	var ra := int(rank.get(String(a.get("cat", "")), 9))
+	var rb := int(rank.get(String(b.get("cat", "")), 9))
+	if ra != rb:
+		return ra < rb
+	if int(a.get("q", 0)) != int(b.get("q", 0)):
+		return int(a.get("q", 0)) > int(b.get("q", 0))
+	return String(a.get("name", "")) < String(b.get("name", ""))
+
+
+## 整理：耗材 → 材料 → 装备，同类按品质高→低、名称排序
+func bag_sort() -> bool:
+	var es := bag_entries()
+	if es.size() < 2:
+		return false
+	es.sort_custom(Callable(self, "_bag_entry_less"))
+	var before: Array = []
+	for e in es:
+		before.append(String(e["id"]))
+	var old: Array = []
+	for id in bag_order:
+		if bag_item_count(String(id)) > 0:
+			old.append(String(id))
+	bag_order = before.duplicate()
+	inv_changed.emit(inv)
+	return old != before
+
+
+## 丢弃整格（装备不可丢弃）
+func bag_discard(id: String) -> bool:
+	if not BAG_ITEM_DEFS.has(id) or GEAR_DEFS.has(id):
+		return false
+	if bag_item_count(id) <= 0:
+		return false
+	if id == "ammo":
+		if model != null:
+			model.reserve_ammo["ammo"] = 0
+	else:
+		inv[id] = 0
+	bag_order.erase(id)
+	inv_changed.emit(inv)
+	return true
 
 
 # —— 回血/进食与配方制作实现 ——
@@ -1509,6 +1617,8 @@ func gear_craft(id: String) -> bool:
 	for ck in cost.keys():
 		add_item(String(ck), -int(cost[ck]))
 	gear_owned[id] = true
+	if not bag_order.has(id):
+		bag_order.append(id)
 	last_craft_text = "已缝好「%s」并穿上" % String(GEAR_DEFS[id]["name"])
 	equip_gear(id)
 	crafted.emit("gear_" + id)

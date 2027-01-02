@@ -144,6 +144,11 @@ var toolclose_mode := false      # 新工具/UZI/火把近景握持检查并自�
 var uidemo_mode := false         # v0.67 UI 演示：主/副武器切换 + 采集共享攻击键 + 背包主副武器页（--uidemo）
 var geardemo_mode := false        # v0.73 穿戴装备验收演示：背包「穿戴装备」页制作粗麻短裤/背心 + 穿脱 + 穿着采麻（--geardemo）
 var geartest_mode := false        # v0.73 穿戴装备无头测试（--gear）
+var bagtest_mode := false         # v0.82 明日之后式背包无头测试（--bag）
+var bagdemo_mode := false         # v0.82 背包验收演示（--bagdemo）
+var _bagdemo_t := 0.0
+var _bagdemo_step := 0
+var _bagdemo_done := false
 var gearshot_mode := false        # v0.73 近景存图核对粗麻背心/短裤（--gearshot）
 var gatherbar_mode := false       # v0.74 采麻进度条连续走条 + 采麻动作相位对齐无头测试（--gatherbar）
 var gatherbardemo_mode := false   # v0.74 采麻走条 + 相位对齐俯视角 HUD 演示（--gatherbardemo）
@@ -291,6 +296,8 @@ func _ready() -> void:
 	uidemo_mode = "--uidemo" in OS.get_cmdline_user_args()
 	geardemo_mode = "--geardemo" in OS.get_cmdline_user_args()
 	geartest_mode = "--gear" in OS.get_cmdline_user_args()
+	bagtest_mode = "--bag" in OS.get_cmdline_user_args()
+	bagdemo_mode = "--bagdemo" in OS.get_cmdline_user_args()
 	gearshot_mode = "--gearshot" in OS.get_cmdline_user_args()
 	gatherbar_mode = "--gatherbar" in OS.get_cmdline_user_args()
 	gatherbardemo_mode = "--gatherbardemo" in OS.get_cmdline_user_args()
@@ -485,6 +492,8 @@ func _ready() -> void:
 		call_deferred("_run_gore_test")
 	if geartest_mode:
 		call_deferred("_run_gear_test")
+	if bagtest_mode:
+		call_deferred("_run_bag_test")
 	if gatherbar_mode:
 		call_deferred("_run_gatherbar_test")
 	if attrtest_mode:
@@ -517,6 +526,8 @@ func _ready() -> void:
 		_setup_uidemo()
 	if geardemo_mode:
 		_setup_geardemo()
+	if bagdemo_mode:
+		_setup_bagdemo()
 	if gatherbardemo_mode:
 		_setup_gatherbardemo()
 	if attrdemo_mode:
@@ -2500,6 +2511,20 @@ func _on_hud_action(action: String) -> void:
 			_play_surv_sfx("craft_done", -8.0)
 			hud.show_toast(player.last_gear_text)
 		return
+	# v0.82 背包：整理 / 丢弃整格（丢弃由 HUD 二次确认后触发）
+	if action == "bag_sort":
+		player.bag_sort()
+		hud.show_toast("背包已整理（耗材 → 材料 → 装备，同类按品质排序）")
+		return
+	if action.begins_with("bag_discard:"):
+		var did := action.substr(12)
+		var dnm := String(Player3D.BAG_ITEM_DEFS.get(did, {}).get("name", did))
+		if player.bag_discard(did):
+			if hud.bag_sel == did:
+				hud.bag_sel = ""
+			_play_surv_sfx("pickup", -8.0)
+			hud.show_toast("已丢弃「%s」整格" % dnm)
+		return
 	match action:
 		"bandage", "use_bandage":
 			if player.start_heal("bandage"):
@@ -2767,6 +2792,8 @@ func _process(delta: float) -> void:
 		_run_uidemo(delta)
 	if geardemo_mode and cam != null and player != null:
 		_run_geardemo(delta)
+	if bagdemo_mode and cam != null and player != null:
+		_run_bagdemo(delta)
 	if gatherbardemo_mode and cam != null and player != null:
 		_run_gatherbardemo(delta)
 	if attrdemo_mode and cam != null and player != null:
@@ -3187,7 +3214,7 @@ func _setup_survival() -> void:
 	_survival_core_on = survival_mode or not (
 		demo_mode or lootclose_mode or slashrange_mode or mlock_mode or mobgun_mode or sgdemo_mode
 		or mapdemo_mode or zomdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode
-		or gunpose_mode or topgun_mode or topwalk_mode or topdown_mode or toolclose_mode or geardemo_mode or geartest_mode or gearshot_mode or gatherbar_mode or gatherbardemo_mode
+		or gunpose_mode or topgun_mode or topwalk_mode or topdown_mode or toolclose_mode or geardemo_mode or geartest_mode or gearshot_mode or bagtest_mode or bagdemo_mode or gatherbar_mode or gatherbardemo_mode
 		or builddemo_mode or buildtest_mode or goredemo_mode or goretest_mode or atmoshot_mode or cratedemo_mode or cardemo_mode or lightdemo_mode
 		or stationtest_mode or stationdemo_mode or floordemo_mode or floortest_mode
 	)
@@ -3478,7 +3505,17 @@ func _run_survival(delta: float) -> void:
 	if _sv_once("craft_r", t >= 22.4):
 		_click_bag_btn(hud._bag_craft_btn_rect(1).get_center(), 4)
 	if _sv_once("eat_food", t >= 23.4):
-		_click_bag_btn(hud._bag_use_rect(1).get_center(), 5)   # 点「罐头」卡片的食用按钮（自动收起面板开始吃 2.4s）
+		# v0.82：先点背包格位里的「罐头」，再点右侧详情的「使用」（自动收起面板开始吃 2.4s）
+		var food_i := -1
+		var sh_entries: Array = player.bag_entries()
+		for bi in sh_entries.size():
+			if String(sh_entries[bi]["id"]) == "food":
+				food_i = bi
+		if food_i >= 0:
+			var cell_p := hud._bag_cell_rect(food_i).get_center()
+			var use_p := hud._bag_detail_btn_rect(0).get_center()
+			_click_bag_btn(cell_p, 5)
+			_click_bag_btn(use_p, 6)
 	if _sv_once("slot_sg", t >= 26.8):
 		hud.trigger_ui("slot_shotgun")
 		hud.show_toast("切猎枪验证：搜刮 + 制作的备弹已到账")
@@ -5675,6 +5712,322 @@ func _run_gear_test() -> void:
 	check.call("equip_slots_layout", absf(lr.position.x - ar.position.x) < 0.5 and absf(ar.position.y - lr.position.y - 78.0) < 0.5 and wr.position.x > ar.position.x + ar.size.x and gr.position.y > wr.position.y and hud._bag_gear_btn_rect(1).has_point(ar.get_center() + Vector2(20.0, 15.0)))
 	print("GEAR_RESULT pass=%d fail=%d items=%s" % [int(cnts["pass"]), int(cnts["fail"]), ",".join(results)])
 	get_tree().quit(0 if int(cnts["fail"]) == 0 else 1)
+
+
+func _run_bag_test() -> void:
+	for i in 4:
+		await get_tree().physics_frame
+	var results: Array = []
+	var cnts := {"pass": 0, "fail": 0}
+	var check := func(name_s: String, ok: bool) -> void:
+		results.append("%s:%s" % [name_s, "OK" if ok else "FAIL"])
+		cnts["pass"] = int(cnts["pass"]) + (1 if ok else 0)
+		cnts["fail"] = int(cnts["fail"]) + (0 if ok else 1)
+	_bd_clear_area(Vector3(0.0, 0.0, 2.0), 20.0)
+	await get_tree().physics_frame
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.gear_on = {"vest": "", "shorts": ""}
+	player.gear_owned = {"hemp_shorts": false, "hemp_vest": false}
+	player.model.set_gear("vest", "")
+	player.model.set_gear("shorts", "")
+	player.inv = {"wood": 0, "stone": 0, "crystal": 0, "cloth": 2, "parts": 3, "bandage": 2, "food": 1}
+	player.bag_order = ["cloth", "parts", "bandage", "food"]
+	player.model.reserve_ammo["ammo"] = 0
+	hud.close_bag()
+
+	# 1) 容量 20 格（5×4），格位矩形互不重叠且都在面板内
+	var cap_ok: bool = Player3D.BAG_CAPACITY == 20
+	var pr: Rect2 = hud._bag_panel_rect()
+	var cells_ok := true
+	for i in Player3D.BAG_CAPACITY:
+		var cr: Rect2 = hud._bag_cell_rect(i)
+		if not pr.encloses(cr):
+			cells_ok = false
+		for j in range(i + 1, Player3D.BAG_CAPACITY):
+			if cr.intersects(hud._bag_cell_rect(j)):
+				cells_ok = false
+	check.call("cap20_grid_5x4", cap_ok and cells_ok)
+	# 2) 默认按入手顺序，稀有矿/弹药/装备可入包并计入容量
+	player.add_item("crystal", 2)
+	player.model.reserve_ammo["ammo"] = 30
+	player.gear_owned["hemp_vest"] = true
+	player.equip_gear("hemp_vest")
+	player.bag_order.append("hemp_vest")
+	var es0: Array = player.bag_entries()
+	var has_crystal := false
+	var has_ammo := false
+	var has_vest := false
+	for e in es0:
+		if String(e["id"]) == "crystal" and int(e["count"]) == 2:
+			has_crystal = true
+		if String(e["id"]) == "ammo" and int(e["count"]) == 30:
+			has_ammo = true
+		if String(e["id"]) == "hemp_vest" and bool(e["equipped"]):
+			has_vest = true
+	check.call("entries_crystal_ammo_gear", has_crystal and has_ammo and has_vest and es0.size() == 7 and player.bag_used_slots() == 7 and String(es0[0]["id"]) == "cloth")
+	# 3) 开包：默认物品页，自动选中首格
+	hud.open_bag()
+	check.call("open_bag_default", hud.bag_open and hud.bag_tab == 0 and hud.bag_filter == 0 and hud.bag_sel == "cloth")
+	# 4) 分类筛选：耗材 / 材料 / 装备
+	hud._touch_down(301, hud._bag_filter_rect(1).get_center())
+	hud._touch_up(301)
+	var vis_c: Array = hud._bag_visible_entries()
+	var f_consume := hud.bag_filter == 1 and vis_c.size() == 3
+	for e in vis_c:
+		if String(e["cat"]) != "consume":
+			f_consume = false
+	hud._touch_down(302, hud._bag_filter_rect(2).get_center())
+	hud._touch_up(302)
+	var vis_m: Array = hud._bag_visible_entries()
+	var f_mat := hud.bag_filter == 2 and vis_m.size() == 3
+	for e in vis_m:
+		if String(e["cat"]) != "material":
+			f_mat = false
+	hud._touch_down(303, hud._bag_filter_rect(3).get_center())
+	hud._touch_up(303)
+	var vis_g: Array = hud._bag_visible_entries()
+	check.call("filter_tabs", f_consume and f_mat and vis_g.size() == 1 and String(vis_g[0]["id"]) == "hemp_vest" and hud.bag_sel == "hemp_vest")
+	# 5) 详情主按钮：装备类点两次 → 脱下 / 穿回
+	hud._touch_down(304, hud._bag_detail_btn_rect(0).get_center())
+	hud._touch_up(304)
+	var vest_off: bool = not player.is_gear_on("hemp_vest") and not bool(hud._bag_entry_by_id("hemp_vest")["equipped"])
+	hud._touch_down(305, hud._bag_detail_btn_rect(0).get_center())
+	hud._touch_up(305)
+	check.call("detail_equip_toggle", vest_off and player.is_gear_on("hemp_vest") and bool(hud._bag_entry_by_id("hemp_vest")["equipped"]))
+	# 6) 回全部，点格子选中绷带 → 点详情「使用」：收起面板并开始包扎
+	hud._touch_down(306, hud._bag_filter_rect(0).get_center())
+	hud._touch_up(306)
+	var bi_idx := -1
+	var vis_all: Array = hud._bag_visible_entries()
+	for i in vis_all.size():
+		if String(vis_all[i]["id"]) == "bandage":
+			bi_idx = i
+	hud._touch_down(307, hud._bag_cell_rect(bi_idx).get_center())
+	hud._touch_up(307)
+	var sel_ok: bool = hud.bag_sel == "bandage"
+	player.hp = 50.0
+	hud._touch_down(308, hud._bag_detail_btn_rect(0).get_center())
+	hud._touch_up(308)
+	check.call("select_cell_and_use", sel_ok and not hud.bag_open and player.heal_kind == "bandage")
+	player.heal_kind = ""
+	player.heal_t = 0.0
+	# 7) 整理：乱序入手 → 点「整理」→ 耗材→材料→装备，同类品质高→低
+	player.inv["wood"] = 4
+	player.inv["stone"] = 3
+	player.bag_order = ["hemp_vest", "wood", "crystal", "bandage", "cloth", "food", "parts", "stone", "ammo"]
+	hud.open_bag()
+	hud._touch_down(309, hud._bag_sort_rect().get_center())
+	hud._touch_up(309)
+	var es1: Array = player.bag_entries()
+	var rank := {"consume": 0, "material": 1, "gear": 2}
+	var sorted_ok: bool = es1.size() == 9
+	for i in range(1, es1.size()):
+		var pa := rank.get(String(es1[i - 1]["cat"]), 9) as int
+		var pb := rank.get(String(es1[i]["cat"]), 9) as int
+		if pa > pb or (pa == pb and int(es1[i - 1]["q"]) < int(es1[i]["q"])):
+			sorted_ok = false
+	check.call("sort_click", sorted_ok and String(es1[0]["id"]) == "ammo" and String(es1[es1.size() - 1]["id"]) == "hemp_vest")
+	# 8) 丢弃二次确认：第一次只变红确认，第二次才清空整格，容量 -1
+	var widx := -1
+	var vis_sorted: Array = hud._bag_visible_entries()
+	for i in vis_sorted.size():
+		if String(vis_sorted[i]["id"]) == "wood":
+			widx = i
+	var disc_btn: Vector2 = hud._bag_detail_btn_rect(1).get_center()
+	hud._touch_down(310, hud._bag_cell_rect(widx).get_center())
+	hud._touch_up(310)
+	hud._touch_down(311, disc_btn)
+	hud._touch_up(311)
+	var armed_ok: bool = hud.bag_discard_arm == "wood" and int(player.inv["wood"]) == 4
+	hud._touch_down(312, disc_btn)
+	hud._touch_up(312)
+	check.call("discard_two_tap", armed_ok and int(player.inv["wood"]) == 0 and hud._bag_entry_by_id("wood").is_empty() and hud.bag_sel == "" and player.bag_used_slots() == 8)
+	# 9) 装备不可丢弃；材料/耗材可丢
+	check.call("gear_no_discard", not player.bag_discard("hemp_vest") and player.bag_item_count("hemp_vest") == 1)
+	# 10) 工具制作页 2×3 卡片 + 真实点击制作撬棍
+	hud._touch_down(313, hud._bag_tab_rect(1).get_center())
+	hud._touch_up(313)
+	var cards_ok: bool = hud.bag_tab == 1
+	for i in Player3D.TOOL_RECIPES.size():
+		var rr: Rect2 = hud._bag_recipe_rect(i)
+		var br: Rect2 = hud._bag_craft_btn_rect(i)
+		if not rr.encloses(br):
+			cards_ok = false
+		for j in range(i + 1, Player3D.TOOL_RECIPES.size()):
+			if rr.intersects(hud._bag_recipe_rect(j)):
+				cards_ok = false
+	player.inv["parts"] = 8
+	player.weapon_broken["crowbar"] = true
+	player.weapon_dur["crowbar"] = 0.0
+	hud._touch_down(314, hud._bag_craft_btn_rect(2).get_center())
+	hud._touch_up(314)
+	check.call("toolcraft_cards_and_craft", cards_ok and not player.is_weapon_broken("crowbar") and player.weapon_cur_dur("crowbar") > 50.0)
+	# 11) 物品页随身制作两行仍可点：做绷带 +1
+	hud._touch_down(315, hud._bag_tab_rect(0).get_center())
+	hud._touch_up(315)
+	player.inv["cloth"] = 4
+	var band_before: int = int(player.inv["bandage"])
+	hud._touch_down(316, hud._bag_craft_btn_rect(0).get_center())
+	hud._touch_up(316)
+	check.call("item_tab_craft_click", int(player.inv["bandage"]) == band_before + 1 and int(player.inv["cloth"]) == 2)
+	# 12) 武器 / 装备页签仍可切
+	hud._touch_down(317, hud._bag_tab_rect(2).get_center())
+	hud._touch_up(317)
+	var t2: bool = hud.bag_tab == 2
+	hud._touch_down(318, hud._bag_tab_rect(3).get_center())
+	hud._touch_up(318)
+	check.call("tabs_weapon_gear_ok", t2 and hud.bag_tab == 3)
+	hud.close_bag()
+	print("BAG_RESULT pass=%d fail=%d items=%s" % [int(cnts["pass"]), int(cnts["fail"]), ",".join(results)])
+	get_tree().quit(0 if int(cnts["fail"]) == 0 else 1)
+
+
+func _bag_demo_cell(id: String) -> Vector2:
+	for i in hud._bag_visible_entries().size():
+		if String(hud._bag_visible_entries()[i]["id"]) == id:
+			return hud._bag_cell_rect(i).get_center()
+	return Vector2(-1.0, -1.0)
+
+
+func _setup_bagdemo() -> void:
+	player.demo_control = false
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.demo_crouch = false
+	player.global_position = Vector3(0.0, 0.0, 3.0)
+	player.velocity = Vector3.ZERO
+	player.reset_motion()
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.facing = Vector3(0.0, 0.0, -1.0)
+	player.hp = 62.0
+	player.hp_changed.emit(player.hp, player.MAX_HP)
+	player.model.set_gun_aim(false)
+	player.model.equip_weapon("machete")
+	player.gear_owned = {"hemp_shorts": true, "hemp_vest": true}
+	player.gear_on = {"vest": "hemp_vest", "shorts": "hemp_shorts"}
+	player.model.set_gear("vest", "hemp_vest")
+	player.model.set_gear("shorts", "hemp_shorts")
+	player.inv = {"wood": 4, "stone": 3, "crystal": 1, "cloth": 4, "parts": 6, "bandage": 2, "food": 1}
+	player.model.reserve_ammo["ammo"] = 48
+	player.bag_order = ["wood", "cloth", "parts", "crystal", "stone", "bandage", "food", "ammo", "hemp_shorts", "hemp_vest"]
+	if hud != null:
+		hud.touch_ui = true
+		hud.visible = true
+		hud.title_alpha = 0.0
+		hud.close_bag()
+		hud.bag_tab = 0
+		hud.show_toast("v0.82 背包（照《明日之后》）：格位网格 + 容量 + 分类 + 详情")
+	for z in get_tree().get_nodes_in_group("zombies"):
+		z.queue_free()
+
+
+func _run_bagdemo(delta: float) -> void:
+	_bagdemo_t += delta
+	match _bagdemo_step:
+		0:
+			if _bagdemo_t >= 0.9:
+				_bagdemo_t = 0.0
+				_bagdemo_step = 1
+				_ud_tap(hud._bag_c(), 401)
+				hud.show_toast("① 打开背包：5×4 格位（品质底色 / 数量角标 / 已装备标）· 顶部容量 10/20 · 整理")
+		1:
+			if _bagdemo_t >= 1.8:
+				_bagdemo_t = 0.0
+				_bagdemo_step = 2
+				_ud_tap(_bag_demo_cell("bandage"), 402)
+				hud.show_toast("② 点格子选中「绷带」：右侧详情卡（大图标 / 品质 / 说明 / 使用 · 丢弃）")
+		2:
+			if _bagdemo_t >= 1.9:
+				_bagdemo_t = 0.0
+				_bagdemo_step = 3
+				_ud_tap(hud._bag_detail_btn_rect(0).get_center(), 403)
+				hud.show_toast("③ 点「使用」：面板自动收起，读条 3.0s 包扎回血 +40")
+		3:
+			if _bagdemo_t >= 3.8:
+				_bagdemo_t = 0.0
+				_bagdemo_step = 4
+				_ud_tap(hud._bag_c(), 404)
+				hud.show_toast("④ 回血完成再开包：绷带 ×2→×1，容量实时更新")
+		4:
+			if _bagdemo_t >= 1.2:
+				_bagdemo_t = 0.0
+				_bagdemo_step = 5
+				_ud_tap(hud._bag_filter_rect(1).get_center(), 405)
+				hud.show_toast("⑤ 分类筛选「耗材」：绷带 / 罐头 / 通用弹药（弹药不分枪型）")
+		5:
+			if _bagdemo_t >= 1.7:
+				_bagdemo_t = 0.0
+				_bagdemo_step = 6
+				_ud_tap(hud._bag_filter_rect(3).get_center(), 406)
+				hud.show_toast("⑥ 分类筛选「装备」：粗麻短裤 / 粗麻背心，左上绿色「已装备」标")
+		6:
+			if _bagdemo_t >= 1.8:
+				_bagdemo_t = 0.0
+				_bagdemo_step = 7
+				_ud_tap(_bag_demo_cell("hemp_vest"), 407)
+				hud.show_toast("⑦ 选中粗麻背心：详情卡显示「装备 / 不可丢弃」")
+		7:
+			if _bagdemo_t >= 1.9:
+				_bagdemo_t = 0.0
+				_bagdemo_step = 8
+				_ud_tap(hud._bag_detail_btn_rect(0).get_center(), 408)
+				hud.show_toast("⑧ 点「脱下」：粗麻背心脱下，格子「已装备」标消失")
+		8:
+			if _bagdemo_t >= 1.7:
+				_bagdemo_t = 0.0
+				_bagdemo_step = 9
+				_ud_tap(hud._bag_detail_btn_rect(0).get_center(), 409)
+				hud.show_toast("⑨ 再点「装备」：粗麻背心穿回（与「穿戴装备」页同步）")
+		9:
+			if _bagdemo_t >= 1.6:
+				_bagdemo_t = 0.0
+				_bagdemo_step = 10
+				_ud_tap(hud._bag_filter_rect(0).get_center(), 410)
+				hud.show_toast("⑩ 回「全部」：当前按入手顺序排（木 / 布 / 件 / 晶 / 石…未整理）")
+		10:
+			if _bagdemo_t >= 1.9:
+				_bagdemo_t = 0.0
+				_bagdemo_step = 11
+				_ud_tap(hud._bag_sort_rect().get_center(), 411)
+				hud.show_toast("⑪ 点「整理」：耗材 → 材料 → 装备，同类按品质高→低重排")
+		11:
+			if _bagdemo_t >= 2.0:
+				_bagdemo_t = 0.0
+				_bagdemo_step = 12
+				_ud_tap(_bag_demo_cell("wood"), 412)
+				hud.show_toast("⑫ 选中木材（材料）：只能丢弃，不可直接使用")
+		12:
+			if _bagdemo_t >= 1.9:
+				_bagdemo_t = 0.0
+				_bagdemo_step = 13
+				_ud_tap(hud._bag_detail_btn_rect(1).get_center(), 413)
+				hud.show_toast("⑬ 第一次点「丢弃」：变红二次确认（2.5 秒内再点才生效）")
+		13:
+			if _bagdemo_t >= 1.6:
+				_bagdemo_t = 0.0
+				_bagdemo_step = 14
+				_ud_tap(hud._bag_detail_btn_rect(1).get_center(), 414)
+				hud.show_toast("⑭ 再点一次确认：木材整格清空，空出格位，容量 -1")
+		14:
+			if _bagdemo_t >= 2.0:
+				_bagdemo_t = 0.0
+				_bagdemo_step = 15
+				_ud_tap(hud._bag_tab_rect(1).get_center(), 415)
+				hud.show_toast("⑮ 切「工具制作」页：2×3 配方卡片（图标 / 说明 / 材料 / 制作·保养）")
+		15:
+			if _bagdemo_t >= 2.2:
+				_bagdemo_t = 0.0
+				_bagdemo_step = 16
+				_ud_tap(hud._bag_tab_rect(0).get_center(), 416)
+				_ud_tap(hud._bag_close_rect().get_center(), 417)
+				hud.show_toast("v0.82 背包：格子 · 容量 · 分类 · 品质 · 详情 · 使用 / 装备 / 丢弃 · 整理")
+		16:
+			if _bagdemo_t >= 1.6 and not _bagdemo_done:
+				_bagdemo_done = true
+				print("BAG_DEMO_RESULT open=%s wood=%d bandage=%d hemps=%s hp=%.0f used=%d" % [str(hud.bag_open), int(player.inv["wood"]), int(player.inv["bandage"]), str(player.is_gear_on("hemp_vest")), player.hp, player.bag_used_slots()])
 
 
 func _setup_geardemo() -> void:
