@@ -62,6 +62,13 @@ const WEP_PICK_ORDER := ["machete", "stone_axe", "stone_pickaxe", "crowbar", "sh
 var inv_counts := {}
 var cam: Camera3D = null
 var crates_ref: Array = []
+var bags_ref: Array = []        # v0.84 死亡掉落背包（小地图上棕点标出，方便回去捡）
+# v0.85 噪音值（照 2D 版口径）：血条右侧三根竖格 wifi 信号格，0 档安静 / 1 黄 / 2 橙 / 3 红闪
+var noise_v := 0.0
+var noise_tier_v := 0
+var noise_t1 := 50.0
+var noise_t2 := 90.0
+var noise_t3 := 135.0
 var _pickup_feed: Array = []
 var _sb_panel: StyleBoxFlat
 var _sb_card: StyleBoxFlat
@@ -426,6 +433,14 @@ func set_kills(k: int) -> void:
 	kills = k
 
 
+func set_noise(n: float, tier: int, t1: float = 50.0, t2: float = 90.0, t3: float = 135.0) -> void:
+	noise_v = n
+	noise_tier_v = tier
+	noise_t1 = t1
+	noise_t2 = t2
+	noise_t3 = t3
+
+
 func flash_hurt() -> void:
 	hurt_flash = 1.0
 
@@ -653,8 +668,8 @@ func _draw_touch_ui(c: Control) -> void:
 		# v0.83.4 右上换成小地图后顶部中央可用宽度变窄：长提示自动缩字号，居中在「生命条右缘 ~ 地图左缘」之间
 		var fsz := 20
 		var tw := font.get_string_size(_toast, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x
-		if tw > 560.0:
-			fsz = maxi(12, int(floor(20.0 * 560.0 / tw)))
+		if tw > 470.0:
+			fsz = maxi(12, int(floor(20.0 * 470.0 / tw)))
 			tw = font.get_string_size(_toast, HORIZONTAL_ALIGNMENT_LEFT, -1, fsz).x
 		var bx := 690.0 - (tw + 44.0) * 0.5
 		var by := 68.0
@@ -1428,7 +1443,7 @@ func _draw_surv_icon(c: Control, kind: String, p: Vector2, sc: float = 1.0) -> v
 
 func _vitals_panel_rect() -> Rect2:
 	# v0.83.7 照《地球末日生存》左上角口径：无头像，只有一条血条，饱食度/健康值作为小图标+数字贴在血条右边
-	return Rect2(28.0, 24.0, 402.0, 68.0)
+	return Rect2(28.0, 24.0, 428.0, 68.0)
 
 
 func _draw_vitals(c: Control) -> void:
@@ -1475,6 +1490,39 @@ func _draw_vitals(c: Control) -> void:
 	c.draw_rect(Rect2(gc.x - 3.2, gc.y - 8.0, 6.4, 16.0), gcol)
 	c.draw_rect(Rect2(gc.x - 8.0, gc.y - 3.2, 16.0, 6.4), gcol)
 	_draw_outlined(c, Vector2(gx + 22.0, cy + 7.0), "%d" % int(round(hlt_v)), 17, gcol.lightened(0.28), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+
+	# —— v0.85 噪音值：血条右侧三根竖格（wifi 信号格，照 2D 版 v1.36）——
+	# 亮 0 格 = 安静；1 黄 = 一档「有动静」；2 橙 = 二档「大声」；三格全红 + 闪 + 红框 = 三档「喧闹」（拉尸潮）
+	# 没攒满的那一档按 noise 比例从下往上先填一截半亮（黄→橙→红），攒满整格才升档
+	var nx0 := px + 390.0
+	var nbase := cy + 14.0
+	var nhs := [10.0, 15.0, 20.0]
+	var ncols := [Color(0.90, 0.82, 0.40), Color(0.95, 0.60, 0.26), Color(0.96, 0.28, 0.22)]
+	var lit: int = clampi(noise_tier_v, 0, 3)
+	var n_bounds := [noise_t1, noise_t2, noise_t3]
+	var n_lows := [0.0, noise_t1, noise_t2]
+	for i in 3:
+		var bh: float = float(nhs[i])
+		var bx: float = nx0 + float(i) * 8.0
+		var by: float = nbase - bh
+		c.draw_rect(Rect2(bx - 1.0, by - 1.0, 7.0, bh + 2.0), Color(0.04, 0.04, 0.03, 0.80), true)
+		var frac: float = clampf((noise_v - float(n_lows[i])) / maxf(float(n_bounds[i]) - float(n_lows[i]), 0.001), 0.0, 1.0)
+		var fh: float = round(bh * frac)
+		if i < lit:
+			var cc: Color = ncols[mini(i, 2)]
+			if lit >= 3:
+				cc.a = 0.60 + 0.40 * sin(Time.get_ticks_msec() * 0.014)     # 三档：整组红格闪
+			c.draw_rect(Rect2(bx, by, 5.0, bh), cc, true)
+			c.draw_rect(Rect2(bx, by, 5.0, 1.0), Color(1.0, 1.0, 1.0, 0.22), true)
+		elif i == lit and fh > 0.0:
+			var cp: Color = ncols[mini(i, 2)]
+			cp.a = 0.72
+			c.draw_rect(Rect2(bx, nbase - fh, 5.0, fh), cp, true)
+		else:
+			c.draw_rect(Rect2(bx, by, 5.0, bh), Color(0.30, 0.32, 0.25, 0.95), true)
+		c.draw_rect(Rect2(bx - 1.0, by - 1.0, 7.0, bh + 2.0), Color(0.56, 0.52, 0.38, 0.9), false, 1.0)
+	if lit >= 3:
+		c.draw_rect(Rect2(nx0 - 2.5, nbase - 23.0, 25.0, 25.0), Color(1.0, 0.36, 0.28, 0.9), false, 1.5)
 
 
 func _map_panel_rect() -> Rect2:
@@ -1538,6 +1586,13 @@ func _draw_minimap(c: Control) -> void:
 			var cp: Vector3 = (cr as Node3D).global_position
 			var mp := _map_pt(cp.x, cp.z, ir)
 			c.draw_rect(Rect2(mp.x - 2.5, mp.y - 2.5, 5.0, 5.0), Color(1.0, 0.80, 0.34, 0.95))
+	# 死亡掉落背包（棕色圆点）
+	for bg in bags_ref:
+		if is_instance_valid(bg) and bg is Node3D and not bool(bg.get("picked")):
+			var bp: Vector3 = (bg as Node3D).global_position
+			var bmp := _map_pt(bp.x, bp.z, ir)
+			c.draw_circle(bmp, 3.4, Color(0.12, 0.08, 0.05, 0.9))
+			c.draw_circle(bmp, 2.5, Color(0.88, 0.60, 0.40, 0.98))
 	# 出口标记
 	for ex in [WorldMap3D.EXIT_EAST, WorldMap3D.EXIT_NORTH]:
 		var ep := _map_pt(ex.x, ex.y, ir)

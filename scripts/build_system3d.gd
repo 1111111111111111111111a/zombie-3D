@@ -620,6 +620,8 @@ func do_build(kind: String, world_pt: Vector3, ignore_cost: bool = false) -> boo
 	FX3D.spawn_number(self, info["pos"] + Vector3(0.0, 2.3 if not (kind in CELL_KINDS) else 0.6, 0.0), "建造 " + nm, Color(0.55, 1.0, 0.64), null, 40)
 	if hud != null:
 		hud.show_toast("建造完成：%s（-%s）" % [nm, BP.cost_text(cost)])
+	if player != null and player.has_method("add_noise"):
+		player.add_noise(8.0)   # v0.85 噪音：施工出声
 	return true
 
 
@@ -649,6 +651,8 @@ func do_upgrade(p: Node) -> bool:
 	FX3D.spawn_number(self, p.global_position + Vector3(0.0, 2.55, 0.0), "升级 " + new_nm, Color(0.58, 0.95, 1.0), null, 46)
 	if hud != null:
 		hud.show_toast("升级成功：%s → %s（HP %d）" % [old_nm, new_nm, int(p.max_hp)])
+	if player != null and player.has_method("add_noise"):
+		player.add_noise(4.0)   # v0.85 噪音：施工出声
 	return true
 
 
@@ -673,6 +677,8 @@ func do_repair(p: Node) -> bool:
 	FX3D.spawn_number(self, p.global_position + Vector3(0.0, 2.5 if p.piece_kind != "spike" else 1.0, 0.0), "修理回满", Color(0.52, 1.0, 0.60), null, 44)
 	if hud != null:
 		hud.show_toast("修理完成：%s HP 已回满（-%s）" % [BP.tier_name(p.piece_kind, p.tier), BP.cost_text(rc)])
+	if player != null and player.has_method("add_noise"):
+		player.add_noise(6.0)   # v0.85 噪音：施工出声
 	return true
 
 
@@ -687,6 +693,69 @@ func do_demolish(p: Node) -> bool:
 	if hud != null:
 		hud.show_toast("拆除 %s，返还 %s" % [nm, BP.cost_text(refund)])
 	return true
+
+
+# ———————————————— v0.84 存档读档：家园建筑快照（构件类型 / 楼层 / 阶 / 耐久 / 位置 / 门开关） ————————————————
+func get_save_data() -> Array:
+	var out: Array = []
+	for k in pieces.keys():
+		var p = pieces[k]
+		if p == null or not is_instance_valid(p) or bool(p.get("destroyed")):
+			continue
+		out.append({
+			"kind": String(p.piece_kind),
+			"key": String(p.piece_key),
+			"level": int(p.level),
+			"tier": int(p.tier),
+			"hp": float(p.hp),
+			"pos": [p.global_position.x, p.global_position.y, p.global_position.z],
+			"rot_y": float(p.rotation.y),
+			"a": [p.seg_a.x, p.seg_a.z],
+			"b": [p.seg_b.x, p.seg_b.z],
+			"open": bool(p.is_open),
+		})
+	return out
+
+
+func apply_save_data(arr: Array) -> int:
+	for k in pieces.keys():
+		var oldp = pieces[k]
+		if oldp != null and is_instance_valid(oldp):
+			oldp.queue_free()
+	pieces.clear()
+	for g in get_tree().get_nodes_in_group("build_pieces"):
+		if g != null and is_instance_valid(g) and not bool(g.get("is_ghost")):
+			g.queue_free()
+	var n := 0
+	for e in arr:
+		if not (e is Dictionary):
+			continue
+		var kind := String(e.get("kind", ""))
+		if not PIECE_NAMES.has(kind):
+			continue
+		var key := String(e.get("key", ""))
+		var p: Node = BP.new()
+		p.name = "BP_%s" % key.replace(":", "_").replace(",", "_").replace("@", "_L")
+		p.level = int(e.get("level", 0))
+		add_child(p)
+		var pos: Array = e.get("pos", [0.0, 0.0, 0.0])
+		p.global_position = Vector3(float(pos[0]), float(pos[1]), float(pos[2]))
+		p.rotation.y = float(e.get("rot_y", 0.0))
+		var a: Array = e.get("a", [0.0, 0.0])
+		var b: Array = e.get("b", [0.0, 0.0])
+		p.setup(kind, int(e.get("tier", 1)), Vector3(float(a[0]), 0.0, float(a[1])), Vector3(float(b[0]), 0.0, float(b[1])), key, false)
+		p.piece_key = key
+		p.destroyed_piece.connect(_on_piece_destroyed)
+		p.piece_damaged.connect(_on_piece_damaged)
+		p.add_to_group("build_pieces")
+		pieces[key] = p
+		p.hp = clampf(float(e.get("hp", p.max_hp)), 1.0, p.max_hp)
+		if bool(e.get("open", false)) and kind == "door":
+			p.set_open(true)
+		if view_level >= 0:
+			p.visible = int(p.level) <= view_level
+		n += 1
+	return n
 
 
 func _remove_piece_node(p: Node) -> void:

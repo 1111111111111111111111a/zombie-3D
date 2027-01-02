@@ -86,6 +86,7 @@ const TURN_LEAN_MIN_DEG := 3.0
 const TURN_LEAN_MAX_DEG := 8.0
 
 var hp := MAX_HP
+var dead := false               # v0.84 生命归零倒下（等 main 掉落背包并重生）
 var satiety := MAX_SATIETY      # v0.83.5 饱食度（吃罐头恢复）
 var health_val := MAX_HEALTH    # v0.83.5 健康值（受击下降，绷带恢复）
 var prof_exp := {"combat": 0, "craft": 0, "gather": 0}   # v0.83.5 三维熟练度经验：战斗 / 制作 / 采集
@@ -123,6 +124,33 @@ var inv := {"wood": 0, "stone": 0, "crystal": 0, "cloth": 2, "parts": 3, "bandag
 # —— 生存物资：回血/进食读条与就地制作（A 方案）——
 signal healed(amount: float, kind: String)
 signal crafted(rid: String)
+signal died()
+signal noise_changed(noise: float, tier: int)
+
+# ———— v0.85 噪音值（照 2D 版《废土孤影》v1.36 配平口径搬回来）————
+# 干活会出声：攒到不同档位把周围丧尸引来（一档 50 / 二档 90 / 三档 135，上限 150，每秒回落 4.5）
+const NOISE_MAX := 150.0
+const NOISE_T1 := 50.0
+const NOISE_T2 := 90.0
+const NOISE_T3 := 135.0
+const NOISE_QUIET := 10.0      # 回落到这条线以下 = 这一轮结束，档位重新武装
+const NOISE_DECAY := 4.5       # 每秒回落多少（满档约 33 秒才完全安静）
+const NOISE_GAIN := {
+	"axe": 9.0,         # 砍树一下（一棵 5 下 = 45，连砍两棵到一档）
+	"pick": 10.0,       # 挖矿一下（最响；一块矿 5 下 = 50，正好一档）
+	"shovel": 8.0,      # 工兵铲挖矿/铲掘一下（比刨矿轻一点）
+	"hand": 1.0,        # 徒手采麻（轻活：一颗只 +1，单靠采麻推不动一档）
+	"loot": 2.0,        # 开补给箱
+	"repair": 6.0,      # 敲锤子修补建筑
+	"upgrade": 4.0,     # 给建筑加固升级（比修补轻一点）
+	"place": 8.0,       # 放一件建筑（敲锤子）
+	"swing_miss": 5.0,  # 挥空一刀
+	"swing_hit": 6.0,   # 砍中丧尸/非专用工具敲资源
+	"craft": 2.0,       # 工作台做出一件东西
+	"hurt": 4.0,        # 挨打叫一声
+}
+const NOISE_GUN := {"shotgun": 18.0, "uzi": 13.0, "pistol": 13.0, "rifle": 15.0}
+var noise := 0.0
 const BANDAGE_DUR := 3.0
 const BANDAGE_HEAL := 40.0
 const FOOD_DUR := 2.4
@@ -268,6 +296,21 @@ func add_prof(k: String, exp: int) -> void:
 func _physics_process(delta: float) -> void:
 	attack_cd = maxf(0.0, attack_cd - delta)
 	_hurt_cd = maxf(0.0, _hurt_cd - delta)
+	_tick_noise(delta)
+	if dead:
+		# v0.84 倒下：不再接受移动/攻击/采集输入，只保留脚下高度贴合 + 向后倒地姿势
+		velocity = Vector3.ZERO
+		speed = 0.0
+		gather_prompt = ""
+		if gathering:
+			_end_gather(false)
+		if is_healing():
+			_cancel_heal("")
+		if model != null:
+			model.rotation.x = move_toward(model.rotation.x, deg_to_rad(-82.0), delta * 4.2)
+			model.position.y = move_toward(model.position.y, 0.22, delta * 0.6)
+		_apply_floor_y(delta)
+		return
 	if hp > 0.0:
 		satiety = maxf(0.0, satiety - delta * SATIETY_DECAY)
 
@@ -792,10 +835,12 @@ func _update_gun_fire(_delta: float) -> void:
 		var err := absf(wrapf(_look_yaw - yaw, -PI, PI))
 		var dist := global_position.distance_to(zt.global_position)
 		if err < 0.34 or dist < 2.0:
-			model.fire_gun()
+			if model.fire_gun():
+				add_noise(float(NOISE_GUN.get(model.weapon_kind, 13.0)))
 	else:
 		_aim_face_lock = false
-		model.fire_gun()
+		if model.fire_gun():
+			add_noise(float(NOISE_GUN.get(model.weapon_kind, 13.0)))
 
 # 加减速曲线：加速 v = v0 + (vt-v0)·(t/0.15)²（ease-in），减速 v = vt + (v0-vt)·(1-t/0.12)²（ease-out）
 func _update_speed(vt: float, delta: float) -> void:
@@ -1213,6 +1258,7 @@ func _do_hit() -> void:
 			hctx["slash"] = String(model.call("slash_kind"))
 		target_z.take_damage(cur_melee_dmg(), facing, self, hctx)
 		hit_any = true
+		add_noise(float(NOISE_GAIN["swing_hit"]))
 		stats_b["melee_hits"] = int(stats_b["melee_hits"]) + 1
 		if model != null and model.weapon_kind == "torch" and target_z.has_method("apply_burn"):
 			target_z.apply_burn(8.0, 3.0)
@@ -1242,6 +1288,7 @@ func _do_hit() -> void:
 					var dig_p: Vector3 = global_position + facing * 0.44 + Vector3(-facing.z, 0.0, facing.x) * 0.14 + Vector3(0.0, 0.10, 0.0)
 					FX3D.burst(get_parent(), dig_p, Color(0.46, 0.35, 0.22), 18, 2.8, 0.065, 0.5, -9.0, Vector3.UP, 70.0)
 				hit_any = true
+				add_noise(_tool_noise())
 				stats_b["res_hits"] = int(stats_b["res_hits"]) + 1
 				if gathering and r == gather_target:
 					face_pos(r.global_position)
@@ -1258,6 +1305,8 @@ func _do_hit() -> void:
 		# 耐久消耗：每次命中（丧尸或资源）扣 1 点耐久，空挥不扣；火把点燃的后续灼烧不另扣；徒手采麻不耗工具耐久
 		if not hemp_plucked:
 			_consume_weapon_dur()
+	else:
+		add_noise(float(NOISE_GAIN["swing_miss"]))
 
 
 
@@ -1375,12 +1424,74 @@ func take_damage(dmg: float) -> void:
 		_cancel_heal("受击打断包扎，材料未消耗")
 	hp = maxf(0.0, hp - dmg)
 	health_val = maxf(0.0, health_val - dmg * 0.35)   # v0.83.5 受击同时掉健康值
+	add_noise(float(NOISE_GAIN["hurt"]))
 	model.play_hit()
 	hp_changed.emit(hp, MAX_HP)
 	hurt.emit()
+	if hp <= 0.0 and not dead:
+		dead = true
+		velocity = Vector3.ZERO
+		speed = 0.0
+		if gathering:
+			_end_gather(false)
+		if is_healing():
+			_cancel_heal("")
+		gather_prompt = ""
+		_swing_t = -1.0
+		_hit_done = true
+		_melee_locked = null
+		if model != null:
+			model.set_gun_aim(false)
+		died.emit()
+
+
+# ------------------------------------------------------------------ 噪音（v0.85）
+func noise_tier() -> int:
+	if noise >= NOISE_T3:
+		return 3
+	if noise >= NOISE_T2:
+		return 2
+	if noise >= NOISE_T1:
+		return 1
+	return 0
+
+
+## 干活出声：世界收到 noise_changed 后按档位处理（HUD 三格 + 吸引/叫来丧尸）
+func add_noise(amount: float) -> void:
+	if dead or amount <= 0.0:
+		return
+	noise = clampf(noise + amount * float(get_attr("noise_coef")), 0.0, NOISE_MAX)
+	noise_changed.emit(noise, noise_tier())
+
+
+func _tick_noise(delta: float) -> void:
+	if noise <= 0.0:
+		return
+	noise = maxf(noise - NOISE_DECAY * delta, 0.0)
+	noise_changed.emit(noise, noise_tier())
+
+
+func _tool_noise() -> float:
+	var wk: String = model.weapon_kind if model != null else "unarmed"
+	match wk:
+		"stone_axe":
+			return float(NOISE_GAIN["axe"])
+		"stone_pickaxe":
+			return float(NOISE_GAIN["pick"])
+		"shovel":
+			return float(NOISE_GAIN["shovel"])
+		"unarmed":
+			return float(NOISE_GAIN["hand"])
+	return float(NOISE_GAIN["swing_hit"])
 
 
 func add_item(kind: String, n: int) -> void:
+	if kind == "ammo":
+		# v0.84 弹药统一走 reserve_ammo（背包里“通用弹药”显示的就是它）
+		if model != null:
+			model.reserve_ammo["ammo"] = maxi(0, int(model.reserve_ammo.get("ammo", 0)) + n)
+		inv_changed.emit(inv)
+		return
 	var before := int(inv.get(kind, 0))
 	inv[kind] = maxi(0, before + n)
 	var after := int(inv[kind])
@@ -1737,3 +1848,133 @@ func toggle_gear(id: String) -> bool:
 	equip_gear(id)
 	last_gear_text = "已穿上「%s」" % String(GEAR_DEFS[id]["name"])
 	return true
+
+
+# ———————————————— v0.84 死亡重生 + 存档读档 ————————————————
+func revive(at_pos: Vector3) -> void:
+	dead = false
+	global_position = Vector3(at_pos.x, at_pos.y, at_pos.z)
+	velocity = Vector3.ZERO
+	hp = MAX_HP
+	health_val = maxf(health_val, 60.0)
+	_hurt_cd = 0.0
+	attack_cd = 0.0
+	_swing_t = -1.0
+	_hit_done = true
+	_melee_locked = null
+	_auto_tool = ""
+	gather_prompt = ""
+	noise = 0.0
+	noise_changed.emit(noise, 0)
+	if model != null:
+		model.rotation.x = 0.0
+		model.position.y = 0.0
+		model.set_gun_aim(false)
+	reset_motion()
+	hp_changed.emit(hp, MAX_HP)
+	inv_changed.emit(inv)
+
+
+func get_save_data() -> Dictionary:
+	var d := {
+		"pos": [global_position.x, global_position.y, global_position.z],
+		"yaw": yaw,
+		"hp": hp,
+		"satiety": satiety,
+		"health_val": health_val,
+		"prof_exp": prof_exp.duplicate(),
+		"inv": inv.duplicate(),
+		"bag_order": bag_order.duplicate(),
+		"wep_slots": wep_slots.duplicate(),
+		"wep_slot": wep_slot,
+		"weapon_dur": weapon_dur.duplicate(),
+		"weapon_broken": weapon_broken.duplicate(),
+		"gear_owned": gear_owned.duplicate(),
+		"gear_on": gear_on.duplicate(),
+		"equip_other": equip_other.duplicate(),
+		"reserve_ammo": {},
+		"mag_ammo": {},
+	}
+	if model != null:
+		d["reserve_ammo"] = model.reserve_ammo.duplicate()
+		d["mag_ammo"] = model.mag_ammo.duplicate()
+	return d
+
+
+func apply_save_data(d: Dictionary) -> void:
+	if d.is_empty():
+		return
+	var p: Array = d.get("pos", [0.0, 0.0, 0.0])
+	if p.size() >= 3:
+		global_position = Vector3(float(p[0]), float(p[1]), float(p[2]))
+	yaw = float(d.get("yaw", 0.0))
+	rotation.y = yaw
+	facing = Vector3(-sin(yaw), 0.0, -cos(yaw))
+	hp = clampf(float(d.get("hp", MAX_HP)), 1.0, MAX_HP)
+	satiety = clampf(float(d.get("satiety", MAX_SATIETY)), 0.0, MAX_SATIETY)
+	health_val = clampf(float(d.get("health_val", MAX_HEALTH)), 0.0, MAX_HEALTH)
+	var pe: Dictionary = d.get("prof_exp", {})
+	for k in ["combat", "craft", "gather"]:
+		prof_exp[k] = int(pe.get(k, 0))
+	for k in inv.keys():
+		inv[k] = 0
+	var sv_inv: Dictionary = d.get("inv", {})
+	for k in sv_inv.keys():
+		inv[String(k)] = int(sv_inv[k])
+	bag_order = []
+	for ib in d.get("bag_order", []):
+		bag_order.append(String(ib))
+	var ws: Array = d.get("wep_slots", ["machete", "rifle"])
+	if ws.size() >= 2:
+		wep_slots = [String(ws[0]), String(ws[1])]
+	wep_slot = clampi(int(d.get("wep_slot", 0)), 0, 1)
+	var wd: Dictionary = d.get("weapon_dur", {})
+	for k in wd.keys():
+		weapon_dur[String(k)] = float(wd[k])
+	weapon_broken.clear()
+	var wb: Dictionary = d.get("weapon_broken", {})
+	for k in wb.keys():
+		if bool(wb[k]):
+			weapon_broken[String(k)] = true
+	var go: Dictionary = d.get("gear_owned", {})
+	for k in GEAR_DEFS.keys():
+		gear_owned[k] = bool(go.get(k, false))
+	var gn: Dictionary = d.get("gear_on", {})
+	gear_on["vest"] = String(gn.get("vest", ""))
+	gear_on["shorts"] = String(gn.get("shorts", ""))
+	var eo: Dictionary = d.get("equip_other", {})
+	for k in equip_other.keys():
+		equip_other[k] = String(eo.get(k, ""))
+	noise = 0.0
+	noise_changed.emit(noise, 0)
+	if model != null:
+		model.rotation.x = 0.0
+		model.position.y = 0.0
+		var ra: Dictionary = d.get("reserve_ammo", {})
+		model.reserve_ammo["ammo"] = int(ra.get("ammo", 300))
+		var ma: Dictionary = d.get("mag_ammo", {})
+		for k in ma.keys():
+			model.mag_ammo[String(k)] = int(ma[k])
+		model.set_gear("vest", String(gear_on.get("vest", "")))
+		model.set_gear("shorts", String(gear_on.get("shorts", "")))
+		model.set_gun_aim(false)
+		var cur := slot_weapon(wep_slot)
+		if not (MELEE_DEFS.has(cur) and is_weapon_broken(cur)):
+			model.equip_weapon(cur)
+	_sync_equip_attrs()
+	dead = false
+	velocity = Vector3.ZERO
+	reset_motion()
+	if gathering:
+		_end_gather(false)
+	if is_healing():
+		_cancel_heal("")
+	_swing_t = -1.0
+	_hit_done = true
+	_melee_locked = null
+	attack_cd = 0.0
+	_hurt_cd = 0.0
+	gather_prompt = ""
+	_auto_tool = ""
+	hp_changed.emit(hp, MAX_HP)
+	inv_changed.emit(inv)

@@ -176,8 +176,31 @@ var _stn_done := false
 var _stations: Array = []
 var _stations_by_kind: Dictionary = {}
 var _near_station = null
+# ———————————————— v0.84 存档读档 + 死亡掉落回收 ————————————————
+var savetest_mode := false          # --savetest 无头测试
+var savedemo_mode := false          # --savedemo 俯视角演示
+var noisetest_mode := false          # --noisetest 噪音值无头测试
+var noisedemo_mode := false          # --noisedemo 噪音值俯视角演示
+const NOISE_HEAR := [0.0, 12.0, 21.0, 32.0]       # v0.85 各档传播半径（米，index=档位；照 2D 150/260/400px → 12/21/32m）
+const NOISE_HORDE_SPAWN := [0, 0, 2, 6]           # 各档从远处叫来几只（0 = 只吸引，不刷）
+var _noise_fired := 0                # 这一轮噪音已经触发到第几档
+var noise_events := 0                # 触发过的噪音事件次数（测试用）
+var _normal_play := false           # 正常游玩（无任何命令行演示开关）
+var _any_user_flag := false
+var _save_file := "user://zombie3d_save.json"
+var _death_bags: Array = []         # 死亡掉落背包节点
+var _respawn_t := -1.0
+var _play_secs := 0.0
+var _save_timer := 0.0
+var _sd_t := 0.0
+var _sd_step := 0
+var _sd_done := false
+var _nd_t := 0.0
+var _nd_step := 0
+var _nd_done := false
 const StationData := preload("res://scripts/stations3d.gd")
 const StationScript := preload("res://scripts/station3d.gd")
+const LootBagScript := preload("res://scripts/loot_bag3d.gd")
 var attrdemo_mode := false   # v0.76 人物属性面板俯视角 HUD 演示（--attrdemo）
 var attrtest_mode := false   # v0.76 人物属性无头测试（--attr）
 var _at_t := 0.0
@@ -309,6 +332,10 @@ func _ready() -> void:
 	bagshot_mode = "--bagshot" in OS.get_cmdline_user_args()
 	hudshot_mode = "--hudshot" in OS.get_cmdline_user_args()
 	gearshot_mode = "--gearshot" in OS.get_cmdline_user_args()
+	savetest_mode = "--savetest" in OS.get_cmdline_user_args()
+	savedemo_mode = "--savedemo" in OS.get_cmdline_user_args()
+	noisetest_mode = "--noisetest" in OS.get_cmdline_user_args()
+	noisedemo_mode = "--noisedemo" in OS.get_cmdline_user_args()
 	gatherbar_mode = "--gatherbar" in OS.get_cmdline_user_args()
 	gatherbardemo_mode = "--gatherbardemo" in OS.get_cmdline_user_args()
 	attrdemo_mode = "--attrdemo" in OS.get_cmdline_user_args()
@@ -352,6 +379,7 @@ func _ready() -> void:
 		if String(_ua).begins_with("--"):
 			_has_uf = true
 			break
+	_any_user_flag = _has_uf
 	if not _has_uf:
 		_build_ambient_corpses()
 	if not _has_uf or mapsweep_mode:
@@ -560,6 +588,18 @@ func _ready() -> void:
 			_showcase_t = 12.0  # 预览用：直接跳到蹲伏段落
 		if "--gather" in OS.get_cmdline_user_args():
 			_showcase_t = 18.85  # 预览用：直接跳到砍树/挖矿段落
+	_save_file = _resolve_save_path()
+	_normal_play = not _any_user_flag and not showcase_mode
+	_setup_save_load()
+	_setup_noise()
+	if savetest_mode:
+		call_deferred("_run_save_test")
+	if savedemo_mode:
+		call_deferred("_setup_savedemo")
+	if noisetest_mode:
+		call_deferred("_run_noise_test")
+	if noisedemo_mode:
+		call_deferred("_setup_noisedemo")
 	if demo_mode:
 		hud.title_alpha = 1.0
 		var tw := create_tween()
@@ -2815,6 +2855,10 @@ func _process(delta: float) -> void:
 		_run_bagshot(delta)
 	if hudshot_mode and cam != null and player != null:
 		_run_hudshot(delta)
+	if savedemo_mode and cam != null and player != null:
+		_run_savedemo(delta)
+	if noisedemo_mode and cam != null and player != null:
+		_run_noisedemo(delta)
 	if gatherbardemo_mode and cam != null and player != null:
 		_run_gatherbardemo(delta)
 	if attrdemo_mode and cam != null and player != null:
@@ -3238,6 +3282,7 @@ func _setup_survival() -> void:
 		or gunpose_mode or topgun_mode or topwalk_mode or topdown_mode or toolclose_mode or geardemo_mode or geartest_mode or gearshot_mode or bagtest_mode or bagdemo_mode or bagshot_mode or hudshot_mode or gatherbar_mode or gatherbardemo_mode
 		or builddemo_mode or buildtest_mode or goredemo_mode or goretest_mode or atmoshot_mode or cratedemo_mode or cardemo_mode or lightdemo_mode
 		or stationtest_mode or stationdemo_mode or floordemo_mode or floortest_mode
+		or noisetest_mode or noisedemo_mode
 	)
 	if _survival_core_on or stationtest_mode or stationdemo_mode:
 		if (_survival_core_on and not stationtest_mode and not stationdemo_mode) or stationdemo_mode:
@@ -3340,6 +3385,8 @@ func _spawn_zombie_loot(z: Zombie3D) -> void:
 func _open_loot_crate(c: Node3D) -> void:
 	c.open_up()
 	_play_surv_sfx("crate", -3.0)
+	if player != null:
+		player.add_noise(float(Player3D.NOISE_GAIN["loot"]))   # v0.85 噪音：开箱翻找 +2
 	var pos: Vector3 = c.global_position + Vector3(0.0, 0.65, 0.0)
 	var bundles := [["bandage", 1], ["food", 1], ["cloth", 2], ["parts", 2]]
 	if rng.randf() < 0.5:
@@ -3358,6 +3405,9 @@ func _open_loot_crate(c: Node3D) -> void:
 
 func _update_survival(delta: float) -> void:
 	player.ui_menu_open = hud.bag_open or hud.attr_open or hud.station_open
+	_update_death(delta)
+	if _normal_play:
+		_update_normal_save(delta)
 	if hud.bag_open and build_sys != null and build_sys.active:
 		build_sys.close_build()
 	# 建造系统快捷键：U 开关建造模式，F 开关附近门；建造模式下 Tab/Q 旋转边、1–5 选件、空格/Enter 确认
@@ -6979,6 +7029,7 @@ func _station_deliver(st, rec: Dictionary) -> void:
 	if st != null and st.has_method("flash_done"):
 		st.flash_done()   # 制作完成：台子头顶冒出半透明的勾
 	player.add_prof("craft", 12)   # v0.83.5 三维：工作台出货涨制作熟练度
+	player.add_noise(float(Player3D.NOISE_GAIN["craft"]))   # v0.85 噪音：出货敲打 +2
 	var txt := ""
 	if String(rec.get("out_kind", "")) != "":
 		var n: int = maxi(1, int(rec.get("n", 1)))
@@ -7765,3 +7816,873 @@ func _run_floordemo(delta: float) -> void:
 		hud.show_toast("⑦ 直接盖 3 层被拒：3 层起下面两层承重墙必须全升到石墙（二级）")
 	if _bd_once(26, t >= 16.6):
 		hud.show_toast("v0.81 规则：2 层无门槛 · 3 层要两层石墙 · 4 层起下面全铁墙 · 每层要楼梯连通 · 营地等级解锁层数")
+
+
+# ———————————————— v0.84 存档读档 + 死亡掉落回收 ——————————————————
+func _resolve_save_path() -> String:
+	for a in OS.get_cmdline_user_args():
+		if String(a).begins_with("--savefile="):
+			return String(a).substr(11)
+	return "user://zombie3d_save.json"
+
+
+func _setup_save_load() -> void:
+	if player != null and not player.died.is_connected(_on_player_died):
+		player.died.connect(_on_player_died)
+	if hud != null:
+		hud.bags_ref = _death_bags
+	if _normal_play and FileAccess.file_exists(_save_file):
+		load_now(true)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if _normal_play and player != null and not player.dead:
+			save_now("", true)
+
+
+func _setup_interactive() -> void:
+	_setup_stations()
+	_setup_survival()
+
+
+func _collect_save() -> Dictionary:
+	var crates_state: Array = []
+	for cr in _crates:
+		if cr != null and is_instance_valid(cr):
+			crates_state.append({"looted": bool(cr.looted)})
+		else:
+			crates_state.append({"looted": false})
+	var st_state := {}
+	for k in _stations_by_kind.keys():
+		var st = _stations_by_kind[k]
+		if st != null and is_instance_valid(st):
+			st_state[String(k)] = {"level": int(st.level), "queue": st.queue.duplicate(true)}
+	var b_state: Array = []
+	if build_sys != null:
+		b_state = build_sys.get_save_data()
+	var bags: Array = []
+	for bg in _death_bags:
+		if bg != null and is_instance_valid(bg) and not bool(bg.get("picked")):
+			bags.append({
+				"pos": [bg.global_position.x, bg.global_position.z],
+				"items": (bg.get("items") as Dictionary).duplicate(),
+			})
+	var d := {
+		"version": 1,
+		"saved_at": Time.get_datetime_string_from_system(),
+		"playtime": _play_secs,
+		"kills": kills,
+		"player": player.get_save_data(),
+		"crates": crates_state,
+		"stations": st_state,
+		"buildings": b_state,
+		"bags": bags,
+	}
+	return d
+
+
+func _apply_save(d: Dictionary) -> bool:
+	if player == null or not d.has("player"):
+		return false
+	# 补给箱（已搜刮状态）
+	var cs: Array = d.get("crates", [])
+	for i in mini(cs.size(), _crates.size()):
+		var cr = _crates[i]
+		if cr == null or not is_instance_valid(cr):
+			continue
+		var want := bool((cs[i] as Dictionary).get("looted", false))
+		if want and not bool(cr.looted):
+			cr.looted = true
+			cr.search_p = 1.0
+			cr.lid_open = true
+			if cr.lid != null:
+				cr.lid.rotation.x = 1.85
+	# 工作台等级与制作队列
+	var ss: Dictionary = d.get("stations", {})
+	for k in ss.keys():
+		if not _stations_by_kind.has(k):
+			continue
+		var st = _stations_by_kind[k]
+		if st == null or not is_instance_valid(st):
+			continue
+		var sd: Dictionary = ss[k]
+		st.level = clampi(int(sd.get("level", 1)), 1, int(StationData.MAX_LEVEL))
+		st.queue = (sd.get("queue", []) as Array).duplicate(true)
+		st.set_working(not st.queue.is_empty())
+	# 家园建筑
+	if build_sys != null:
+		build_sys.apply_save_data(d.get("buildings", []))
+	# 死亡掉落背包
+	for bg in _death_bags:
+		if bg != null and is_instance_valid(bg):
+			bg.queue_free()
+	_death_bags.clear()
+	var bags: Array = d.get("bags", [])
+	for i in bags.size():
+		var bd: Dictionary = bags[i]
+		var bp: Array = bd.get("pos", [0.0, 0.0])
+		_spawn_death_bag(Vector3(float(bp[0]), 0.0, float(bp[1])), bd.get("items", {}), i)
+	kills = int(d.get("kills", 0))
+	_play_secs = float(d.get("playtime", 0.0))
+	_respawn_t = -1.0
+	player.apply_save_data(d["player"])
+	_cam_pos = player.global_position + CAM_OFFSET
+	return true
+
+
+func save_now(path_override: String = "", silent: bool = true) -> bool:
+	if player == null:
+		return false
+	var path := _save_file if path_override == "" else path_override
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	if f == null:
+		if hud != null and not silent:
+			hud.show_toast("存档失败：无法写入 " + path)
+		return false
+	f.store_string(JSON.stringify(_collect_save(), "\t", false))
+	f.close()
+	if hud != null and not silent:
+		hud.show_toast("已存档：家园 / 背包 / 装备 / 等级 / 位置")
+	return true
+
+
+func load_now(silent: bool = true, path_override: String = "") -> bool:
+	var path := _save_file if path_override == "" else path_override
+	if not FileAccess.file_exists(path):
+		if hud != null and not silent:
+			hud.show_toast("没有找到存档")
+		return false
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return false
+	var txt := f.get_as_text()
+	f.close()
+	var parsed = JSON.parse_string(txt)
+	if not (parsed is Dictionary) or not (parsed as Dictionary).has("player"):
+		if hud != null:
+			hud.show_toast("存档损坏，已忽略")
+		return false
+	var ok := _apply_save(parsed)
+	if ok and hud != null and not silent:
+		hud.show_toast("已读档：回到上次存档（家园 / 背包 / 装备 / 等级 / 位置）")
+	return ok
+
+
+func _update_normal_save(delta: float) -> void:
+	_play_secs += delta
+	_save_timer += delta
+	if _save_timer >= 15.0:
+		_save_timer = 0.0
+		if player != null and not player.dead:
+			save_now("", true)
+	if player != null and not player.demo_control:
+		if _bkey_just(KEY_F5, "f5"):
+			save_now("", false)
+		if _bkey_just(KEY_F9, "f9"):
+			load_now(false)
+
+
+func _on_player_died() -> void:
+	if player == null:
+		return
+	if hud != null:
+		if hud.bag_open:
+			hud.close_bag()
+		if hud.attr_open:
+			hud.close_attr()
+		if hud.station_open and hud.has_method("close_station"):
+			hud.close_station()
+	_drop_death_bag()
+	_respawn_t = 1.8
+	if hud != null:
+		var msg := "你倒下了… 背包掉落在原地（小地图棕点），在营地醒来后回去捡"
+		hud.show_toast(msg)
+		hud.push_pickup("死亡掉落：背包物品留在原地", Color(1.0, 0.62, 0.42))
+	if _normal_play:
+		save_now("", true)
+
+
+func _drop_death_bag() -> Node3D:
+	var items := {}
+	for k in player.inv.keys():
+		var n := int(player.inv[k])
+		if n > 0:
+			items[String(k)] = n
+	for k in player.inv.keys():
+		player.inv[k] = 0
+	var ra := 0
+	if player.model != null:
+		ra = int(player.model.reserve_ammo.get("ammo", 0))
+		if ra > 0:
+			player.model.reserve_ammo["ammo"] = 0
+			items["ammo"] = int(items.get("ammo", 0)) + ra
+	player.inv_changed.emit(player.inv)
+	if items.is_empty():
+		return null
+	# 死亡包落在尸体右手侧 0.65m，俯视角能看见（不压在身子底下）
+	var rt := Vector3(-player.facing.z, 0.0, player.facing.x)
+	if rt.length() < 0.01:
+		rt = Vector3(1.0, 0.0, 0.0)
+	rt = rt.normalized()
+	var bp: Vector3 = player.global_position + rt * 0.65
+	return _spawn_death_bag(bp, items, int(_play_secs * 7.0))
+
+
+func _spawn_death_bag(pos: Vector3, items: Dictionary, seed_v: int = 0) -> Node3D:
+	var b: Node3D = LootBagScript.new()
+	add_child(b)
+	b.global_position = Vector3(pos.x, 0.0, pos.z)
+	b.setup(items, seed_v)
+	_death_bags.append(b)
+	if hud != null:
+		hud.bags_ref = _death_bags
+	return b
+
+
+func _item_cn(id: String) -> String:
+	if Player3D.BAG_ITEM_DEFS.has(id):
+		return String(Player3D.BAG_ITEM_DEFS[id]["name"])
+	return String(Player3D.ITEM_NAMES.get(id, id))
+
+
+func _pickup_death_bag(bg: Node3D) -> void:
+	if bg == null or not is_instance_valid(bg):
+		return
+	var items: Dictionary = bg.get("items")
+	var parts := PackedStringArray()
+	for k in items.keys():
+		var n := int(items[k])
+		player.add_item(String(k), n)
+		parts.append("%s×%d" % [_item_cn(String(k)), n])
+	_death_bags.erase(bg)
+	bg.pickup()
+	if hud != null:
+		hud.show_toast("已回收死亡掉落的背包：" + "、".join(parts))
+		hud.push_pickup("回收掉落：" + "、".join(parts), Color(0.98, 0.76, 0.46))
+	if _sfx_pick != null:
+		_sfx_pick.play()
+	FX3D.burst(self, player.global_position + Vector3(0.0, 0.6, 0.0), Color(0.98, 0.78, 0.46), 16, 2.6, 0.045, 0.5, -8.0, Vector3(0.0, 1.8, 0.0), 70.0)
+	if _normal_play:
+		save_now("", true)
+
+
+func _respawn_after_death() -> void:
+	if player == null:
+		return
+	var camp_pos := Vector3(0.0, 0.0, 0.0)
+	player.revive(camp_pos)
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.facing = Vector3(0.0, 0.0, -1.0)
+	_cam_pos = camp_pos + CAM_OFFSET
+	if hud != null:
+		hud.show_toast("在营地醒来：生命已回满，回去把掉落的背包捡回来")
+		hud.push_pickup("已在营地重生", Color(0.62, 0.92, 1.0))
+	if _normal_play:
+		save_now("", true)
+
+
+func _update_death(delta: float) -> void:
+	if _respawn_t >= 0.0:
+		_respawn_t -= delta
+		if _respawn_t <= 0.0:
+			_respawn_t = -1.0
+			_respawn_after_death()
+	if player == null or player.hp <= 0.0 or player.dead or _death_bags.is_empty():
+		return
+	# 回收死亡掉落背包：走近 1.5m 自动捡回
+	var near_bag: Node3D = null
+	var near_d := 1.5
+	for bg in _death_bags:
+		if bg == null or not is_instance_valid(bg) or bool(bg.get("picked")):
+			continue
+		var d := Vector2(bg.global_position.x - player.global_position.x, bg.global_position.z - player.global_position.z).length()
+		if d <= near_d:
+			near_d = d
+			near_bag = bg
+	if near_bag != null:
+		_pickup_death_bag(near_bag)
+	elif hud != null and near_d <= 5.0 and hud.prompt == "":
+		hud.prompt = "走近回收死亡掉落的背包"
+
+
+# ———————————————— v0.84 存档读档无头测试（--savetest） ————————————————
+func _run_save_test() -> void:
+	for i in 8:
+		await get_tree().physics_frame
+	var results: Array = []
+	var cnts := {"pass": 0, "fail": 0}
+	var check := func(name_s: String, ok: bool) -> void:
+		results.append("%s:%s" % [name_s, "OK" if ok else "FAIL"])
+		cnts["pass"] = int(cnts["pass"]) + (1 if ok else 0)
+		cnts["fail"] = int(cnts["fail"]) + (0 if ok else 1)
+	var path := "/tmp/zombie3d_savetest.json"
+	if _save_file != "user://zombie3d_save.json":
+		path = _save_file
+	_setup_stations()
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.demo_crouch = false
+	var bs = build_sys
+	# ——— 1) 写一套可核对的游玩状态 ———
+	player.global_position = Vector3(5.5, 0.0, -6.25)
+	player.yaw = 0.9
+	player.rotation.y = 0.9
+	player.facing = Vector3(-sin(0.9), 0.0, -cos(0.9))
+	player.hp = 63.0
+	player.satiety = 41.5
+	player.health_val = 72.0
+	player.prof_exp = {"combat": 180, "craft": 65, "gather": 240}
+	for k in player.inv.keys():
+		player.inv[k] = 0
+	var inv_set := {"wood": 7, "stone": 3, "cloth": 5, "parts": 4, "bandage": 2, "food": 1, "crystal": 2}
+	for k in inv_set.keys():
+		player.inv[k] = int(inv_set[k])
+	player.bag_order = ["wood", "cloth", "bandage", "food", "stone", "parts", "crystal"]
+	player.wep_slots = ["machete", "uzi"]
+	player.wep_slot = 1
+	player.weapon_dur["machete"] = 41.0
+	player.weapon_dur["crowbar"] = 77.0
+	player.weapon_broken.clear()
+	player.weapon_broken["crowbar"] = true
+	player.gear_owned = {"hemp_shorts": true, "hemp_vest": true}
+	player.gear_on = {"vest": "hemp_vest", "shorts": "hemp_shorts"}
+	player.model.set_gear("vest", "hemp_vest")
+	player.model.set_gear("shorts", "hemp_shorts")
+	player.model.reserve_ammo["ammo"] = 137
+	player.model.mag_ammo["uzi"] = 19
+	player.model.equip_weapon("uzi")
+	var c2 = _crates[2]
+	c2.looted = true
+	c2.search_p = 1.0
+	c2.lid_open = true
+	var stg = _stations_by_kind["gear"]
+	stg.level = 2
+	stg.queue = [{"idx": 5, "k": 2, "d": 1, "t": 0.4, "total": 2.25}]
+	player.global_position = Vector3(13.0, 0.0, 15.2)
+	await get_tree().physics_frame
+	var bw1: bool = bs.do_build("wall", Vector3(13.0, 0.0, 14.0), true)
+	var bw2: bool = bs.do_build("door", Vector3(13.0, 0.0, 16.0), true)
+	var wp = bs.pieces.get("e:h:6,7", null)
+	if wp != null:
+		player.add_item("wood", 50)
+		player.add_item("stone", 50)
+		bs.do_upgrade(wp)
+	var saved_n: int = bs.piece_count()
+	var wall_hp: float = float(wp.hp) if wp != null else 0.0
+	player.inv["wood"] = 7
+	player.inv["stone"] = 3
+	player.global_position = Vector3(5.5, 0.0, -6.25)
+	player.yaw = 0.9
+	player.rotation.y = 0.9
+	player.facing = Vector3(-sin(0.9), 0.0, -cos(0.9))
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)
+	var save_ok: bool = save_now(path, true)
+	check.call("save_file_written", save_ok and FileAccess.file_exists(path) and bw1 and bw2)
+	# ——— 2) 打乱全部状态后读档 ———
+	player.hp = 12.0
+	player.satiety = 99.0
+	player.health_val = 11.0
+	player.prof_exp = {"combat": 0, "craft": 0, "gather": 0}
+	for k in player.inv.keys():
+		player.inv[k] = 0
+	player.wep_slots = ["machete", "rifle"]
+	player.wep_slot = 0
+	player.weapon_dur["machete"] = 80.0
+	player.weapon_broken.clear()
+	player.gear_owned = {"hemp_shorts": false, "hemp_vest": false}
+	player.gear_on = {"vest": "", "shorts": ""}
+	player.model.set_gear("vest", "")
+	player.model.set_gear("shorts", "")
+	player.model.reserve_ammo["ammo"] = 300
+	player.model.mag_ammo["uzi"] = 32
+	player.model.equip_weapon("machete")
+	player.global_position = Vector3(0.0, 0.0, 0.0)
+	c2.looted = false
+	c2.search_p = 0.0
+	c2.lid_open = false
+	stg.level = 1
+	stg.queue.clear()
+	bs.apply_save_data([])
+	var reset_ok: bool = bs.piece_count() == 0 and not c2.looted and int(stg.level) == 1
+	var load_ok: bool = load_now(true, path)
+	check.call("reset_then_load", reset_ok and load_ok)
+	check.call("player_pos_yaw", player.global_position.distance_to(Vector3(5.5, 0.0, -6.25)) < 0.02 and absf(player.yaw - 0.9) < 0.01)
+	check.call("player_vitals", absf(player.hp - 63.0) < 0.05 and absf(player.satiety - 41.5) < 0.1 and absf(player.health_val - 72.0) < 0.05)
+	check.call("prof_exp", int(player.prof_exp["combat"]) == 180 and int(player.prof_exp["craft"]) == 65 and int(player.prof_exp["gather"]) == 240)
+	check.call("inv", int(player.inv.get("wood", 0)) == 7 and int(player.inv.get("cloth", 0)) == 5 and int(player.model.reserve_ammo.get("ammo", 0)) == 137 and int(player.inv.get("crystal", 0)) == 2 and int(player.inv.get("parts", 0)) == 4 and int(player.inv.get("bandage", 0)) == 2)
+	check.call("weapons", String(player.wep_slots[0]) == "machete" and String(player.wep_slots[1]) == "uzi" and int(player.wep_slot) == 1 and (player.model == null or player.model.weapon_kind == "uzi"))
+	check.call("weapon_dur_broken", absf(float(player.weapon_dur.get("machete", 0.0)) - 41.0) < 0.01 and bool(player.weapon_broken.get("crowbar", false)) and absf(float(player.weapon_dur.get("crowbar", 0.0)) - 77.0) < 0.01)
+	check.call("gear_state", bool(player.gear_owned.get("hemp_vest", false)) and bool(player.gear_owned.get("hemp_shorts", false)) and String(player.gear_on.get("vest", "")) == "hemp_vest" and String(player.gear_on.get("shorts", "")) == "hemp_shorts")
+	check.call("ammo_state", int(player.model.reserve_ammo.get("ammo", 0)) == 137 and int(player.model.mag_ammo.get("uzi", 0)) == 19)
+	check.call("crate_looted", bool(c2.looted) and bool(c2.lid_open) and not bool(_crates[0].looted))
+	check.call("station_state", int(stg.level) == 2 and stg.queue.size() == 1 and int(stg.queue[0].get("idx", -1)) == 5 and int(stg.queue[0].get("k", 0)) == 2)
+	var wp2 = bs.pieces.get("e:h:6,7", null)
+	check.call("buildings_restored", bs.piece_count() == saved_n and bs.pieces.has("e:h:6,7") and bs.pieces.has("e:h:6,8") and wp2 != null and int(wp2.tier) == 2 and absf(float(wp2.hp) - wall_hp) < 0.1)
+	# ——— 3) 死亡：掉落背包 → 营地重生 → 存读档保留袋子 → 走近回收 ———
+	player.global_position = Vector3(8.0, 0.0, -4.0)
+	await get_tree().physics_frame
+	var death_pos: Vector3 = player.global_position
+	player.take_damage(999.0)
+	await get_tree().physics_frame
+	var bag_ok: bool = player.dead and _death_bags.size() == 1
+	var bag = _death_bags[0] if _death_bags.size() > 0 else null
+	var bag_items: Dictionary = bag.get("items") if bag != null else {}
+	check.call("death_drops_bag", bag_ok and int(bag_items.get("wood", 0)) == 7 and int(bag_items.get("bandage", 0)) == 2 and int(bag_items.get("ammo", 0)) == 137 and int(player.model.reserve_ammo.get("ammo", 1)) == 0 and bag != null and Vector2(bag.global_position.x - death_pos.x, bag.global_position.z - death_pos.z).length() < 0.9)
+	var cleared := player.model != null and int(player.model.reserve_ammo.get("ammo", 1)) == 0
+	for k in ["wood", "cloth", "bandage", "food", "parts", "stone", "crystal"]:
+		if int(player.inv.get(k, 0)) != 0:
+			cleared = false
+	check.call("death_clears_bag", cleared and bool(player.gear_owned.get("hemp_vest", false)))
+	for i in 130:
+		await get_tree().physics_frame
+	check.call("respawn_at_camp", not player.dead and absf(player.hp - 100.0) < 0.05 and player.global_position.distance_to(Vector3.ZERO) < 0.3 and _death_bags.size() == 1)
+	# 存一次（此时人物在营地、掉落袋在原死亡点）
+	var save2: bool = save_now(path, true)
+	for k in player.inv.keys():
+		player.inv[k] = 0
+	for b in _death_bags.duplicate():
+		if b != null and is_instance_valid(b):
+			b.queue_free()
+	_death_bags.clear()
+	var load2: bool = load_now(true, path)
+	await get_tree().physics_frame
+	var bag_after = _death_bags[0] if _death_bags.size() > 0 else null
+	check.call("bag_persisted", save2 and load2 and _death_bags.size() == 1 and bag_after != null and Vector2(bag_after.global_position.x - death_pos.x, bag_after.global_position.z - death_pos.z).length() < 0.9 and absf(player.hp - 100.0) < 0.05 and player.global_position.distance_to(Vector3.ZERO) < 0.3)
+	# 走到死亡包旁自动回收
+	player.global_position = Vector3(bag_after.global_position.x, 0.0, bag_after.global_position.z - 0.8) if bag_after != null else death_pos
+	for i in 5:
+		await get_tree().physics_frame
+	check.call("bag_recovered", _death_bags.is_empty() and int(player.inv.get("wood", 0)) == 7 and int(player.inv.get("cloth", 0)) == 5 and int(player.inv.get("bandage", 0)) == 2 and int(player.inv.get("food", 0)) == 1 and int(player.inv.get("crystal", 0)) == 2)
+	check.call("recover_keeps_equip", String(player.gear_on.get("vest", "")) == "hemp_vest" and String(player.wep_slots[1]) == "uzi" and int(player.model.reserve_ammo.get("ammo", 0)) == 137 and int(player.model.mag_ammo.get("uzi", 0)) == 19)
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(path)
+	print("SAVETEST_RESULT pass=%d fail=%d items=%s" % [int(cnts["pass"]), int(cnts["fail"]), ",".join(results)])
+	get_tree().quit(0 if int(cnts["fail"]) == 0 else 1)
+
+
+# ———————————————— v0.84 存档读档 + 死亡回收 正式俯视角演示（--savedemo） ————————————————
+func _setup_savedemo() -> void:
+	player.demo_control = false
+	player.global_position = Vector3(2.4, 0.0, 1.4)
+	player.velocity = Vector3.ZERO
+	player.reset_motion()
+	player.yaw = PI
+	player.rotation.y = PI
+	player.facing = Vector3(0.0, 0.0, 1.0)
+	player.model.equip_weapon("machete")
+	player.model.set_gun_aim(false)
+	player.hp = player.MAX_HP
+	player.hp_changed.emit(player.hp, player.MAX_HP)
+	player.satiety = 74.0
+	player.health_val = 88.0
+	player.prof_exp = {"combat": 180, "craft": 65, "gather": 240}
+	player.gear_owned = {"hemp_shorts": true, "hemp_vest": true}
+	player.gear_on = {"vest": "hemp_vest", "shorts": "hemp_shorts"}
+	player.model.set_gear("vest", "hemp_vest")
+	player.model.set_gear("shorts", "hemp_shorts")
+	for k in player.inv.keys():
+		player.inv[k] = 0
+	var inv_set := {"wood": 8, "cloth": 5, "parts": 4, "bandage": 2, "food": 1}
+	for k in inv_set.keys():
+		player.inv[k] = int(inv_set[k])
+	player.bag_order = ["cloth", "wood", "parts", "bandage", "food"]
+	player.wep_slots = ["machete", "uzi"]
+	player.wep_slot = 0
+	player.model.equip_weapon("machete")
+	player.model.reserve_ammo["ammo"] = 20
+	player.inv_changed.emit(player.inv)
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if is_instance_valid(z) and (z as Node3D).global_position.distance_to(player.global_position) < 30.0:
+			z.queue_free()
+	_sd_t = 0.0
+	_sd_step = 0
+	_sd_done = false
+	_cam_pos = player.global_position + CAM_OFFSET
+	if hud != null:
+		hud.touch_ui = true
+		hud.visible = true
+		hud.title_alpha = 0.0
+		hud.show_toast("① 背包里带着：木材×8 / 布料×5 / 零件×4 / 绷带×2 / 罐头×1 / 弹药×20（小地图暂无掉落包）")
+
+
+func _run_savedemo(delta: float) -> void:
+	_sd_t += delta
+	match _sd_step:
+		0:
+			if _sd_t >= 1.8:
+				_sd_t = 0.0
+				_sd_step = 1
+				player.take_damage(999.0)
+				if hud != null:
+					hud.show_toast("② 被丧尸扑倒：人物倒地，背包物品全部掉在尸体旁（小地图出现棕点）")
+		1:
+			if _sd_t >= 2.3:
+				_sd_t = 0.0
+				_sd_step = 2
+				if hud != null:
+					hud.show_toast("③ 在营地醒来（生命回满）：死亡包留在原地，小地图棕点标着位置")
+		2:
+			if _sd_t >= 1.7:
+				_sd_t = 0.0
+				_sd_step = 3
+				var bg = _death_bags[0] if _death_bags.size() > 0 else null
+				if bg != null:
+					player.global_position = Vector3(bg.global_position.x, 0.0, bg.global_position.z + 3.3)
+					player.yaw = 0.0
+					player.rotation.y = 0.0
+					player.facing = Vector3(0.0, 0.0, -1.0)
+					player.reset_motion()
+					_cam_pos = player.global_position + CAM_OFFSET
+				if hud != null:
+					hud.show_toast("走回棕点位置：靠近掉落背包会自动回收")
+					hud.move_vec = Vector2(0.0, -0.9)
+		3:
+			if _death_bags.is_empty():
+				if hud != null:
+					hud.move_vec = Vector2.ZERO
+				_sd_t = 0.0
+				_sd_step = 4
+				if hud != null:
+					hud.show_toast("④ 走近掉落背包自动回收：木材×8 / 布料×5 / 零件×4 / 绷带×2 / 罐头×1 / 弹药×20 全部回到背包")
+		4:
+			if _sd_t >= 2.8 and not _sd_done:
+				_sd_done = true
+				if hud != null:
+					hud.move_vec = Vector2.ZERO
+				var sp := "/tmp/zombie3d_savedemo.json"
+				var ok: bool = save_now(sp, true)
+				print("SAVEDEMO_DONE saved=%s" % str(ok))
+
+
+# ———————————————— v0.85 噪音值玩法（照 2D 版《废土孤影》v1.36 搬回来） ————————————————
+func _setup_noise() -> void:
+	if player != null and not player.noise_changed.is_connected(_on_noise_changed):
+		player.noise_changed.connect(_on_noise_changed)
+	if hud != null:
+		hud.set_noise(0.0, 0, Player3D.NOISE_T1, Player3D.NOISE_T2, Player3D.NOISE_T3)
+
+
+func _noise_gameplay_on() -> bool:
+	# 只有正常游玩和噪音演示/测试才会真去吸引/叫来丧尸；其它演示模式只显示 HUD 三格
+	return _normal_play or noisedemo_mode or noisetest_mode
+
+
+func _on_noise_changed(n: float, tier: int) -> void:
+	if hud != null:
+		hud.set_noise(n, tier, Player3D.NOISE_T1, Player3D.NOISE_T2, Player3D.NOISE_T3)
+	if not _noise_gameplay_on():
+		return
+	if n < Player3D.NOISE_QUIET:
+		_noise_fired = 0          # 彻底安静下来：这一轮结束，档位重新武装
+		return
+	if tier <= _noise_fired:
+		return
+	_noise_fired = tier           # 升档（1→2→3 每一档只触发一次）
+	_trigger_noise_tier(tier)
+
+
+func _trigger_noise_tier(tier: int) -> void:
+	if player == null or player.dead:
+		return
+	var pos: Vector3 = player.global_position
+	var radius: float = float(NOISE_HEAR[clampi(tier, 1, 3)])
+	# ① 传播半径内、此刻没在贴脸打的丧尸：听见了，过来查看
+	var heard := 0
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if not is_instance_valid(z) or bool(z.get("dead")):
+			continue
+		if z.get("_swing_t") == null or float(z.get("_swing_t")) >= 0.0 or float(z.get("_stag_t")) > 0.0:
+			continue
+		if String(z.get("state")) == "feed":
+			continue
+		var zp: Vector3 = (z as Node3D).global_position
+		var dz: float = Vector3(zp.x - pos.x, 0.0, zp.z - pos.z).length()
+		if dz <= radius and z.has_method("hear"):
+			z.hear(pos, tier >= 3)
+			heard += 1
+	noise_events += 1
+	# ② 这一档额外从远处叫来几只（0 = 只有附近的被吸引）；营地里（家园）不凭空刷，只剩附近已经有的听见了过来
+	var home_quiet: bool = Vector2(pos.x, pos.z).distance_to(WorldMap3D.CAMP_C) <= WorldMap3D.CAMP_R
+	var want: int = int(NOISE_HORDE_SPAWN[clampi(tier, 1, 3)])
+	var spawned := 0
+	if want > 0 and not home_quiet:
+		spawned = _spawn_noise_horde(want, pos, radius)
+	if noisetest_mode or noisedemo_mode:
+		print("[noise] tier=%d heard=%d spawned=%d home_quiet=%s noise=%.1f" % [tier, heard, spawned, str(home_quiet), player.noise])
+	var msg := ""
+	match tier:
+		1:
+			msg = "一档噪音：有动静"
+			if heard > 0:
+				msg += "，%d 只丧尸听见了" % heard
+			if hud != null:
+				hud.show_toast(msg)
+		2:
+			if home_quiet:
+				if heard > 0:
+					msg = "二档噪音：声音传远了，%d 只丧尸循声摸过来" % heard
+				else:
+					msg = "二档噪音：声音传远了（营地里没有会应声的丧尸）"
+			else:
+				msg = "二档噪音：声音传远了，%d 只丧尸循声摸过来" % spawned
+			if hud != null:
+				hud.show_toast(msg)
+		3:
+			if not home_quiet:
+				msg = "三档噪音：尸潮来了！（%d 只）" % spawned
+			elif heard > 0:
+				msg = "三档噪音：动静闹大了，附近 %d 只丧尸扑了过来！" % heard
+			else:
+				msg = "三档噪音：动静闹大了（营地里没有会应声的丧尸）"
+			if hud != null:
+				hud.show_toast(msg)
+
+
+func _spawn_noise_horde(want: int, pos: Vector3, radius: float) -> int:
+	# 在传播半径外 1~6m 撒一圈（玩家视野外），叫它们循声直扑；避开河面（z > 48）和地图边界
+	var n := 0
+	var tries := 0
+	while n < want and tries < want * 8:
+		tries += 1
+		var ang := rng.randf_range(0.0, TAU)
+		var dist_r := radius + rng.randf_range(1.0, 6.0)
+		var sp := Vector3(pos.x + cos(ang) * dist_r, 0.0, pos.z + sin(ang) * dist_r)
+		if sp.z > 46.0 or absf(sp.x) > 60.0 or absf(sp.z) > 60.0:
+			continue
+		if Vector2(sp.x, sp.z).distance_to(WorldMap3D.CAMP_C) <= WorldMap3D.CAMP_R:
+			continue
+		var z := spawn_zombie("walker", sp, false)
+		if z != null:
+			z.hear(pos, true)
+			n += 1
+	return n
+
+
+# ———————————————— v0.85 噪音值无头测试（--noisetest） ————————————————
+func _run_noise_test() -> void:
+	for i in 8:
+		await get_tree().physics_frame
+	var results: Array = []
+	var cnts := {"pass": 0, "fail": 0}
+	var check := func(name_s: String, ok: bool) -> void:
+		results.append("%s:%s" % [name_s, "OK" if ok else "FAIL"])
+		cnts["pass"] = int(cnts["pass"]) + (1 if ok else 0)
+		cnts["fail"] = int(cnts["fail"]) + (0 if ok else 1)
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.demo_crouch = false
+	# 1) 常量与档位阈值（2D v1.36 配平：上限 150 / 50 / 90 / 135 / 安静 10 / 回落 4.5）
+	check.call("consts", is_equal_approx(Player3D.NOISE_MAX, 150.0) and is_equal_approx(Player3D.NOISE_T1, 50.0) and is_equal_approx(Player3D.NOISE_T2, 90.0) and is_equal_approx(Player3D.NOISE_T3, 135.0) and is_equal_approx(Player3D.NOISE_QUIET, 10.0) and is_equal_approx(Player3D.NOISE_DECAY, 4.5))
+	check.call("gains", is_equal_approx(float(Player3D.NOISE_GAIN["axe"]), 9.0) and is_equal_approx(float(Player3D.NOISE_GAIN["pick"]), 10.0) and is_equal_approx(float(Player3D.NOISE_GAIN["hand"]), 1.0) and is_equal_approx(float(Player3D.NOISE_GAIN["swing_hit"]), 6.0))
+	check.call("tiers_threshold", player.noise_tier() == 0)
+	player.noise = 49.0
+	check.call("tier0_below50", player.noise_tier() == 0)
+	player.noise = 50.0
+	check.call("tier1_at50", player.noise_tier() == 1)
+	player.noise = 90.0
+	check.call("tier2_at90", player.noise_tier() == 2)
+	player.noise = 135.0
+	check.call("tier3_at135", player.noise_tier() == 3)
+	# 2) 加噪倍率（噪音系数属性默认 1.0）+ 上限钳制
+	player.noise = 0.0
+	player.add_noise(60.0)
+	check.call("add_noise_60", is_equal_approx(player.noise, 60.0) and player.noise_tier() == 1)
+	check.call("hud_noise_synced", hud != null and is_equal_approx(hud.noise_v, 60.0) and int(hud.noise_tier_v) == 1)
+	player.add_noise(500.0)
+	check.call("clamp_max", is_equal_approx(player.noise, 150.0) and player.noise_tier() == 3)
+	# 3) 回落：1 秒掉 4.5（固定 60fps 跑 60 帧）
+	player.noise = 50.0
+	player.noise_changed.emit(50.0, 1)
+	for i in 60:
+		await get_tree().physics_frame
+	check.call("decay_4_5_per_s", absf(player.noise - 45.5) < 0.35)
+	# 4) 升档触发一次 + 安静到 10 以下重新武装（直接调回调，不依赖真实丧尸）
+	player.noise = 0.0
+	player.noise_changed.emit(0.0, 0)
+	check.call("quiet_rearms", _noise_fired == 0)
+	var ev0 := noise_events
+	_on_noise_changed(55.0, 1)
+	_on_noise_changed(70.0, 1)
+	check.call("tier1_once", noise_events == ev0 + 1 and _noise_fired == 1)
+	_on_noise_changed(5.0, 0)
+	check.call("rearm_below_quiet", _noise_fired == 0)
+	# 5) 营地内：只吸引、不刷尸潮
+	for z in get_tree().get_nodes_in_group("zombies"):
+		z.queue_free()
+	await get_tree().physics_frame
+	player.global_position = Vector3(0.0, 0.0, -6.0)      # 营地中心
+	player.noise = 0.0
+	_noise_fired = 0
+	_on_noise_changed(95.0, 2)
+	await get_tree().physics_frame
+	check.call("home_no_spawn", get_tree().get_nodes_in_group("zombies").size() == 0)
+	# 6) 营地外：一档只吸引附近听见的（不刷）；二档叫来 2 只；三档叫来 6 只（各自循声 investigate）
+	player.global_position = Vector3(-30.0, 0.0, -24.0)   # 林地边（离营地 >18m，离河/边界够远）
+	player.noise = 0.0
+	_noise_fired = 0
+	var z_near := spawn_zombie("walker", Vector3(-24.0, 0.0, -24.0), false)   # 6m 内，一档传播 12m 内
+	z_near.player = player
+	z_near.aggro_range = 2.5      # 自己看不见玩家（6m > 2.5m），只能靠听见噪音过来
+	await get_tree().physics_frame
+	z_near.force_chase = false
+	z_near.state = "idle"
+	var ev1 := noise_events
+	_on_noise_changed(55.0, 1)
+	await get_tree().physics_frame
+	var zc1: int = get_tree().get_nodes_in_group("zombies").size()
+	check.call("tier1_attracts_no_spawn", noise_events == ev1 + 1 and zc1 == 1 and z_near.investigating and z_near.state == "investigate")
+	var d0: float = z_near.global_position.distance_to(player.global_position)
+	for i in 30:
+		await get_tree().physics_frame
+	var d1: float = z_near.global_position.distance_to(player.global_position)
+	check.call("heard_walks_to_noise", d1 < d0 - 0.15)
+	# 让这只别干扰计数
+	z_near.queue_free()
+	await get_tree().physics_frame
+	player.noise = 0.0
+	_on_noise_changed(0.0, 0)
+	_on_noise_changed(95.0, 2)
+	await get_tree().physics_frame
+	var zs2: Array = get_tree().get_nodes_in_group("zombies")
+	var ring_ok := zs2.size() == 2
+	for z in zs2:
+		var dd: float = Vector2((z as Node3D).global_position.x - player.global_position.x, (z as Node3D).global_position.z - player.global_position.z).length()
+		if dd < 20.5 or dd > 28.0 or not z.investigating or not z._horde_speed:
+			ring_ok = false
+	check.call("tier2_spawns_2_far", ring_ok)
+	for z in get_tree().get_nodes_in_group("zombies"):
+		z.queue_free()
+	await get_tree().physics_frame
+	player.noise = 0.0
+	_on_noise_changed(0.0, 0)
+	_on_noise_changed(140.0, 3)
+	await get_tree().physics_frame
+	var zs3: Array = get_tree().get_nodes_in_group("zombies")
+	check.call("tier3_spawns_6_horde", zs3.size() == 6)
+	# 7) 各动作噪音：真实砍树/挖矿/挥空/受伤/开枪（数值按表）
+	player.global_position = Vector3(30.0, 0.0, 0.0)
+	for z in get_tree().get_nodes_in_group("zombies"):
+		z.queue_free()
+	for r in get_tree().get_nodes_in_group("resources"):
+		if (r as Node3D).global_position.distance_to(player.global_position) < 4.0:
+			r.queue_free()
+	await get_tree().physics_frame
+	player.noise = 0.0
+	player.model.equip_weapon("machete")
+	player.model.set_gun_aim(false)
+	player.take_damage(10.0)
+	check.call("hurt_adds_4", is_equal_approx(player.noise, float(Player3D.NOISE_GAIN["hurt"])))
+	player.noise = 0.0
+	player._do_hit()
+	check.call("miss_adds_5", is_equal_approx(player.noise, float(Player3D.NOISE_GAIN["swing_miss"])))
+	player.noise = 0.0
+	player._hurt_cd = 0.0
+	player.hp = player.MAX_HP
+	# 砍树：在正前方 1.0m 放一棵树，挥两下 → 每下 +9
+	var tr: ResourceNode3D = _spawn_tree(player.global_position + Vector3(0.0, 0.0, -1.0), 7)
+	await get_tree().physics_frame
+	player.facing = Vector3(0.0, 0.0, -1.0)
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.model.equip_weapon("stone_axe")
+	player._do_hit()
+	var n1: float = player.noise
+	player._do_hit()
+	check.call("chop_tree_adds_9", is_equal_approx(n1, 9.0) and is_equal_approx(player.noise, 18.0))
+	# 采麻：徒手 +1
+	player.noise = 0.0
+	player.model.equip_weapon("unarmed")
+	var hp_hemp: ResourceNode3D = _spawn_hemp(player.global_position + Vector3(0.0, 0.0, -1.0), 9)
+	await get_tree().physics_frame
+	player._do_hit()
+	check.call("pluck_hemp_adds_1", is_equal_approx(player.noise, 1.0))
+	# 开枪：uzi 一枪 +13（需要备弹/弹匣/瞄准 & 冷却，直接调真实开火链路）
+	player.noise = 0.0
+	player.model.equip_weapon("uzi")
+	player.model.set_gun_aim(true)
+	player.model.mag_ammo["uzi"] = 30
+	for i in 30:
+		await get_tree().physics_frame
+	player.noise = 0.0
+	player._update_gun_fire(0.016)
+	check.call("gunshot_uzi_adds_13", is_equal_approx(player.noise, 13.0))
+	for z in get_tree().get_nodes_in_group("zombies"):
+		z.queue_free()
+	await get_tree().physics_frame
+	print("NOISETEST_RESULT pass=%d fail=%d items=%s" % [int(cnts["pass"]), int(cnts["fail"]), ",".join(results)])
+	get_tree().quit(0 if int(cnts["fail"]) == 0 else 1)
+
+
+# ———————————————— v0.85 噪音值 正式俯视角演示（--noisedemo） ————————————————
+func _setup_noisedemo() -> void:
+	player.demo_control = false
+	player.global_position = Vector3(30.0, 0.0, -38.0)
+	player.velocity = Vector3.ZERO
+	player.reset_motion()
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.facing = Vector3(0.0, 0.0, -1.0)
+	player.hp = player.MAX_HP
+	player.hp_changed.emit(player.hp, player.MAX_HP)
+	player.satiety = 78.0
+	player.health_val = 96.0
+	player.noise = 0.0
+	_noise_fired = 0
+	player.noise_changed.emit(0.0, 0)
+	player.model.set_gun_aim(false)
+	player.model.equip_weapon("stone_pickaxe")
+	player.gear_owned = {"hemp_shorts": true, "hemp_vest": true}
+	player.gear_on = {"vest": "hemp_vest", "shorts": "hemp_shorts"}
+	player.model.set_gear("vest", "hemp_vest")
+	player.model.set_gear("shorts", "hemp_shorts")
+	for k in player.inv.keys():
+		player.inv[k] = 0
+	player.inv_changed.emit(player.inv)
+	for z in get_tree().get_nodes_in_group("zombies"):
+		z.queue_free()
+	for r in get_tree().get_nodes_in_group("resources"):
+		if (r as Node3D).global_position.distance_to(player.global_position) < 12.0:
+			r.queue_free()
+	# 眼前两块矿（每块 5 下 × 10 = 50 噪音）：第一块正好顶到一档，第二块顶到二档
+	var s1: int = int(_play_secs * 13.0) + 3
+	_spawn_rock(player.global_position + Vector3(0.0, 0.0, -1.65), s1, 0.82)
+	_spawn_rock(player.global_position + Vector3(0.95, 0.0, -1.95), s1 + 1, 0.82)
+	_spawn_rock(player.global_position + Vector3(-0.92, 0.0, -1.95), s1 + 2, 0.82)
+	# 9.5m 外站一只没察觉的丧尸（感知调成 2.6m，免得自己先过来）：一档噪声（传播 12m）会把它喊过来查看
+	var z := spawn_zombie("walker", player.global_position + Vector3(-9.5, 0.0, 1.2), false)
+	if z != null:
+		z.aggro_range = 2.6
+		z.state = "idle"
+	_nd_t = 0.0
+	_nd_step = 0
+	_nd_done = false
+	_cam_pos = player.global_position + CAM_OFFSET
+	if hud != null:
+		hud.touch_ui = true
+		hud.visible = true
+		hud.title_alpha = 0.0
+		hud.show_toast("挖矿每下 +10 噪音：攒到一档 50 就会引来附近丧尸（血条右侧三格）")
+		hud._touch_down(0, hud._fire_c())
+
+
+func _run_noisedemo(delta: float) -> void:
+	_nd_t += delta
+	match _nd_step:
+		0:
+			if (_noise_fired >= 2 and _nd_t >= 1.0) or _nd_t >= 14.0:
+				_nd_t = 0.0
+				_nd_step = 1
+				if hud != null:
+					hud._touch_up(0)
+					hud.show_toast("停手后噪音每秒回落 4.5；安静到 10 以下这一轮才重新计档")
+		1:
+			if _nd_t >= 3.0 and not _nd_done:
+				_nd_done = true
+				print("NOISEDEMO_DONE t=%.2f noise=%.1f events=%d fired=%d stone=%d" % [_play_secs, player.noise, noise_events, _noise_fired, int(player.inv.get("stone", 0))])
+
+

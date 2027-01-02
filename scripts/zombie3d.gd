@@ -27,6 +27,11 @@ var yaw := 0.0
 var facing := Vector3(0.0, 0.0, -1.0)
 var home := Vector3.ZERO
 var force_chase := false
+# v0.85 噪音：听见动静后进入「循声查看」（investigate）——不直接扑人，走到声源附近看没人就晃回去
+var investigating := false
+var investigate_pos := Vector3.ZERO
+var _investigate_t := 0.0
+var _horde_speed := false      # 二/三档被叫来的：走得快一点（0.92×追击速度）
 var player: Node3D = null
 var model: Humanoid
 
@@ -240,8 +245,29 @@ func _physics_process(delta: float) -> void:
 				detect_range *= Player3D.CROUCH_SENSE_MUL
 			if dist < detect_range or force_chase:
 				state = "chase"
+				investigating = false
+			elif investigating:
+				state = "investigate"
 			else:
 				mv = _wander(delta)
+		if state == "investigate":
+			# v0.85 循声：朝声源走（0.72×追击速度；被叫来扑人的 0.92×），到了/超时就回自己家晃
+			_investigate_t -= delta
+			var det_i := aggro_range
+			if player.has_method("is_crouching") and player.is_crouching():
+				det_i *= Player3D.CROUCH_SENSE_MUL
+			if dist < det_i or force_chase:
+				state = "chase"
+				investigating = false
+			else:
+				var to_i: Vector3 = investigate_pos - global_position
+				to_i.y = 0.0
+				if to_i.length() > 1.3 and _investigate_t > 0.0:
+					mv = to_i.normalized() * (0.92 if _horde_speed else 0.72)
+					_face_dir(to_i, delta, 8.0)
+				else:
+					state = "idle"
+					investigating = false
 		if state == "chase":
 			if dist > aggro_range * 1.9 and not force_chase:
 				state = "idle"
@@ -337,6 +363,18 @@ func _wander(delta: float) -> Vector3:
 	return Vector3.ZERO
 
 
+## v0.85 听见噪音：正在出手/趔趄/吃尸时不理；否则记下声源去查看（horde=true 是被二/三档叫来的，走得更快）
+func hear(pos: Vector3, horde: bool = false) -> void:
+	if dead or state == "feed" or _swing_t >= 0.0 or _stag_t > 0.0:
+		return
+	investigate_pos = pos
+	investigating = true
+	_investigate_t = 14.0
+	_horde_speed = horde
+	if state != "chase":
+		state = "investigate"
+
+
 # v0.18 被踢中：打断出手/前冲，趔趄着沿 dir 方向后退两步（约 dist 米），带后仰踉跄动画
 func kick_back(dir: Vector3, dist: float = 0.95, dur: float = 0.72) -> void:
 	if dead:
@@ -375,8 +413,9 @@ func take_damage(amount: float, dir: Vector3, _from: Node3D = null, ctx: Diction
 	_knock += dir.normalized() * (3.6 if kind != "brute" else 1.1)
 	model.play_hit()
 	_bar_mat.set_shader_parameter("ratio", clampf(hp / max_hp, 0.0, 1.0))
-	if state == "idle":
+	if state == "idle" or state == "investigate":
 		state = "chase"
+		investigating = false
 	if model != null:
 		model.z_feeding = false
 	var d := dir.normalized()
