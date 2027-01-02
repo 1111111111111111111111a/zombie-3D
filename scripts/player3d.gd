@@ -183,6 +183,7 @@ func _ready() -> void:
 	model = Humanoid.new()
 	model.name = "Model"
 	add_child(model)
+	model.hide_backpack = true   # v0.72 素体默认不背背包（白短裤 + 裸上身，后续由装备系统挂）
 	model.build("player")
 	add_to_group("player")
 

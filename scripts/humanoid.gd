@@ -187,6 +187,16 @@ var _t := 0.0
 var hunch := 0.0
 # v0.53 丧尸去木偶收势 + 吃尸体
 var hide_backpack := false
+# v0.72 主角素体：纯肉色 + 白短裤（方便后续叠加装备）；三种纯色肤色可选（黄/白/黑），build("player") 前设置或命令行 --skin white|yellow|black
+var skin_tone := "yellow"
+const SKIN_TONES := {
+	"yellow": {"skin": Color(0.88, 0.69, 0.50), "skin_dark": Color(0.66, 0.49, 0.34), "skin_shade": Color(0.79, 0.59, 0.42), "skin_mid": Color(0.84, 0.64, 0.46),
+		"lip": Color(0.80, 0.60, 0.49), "lip_light": Color(0.83, 0.64, 0.52)},
+	"white": {"skin": Color(0.82, 0.71, 0.56), "skin_dark": Color(0.64, 0.53, 0.41), "skin_shade": Color(0.75, 0.64, 0.50), "skin_mid": Color(0.80, 0.69, 0.54),
+		"lip": Color(0.82, 0.64, 0.56), "lip_light": Color(0.84, 0.66, 0.58)},
+	"black": {"skin": Color(0.47, 0.34, 0.25), "skin_dark": Color(0.30, 0.205, 0.145), "skin_shade": Color(0.39, 0.27, 0.19), "skin_mid": Color(0.44, 0.31, 0.22),
+		"lip": Color(0.42, 0.28, 0.23), "lip_light": Color(0.46, 0.31, 0.26)},
+}
 var z_feeding := false
 var feed_corpse: Node3D = null
 var _z_feed_w := 0.0
@@ -276,15 +286,29 @@ const Z_ATK_BRUTE := [
 	],
 ]
 
+func set_skin_tone(t: String) -> void:
+	if SKIN_TONES.has(t):
+		skin_tone = t
+
+
 func build(k: String) -> void:
 	kind = k
+	# v0.72 命令行覆盖肤色：--skin white / --skin=black（仅主角）
+	if k == "player":
+		var args := OS.get_cmdline_user_args()
+		for i in args.size():
+			var a: String = args[i]
+			if a == "--skin" and i + 1 < args.size():
+				set_skin_tone(args[i + 1])
+			elif a.begins_with("--skin="):
+				set_skin_tone(a.substr(7))
 	_rng.seed = hash(k) + 17
 	var p := _palette(k)
 	_pal = p
 	_pal_style.clear()
 	if k == "player":
 		# v0.43 材质分层：按配色键登记每个颜色用什么程序化材质（0 布料 / 1 皮革 / 2 金属 / 3 皮肤）
-		for kn in ["shirt", "shirt_light", "shirt_dark", "sleeve", "sleeve_light", "pants", "pants_dark", "pack", "pack_dark", "roll", "wrap"]:
+		for kn in ["shirt", "shirt_light", "shirt_dark", "sleeve", "sleeve_light", "pants", "pants_dark", "pack", "pack_dark", "roll", "wrap", "shorts", "shorts_band"]:
 			_pal_style[p[kn]] = 0
 		for kn in ["belt", "boots", "boots_light", "sole", "grip"]:
 			_pal_style[p[kn]] = 1
@@ -784,58 +808,47 @@ func _build_zombie_head(parent: Node3D, p: Dictionary, s: float, brute: bool) ->
 
 
 func _build_player(p: Dictionary) -> void:
-	# ———————— 骨盆（裤腰/胯，平滑放样）————————
+	# ———————— v0.72 素体（纯肉色 + 一条白短裤，方便后续叠穿装备）————————
+	# 骨盆 = 白短裤裤身（胯部平滑放样）+ 顶部松紧腰头
 	pelvis = _node(root_visual, Vector3(0.0, 0.90, 0.0))
 	_smooth(pelvis, ModelKit.loft([
 		Vector4(0.0, 0.0, -0.175, 0.0),
-		Vector4(0.158, 0.118, -0.145, 0.0),
-		Vector4(0.210, 0.144, -0.060, 0.0),
-		Vector4(0.234, 0.150, -0.015, 0.0),
-		Vector4(0.230, 0.148, 0.030, 0.0),
-		Vector4(0.204, 0.134, 0.085, 0.0),
+		Vector4(0.156, 0.120, -0.145, 0.0),
+		Vector4(0.206, 0.142, -0.060, 0.0),
+		Vector4(0.230, 0.148, -0.015, 0.0),
+		Vector4(0.226, 0.146, 0.030, 0.0),
+		Vector4(0.202, 0.134, 0.085, 0.0),
 		Vector4(0.0, 0.0, 0.105, 0.0),
-	], 16), p["pants"])
+	], 16), p["shorts"])
+	# 松紧腰头（一圈略鼓的白色腰边）
+	_smooth(pelvis, ModelKit.loft([
+		Vector4(0.0, 0.0, 0.052, 0.0),
+		Vector4(0.224, 0.144, 0.062, 0.0),
+		Vector4(0.222, 0.143, 0.086, 0.0),
+		Vector4(0.210, 0.138, 0.104, 0.0),
+		Vector4(0.0, 0.0, 0.114, 0.0),
+	], 16), p["shorts_band"], Vector3.ZERO, 0.85)
 
-	# ———————— 躯干（一整块平滑放样：腰→胸→肩→颈）————————
+	# ———————— 躯干（v0.72 裸上身素体：腰→胸→肩→颈 一整块平滑放样，纯肤色，胸宽腰窄倒三角）————————
 	torso = _node(root_visual, Vector3(0.0, 1.00, 0.0))
 	_smooth(torso, ModelKit.loft([
 		Vector4(0.0, 0.0, -0.062, 0.0),
-		Vector4(0.184, 0.152, -0.050, 0.0),
-		Vector4(0.206, 0.172, -0.012, 0.0),
-		Vector4(0.198, 0.166, 0.028, 0.0),
-		Vector4(0.210, 0.172, 0.095, 0.0),
-		Vector4(0.226, 0.178, 0.180, 0.0),
-		Vector4(0.244, 0.188, 0.300, 0.0),
-		Vector4(0.256, 0.192, 0.400, 0.0),
+		Vector4(0.176, 0.146, -0.050, 0.0),
+		Vector4(0.190, 0.158, -0.012, 0.0),
+		Vector4(0.184, 0.152, 0.028, 0.0),
+		Vector4(0.204, 0.166, 0.095, 0.0),
+		Vector4(0.230, 0.180, 0.190, 0.0),
+		Vector4(0.250, 0.190, 0.300, 0.0),
+		Vector4(0.258, 0.192, 0.400, 0.0),
 		Vector4(0.254, 0.184, 0.455, 0.0),
-		Vector4(0.210, 0.152, 0.505, 0.0),
-		Vector4(0.120, 0.108, 0.545, 0.0),
-		Vector4(0.074, 0.072, 0.575, 0.0),
+		Vector4(0.198, 0.142, 0.505, 0.0),
+		Vector4(0.108, 0.098, 0.548, 0.0),
+		Vector4(0.076, 0.074, 0.578, 0.0),
 		Vector4(0.066, 0.066, 0.610, 0.0),
 		Vector4(0.0, 0.0, 0.625, 0.0),
-	], 18), p["shirt"])
-	# 腰带（一圈鼓起的带子）+ 带扣 + 右腰小包
-	_smooth(torso, ModelKit.loft([
-		Vector4(0.0, 0.0, 0.008, 0.0),
-		Vector4(0.188, 0.160, 0.022, 0.0),
-		Vector4(0.212, 0.184, 0.045, 0.0),
-		Vector4(0.208, 0.180, 0.080, 0.0),
-		Vector4(0.190, 0.162, 0.098, 0.0),
-		Vector4(0.0, 0.0, 0.112, 0.0),
-	], 18), p["belt"], Vector3.ZERO, 0.85)
-	_cbox(torso, Vector3(0.062, 0.052, 0.030), Vector3(0.0, 0.052, -0.188), p["metal"], 0.012, 0.5, 0.45)
-	_cbox(torso, Vector3(0.085, 0.10, 0.070), Vector3(0.210, 0.0, -0.075), p["pack_dark"], 0.03)
-	# 拉链
-	_cbox(torso, Vector3(0.026, 0.36, 0.020), Vector3(0.0, 0.30, -0.186), p["shirt_dark"], 0.006)
-	# 立领（贴脖子的窄领，里面露出脖子）
-	_smooth(torso, ModelKit.loft([
-		Vector4(0.088, 0.086, 0.520, 0.004),
-		Vector4(0.101, 0.097, 0.534, 0.004),
-		Vector4(0.097, 0.093, 0.552, 0.005),
-		Vector4(0.083, 0.080, 0.568, 0.005),
-	], 18), p["shirt_light"], Vector3.ZERO, 0.9)
+	], 18), p["skin"], Vector3.ZERO, 0.85)
 
-	# ———————— 脖子（露出衣领的一小段，平滑放样）————————
+	# ———————— 脖子（平滑放样）————————
 	_smooth(torso, ModelKit.loft([
 		Vector4(0.0, 0.0, 0.560, 0.0),
 		Vector4(0.056, 0.056, 0.580, 0.0),
@@ -891,40 +904,40 @@ func _build_player(p: Dictionary) -> void:
 		iris_mi.position = Vector3(0.0508 * sx, 0.1935, -0.0918)
 		head.add_child(iris_mi)
 		_smooth(head, ModelKit.ellipsoid(0.0020, 0.0020, 0.0020, Vector3.ZERO, 4, 8), p["eye_white"], Vector3(0.0508 * sx - 0.0038, 0.1972, -0.0985), 0.92)
-	# ———————— 左臂（肩球 + 圆头袖管 + 肘球 + 卷袖口 + 前臂 + 手 + 拇指）————————
+	# ———————— 左臂（v0.72 裸臂素体：肩球 + 上臂 + 肘球 + 前臂肌腹 + 腕 + 手 + 拇指，全肤色）————————
 	arm_l = _node(torso, Vector3(-0.254, 0.446, 0.0))
-	_smooth(arm_l, ModelKit.ellipsoid(0.082, 0.074, 0.088, Vector3(0.0, -0.002, 0.0)), p["shirt"])
-	_smooth(arm_l, ModelKit.bone(0.082, 0.072, 0.27, 12), p["sleeve"])
+	_smooth(arm_l, ModelKit.ellipsoid(0.064, 0.060, 0.070, Vector3(-0.002, -0.010, 0.0)), p["skin"], Vector3.ZERO, 0.88)
+	_smooth(arm_l, ModelKit.bone(0.078, 0.064, 0.27, 12), p["skin"])
 	fore_l = _node(arm_l, Vector3(0.0, -0.27, 0.0))
-	_smooth(fore_l, ModelKit.ellipsoid(0.072, 0.068, 0.076, Vector3.ZERO), p["sleeve"])
+	_smooth(fore_l, ModelKit.ellipsoid(0.064, 0.062, 0.068, Vector3.ZERO), p["skin"])
 	_smooth(fore_l, ModelKit.loft([
 		Vector4(0.0, 0.0, 0.060, 0.0),
-		Vector4(0.068, 0.068, 0.046, 0.0),
-		Vector4(0.082, 0.082, 0.018, 0.0),
-		Vector4(0.082, 0.082, -0.012, 0.0),
-		Vector4(0.066, 0.066, -0.038, 0.0),
-		Vector4(0.0, 0.0, -0.050, 0.0),
-	], 12), p["sleeve_light"])
-	_smooth(fore_l, ModelKit.bone(0.052, 0.042, 0.22, 12), p["skin"])
+		Vector4(0.058, 0.058, 0.046, 0.0),
+		Vector4(0.068, 0.068, 0.010, 0.0),
+		Vector4(0.064, 0.064, -0.030, 0.0),
+		Vector4(0.050, 0.050, -0.066, 0.0),
+		Vector4(0.0, 0.0, -0.078, 0.0),
+	], 12), p["skin"])
+	_smooth(fore_l, ModelKit.bone(0.050, 0.040, 0.22, 12), p["skin"])
 	_skin_col = p["skin"]
 	_left_palm_meshes.append(_smooth(fore_l, ModelKit.ellipsoid(0.042, 0.055, 0.050, Vector3(0.0, -0.262, -0.008), 6, 12), p["skin"]))
 	_left_palm_meshes.append(_smooth(fore_l, ModelKit.ellipsoid(0.020, 0.032, 0.024, Vector3(0.042, -0.245, -0.030), 5, 8), p["skin"]))
 
 	# ———————— 右臂 + 手 + 柴刀 ————————
 	arm_r = _node(torso, Vector3(0.254, 0.446, 0.0))
-	_smooth(arm_r, ModelKit.ellipsoid(0.082, 0.074, 0.088, Vector3(0.0, -0.002, 0.0)), p["shirt"])
-	_smooth(arm_r, ModelKit.bone(0.082, 0.072, 0.27, 12), p["sleeve"])
+	_smooth(arm_r, ModelKit.ellipsoid(0.064, 0.060, 0.070, Vector3(0.002, -0.010, 0.0)), p["skin"], Vector3.ZERO, 0.88)
+	_smooth(arm_r, ModelKit.bone(0.078, 0.064, 0.27, 12), p["skin"])
 	fore_r = _node(arm_r, Vector3(0.0, -0.27, 0.0))
-	_smooth(fore_r, ModelKit.ellipsoid(0.072, 0.068, 0.076, Vector3.ZERO), p["sleeve"])
+	_smooth(fore_r, ModelKit.ellipsoid(0.064, 0.062, 0.068, Vector3.ZERO), p["skin"])
 	_smooth(fore_r, ModelKit.loft([
 		Vector4(0.0, 0.0, 0.060, 0.0),
-		Vector4(0.068, 0.068, 0.046, 0.0),
-		Vector4(0.082, 0.082, 0.018, 0.0),
-		Vector4(0.082, 0.082, -0.012, 0.0),
-		Vector4(0.066, 0.066, -0.038, 0.0),
-		Vector4(0.0, 0.0, -0.050, 0.0),
-	], 12), p["sleeve_light"])
-	_smooth(fore_r, ModelKit.bone(0.052, 0.042, 0.22, 12), p["skin"])
+		Vector4(0.058, 0.058, 0.046, 0.0),
+		Vector4(0.068, 0.068, 0.010, 0.0),
+		Vector4(0.064, 0.064, -0.030, 0.0),
+		Vector4(0.050, 0.050, -0.066, 0.0),
+		Vector4(0.0, 0.0, -0.078, 0.0),
+	], 12), p["skin"])
+	_smooth(fore_r, ModelKit.bone(0.050, 0.040, 0.22, 12), p["skin"])
 	var hand_r := _node(fore_r, Vector3(0.0, -0.262, 0.0))
 	# v0.17 拿刀修正：刀柄原点就在拳头正中（原来在拳下 5cm，拳头握在柄中段、刀刃前还露一截光柄，像刀插在棍子上）；
 	# 刀身和手/前臂平行（GRIP_HOLD = 零旋转）：拳头握在护手/柄根处，刀身顺着前臂往下垂，随手臂抬起/摆动
@@ -992,66 +1005,50 @@ func _build_player(p: Dictionary) -> void:
 	_held_pistol_mag.visible = false
 	_update_weapon_vis()
 
-	# ———————— 腿（圆头大腿 + 膝球 + 小腿 + 放样靴子 + 靴口 + 鞋底）————————
+	# ———————— 腿（v0.72 裸腿素体：肤色大腿 + 膝球 + 白短裤裤腿 + 光小腿 + 赤脚）————————
 	for side in [-1, 1]:
 		var leg := _node(root_visual, Vector3(0.113 * side, 0.90, 0.0))
 		leg.rotation.y = -0.10 * side  # 玩家脚尖微微外八（左腿 side=-1 → +0.10）
-		_smooth(leg, ModelKit.bone(0.126, 0.108, 0.40, 14), p["pants"])
-		_smooth(leg, ModelKit.ellipsoid(0.110, 0.108, 0.114, Vector3(0.0, -0.40, 0.0), 6, 12), p["pants"])
+		# 大腿（肤色，略收细，给后续裤装/护腿留余量）
+		_smooth(leg, ModelKit.bone(0.118, 0.100, 0.40, 14), p["skin"])
+		_smooth(leg, ModelKit.ellipsoid(0.090, 0.092, 0.094, Vector3(0.0, -0.40, 0.0), 6, 12), p["skin"])
+		# 白短裤裤腿（包住大腿上段约 18cm，裤脚外翻一圈）
+		_smooth(leg, ModelKit.loft([
+			Vector4(0.0, 0.0, 0.050, 0.0),
+			Vector4(0.126, 0.128, 0.020, 0.0),
+			Vector4(0.132, 0.132, -0.060, 0.0),
+			Vector4(0.130, 0.130, -0.140, 0.0),
+			Vector4(0.136, 0.136, -0.166, 0.0),
+			Vector4(0.132, 0.132, -0.176, 0.0),
+			Vector4(0.0, 0.0, -0.182, 0.0),
+		], 16), p["shorts"])
 		var shin := _node(leg, Vector3(0.0, -0.40, 0.0))
-		# 加厚裤管：小腿段放样（不再是一根细骨段），裤脚在靴口上方鼓出一圈、垂盖靴口
+		# 光小腿（膝下 → 小腿肚后凸 → 脚踝收细）
 		_smooth(shin, ModelKit.loft([
-			Vector4(0.0, 0.0, -0.150, 0.0),
-			Vector4(0.094, 0.096, -0.148, 0.0),
-			Vector4(0.104, 0.105, -0.116, -0.002),
-			Vector4(0.107, 0.107, -0.072, 0.0),
-			Vector4(0.104, 0.104, -0.025, 0.0),
-			Vector4(0.100, 0.100, 0.012, 0.0),
-			Vector4(0.0, 0.0, 0.028, 0.0),
-		], 14), p["pants"])
-		# 靴筒（小腿段，留在 shin 上；脚掌拆到可转动的踝关节）
-		_smooth(shin, ModelKit.loft([
-			Vector4(0.0, 0.0, -0.150, 0.0),
-			Vector4(0.070, 0.076, -0.172, 0.0),
-			Vector4(0.082, 0.088, -0.225, 0.0),
-			Vector4(0.080, 0.088, -0.285, -0.004),
-			Vector4(0.080, 0.100, -0.345, -0.018),
-			Vector4(0.082, 0.122, -0.400, -0.038),
-			Vector4(0.084, 0.132, -0.440, -0.048),
-			Vector4(0.070, 0.110, -0.462, -0.048),
-			Vector4(0.0, 0.0, -0.474, -0.046),
-		], 14), p["boots"])
-		# 靴口卷边
-		_smooth(shin, ModelKit.loft([
-			Vector4(0.0, 0.0, -0.168, 0.0),
-			Vector4(0.078, 0.084, -0.180, 0.0),
-			Vector4(0.094, 0.100, -0.196, 0.0),
-			Vector4(0.094, 0.100, -0.214, 0.0),
-			Vector4(0.080, 0.086, -0.230, 0.0),
-			Vector4(0.0, 0.0, -0.242, 0.0),
-		], 14), p["boots_light"])
+			Vector4(0.0, 0.0, 0.020, 0.0),
+			Vector4(0.086, 0.090, 0.000, 0.0),
+			Vector4(0.094, 0.098, -0.050, 0.004),
+			Vector4(0.092, 0.100, -0.100, 0.010),
+			Vector4(0.084, 0.092, -0.170, 0.006),
+			Vector4(0.070, 0.076, -0.260, 0.0),
+			Vector4(0.056, 0.060, -0.350, -0.006),
+			Vector4(0.050, 0.054, -0.404, -0.012),
+			Vector4(0.0, 0.0, -0.424, -0.014),
+		], 14), p["skin"])
 		# 踝关节球（脚掌转动时补缝）
-		_smooth(shin, ModelKit.ellipsoid(0.084, 0.072, 0.106, Vector3(0.0, -0.408, -0.034), 6, 12), p["boots"])
+		_smooth(shin, ModelKit.ellipsoid(0.060, 0.064, 0.082, Vector3(0.0, -0.402, -0.020), 6, 12), p["skin"])
 		var foot := _node(shin, Vector3(0.0, -0.405, 0.0))
-		# 脚掌（脚背 → 鞋头）
+		# 赤脚（脚背 → 脚趾列；底面 ≈ -0.102 与旧靴底齐平，落地高度不变）
 		_smooth(foot, ModelKit.loft([
-			Vector4(0.0, 0.0, 0.052, -0.036),
-			Vector4(0.074, 0.102, 0.036, -0.036),
-			Vector4(0.082, 0.126, 0.000, -0.040),
-			Vector4(0.084, 0.148, -0.040, -0.055),
-			Vector4(0.078, 0.150, -0.066, -0.057),
-			Vector4(0.058, 0.128, -0.082, -0.055),
-			Vector4(0.0, 0.0, -0.088, -0.053),
-		], 14), p["boots"])
-		# 鞋底
-		_smooth(foot, ModelKit.loft([
-			Vector4(0.0, 0.0, -0.047, -0.058),
-			Vector4(0.068, 0.138, -0.057, -0.058),
-			Vector4(0.088, 0.154, -0.068, -0.058),
-			Vector4(0.088, 0.154, -0.086, -0.058),
-			Vector4(0.080, 0.144, -0.095, -0.057),
-			Vector4(0.0, 0.0, -0.102, -0.056),
-		], 14), p["sole"])
+			Vector4(0.0, 0.0, 0.050, -0.018),
+			Vector4(0.062, 0.088, 0.040, -0.020),
+			Vector4(0.072, 0.116, 0.008, -0.028),
+			Vector4(0.078, 0.140, -0.030, -0.048),
+			Vector4(0.082, 0.150, -0.060, -0.056),
+			Vector4(0.083, 0.150, -0.084, -0.055),
+			Vector4(0.074, 0.134, -0.096, -0.053),
+			Vector4(0.0, 0.0, -0.102, -0.052),
+		], 16), p["skin"])
 		if side < 0:
 			leg_l = leg
 			shin_l = shin
@@ -1106,14 +1103,15 @@ func _build_player(p: Dictionary) -> void:
 	skin_rig.name = "SkinRig"
 	add_child(skin_rig)
 	skin_rig.bind_humanoid(self)
-	# 默认穿上「内衬短袖 + 多袋工装背心」蒙皮套装（穿背心即脱掉原夹克，内衬盖住夹克躯干/袖子/领口）。
-	# 资源缺失或非蒙皮件时 attach_garment 只 push_warning 并返回 null，不影响角色本体。
-	var vest_inst := skin_rig.attach_garment("res://assets/models/utility_vest_v035.glb")
-	# v0.45 收肩：把内衬短袖肩部两个"泡泡球"压扁收窄（只改静止顶点位置，蒙皮权重不动）
-	_slim_garment_sleeves(vest_inst)
-	# v0.43 背心 + 内衬短袖也套上材质分层（布料/皮革/金属各自的程序化纹理）
-	_apply_wear_to_garment(vest_inst)
-	# v0.42 主角精细化细节件（左手四指 / 鞋带鞋底齿踝带 / 裤膝补丁与工装袋 / 背包织带扣）
+	# v0.72 素体默认不穿蒙皮装备（裸上身 + 白短裤），蒙皮装备接口保留：后续装备系统直接
+	# skin_rig.attach_garment("res://...glb") 挂上来即可（调试时可用 --vest 临时穿回工装背心）。
+	if "--vest" in OS.get_cmdline_user_args():
+		var vest_inst := skin_rig.attach_garment("res://assets/models/utility_vest_v035.glb")
+		# v0.45 收肩：把内衬短袖肩部两个"泡泡球"压扁收窄（只改静止顶点位置，蒙皮权重不动）
+		_slim_garment_sleeves(vest_inst)
+		# v0.43 背心 + 内衬短袖也套上材质分层（布料/皮革/金属各自的程序化纹理）
+		_apply_wear_to_garment(vest_inst)
+	# v0.42 主角精细化细节件（左手四指 / 锁骨 / 胸腹肌理）
 	_build_player_details(p)
 
 
@@ -1131,47 +1129,13 @@ func _build_player_details(p: Dictionary) -> void:
 		var p2 := Vector3(0.026, -0.306 - 0.070 * ln_k, bz - 0.002)
 		_lp_finger(p0, p1, rad, rad * 0.93, p["skin"])
 		_lp_finger(p1, p2, rad * 0.93, rad * 0.80, p["skin"])
-	# ② 靴子：鞋带交叉条 + 鞋底齿 + 踝部皮带扣 + 后跟提环（左右各一套）
+	# ② v0.72 素体解剖提示（无衣无靴）：肚脐小凹点 + 锁骨两条（胸廓起伏靠躯干放样，不贴鼓包）
+	_smooth(torso, ModelKit.ellipsoid(0.0075, 0.0095, 0.006, Vector3.ZERO, 4, 8), p["skin_dark"], Vector3(0.0, 0.138, -0.162))
+	# ③ 锁骨两条（胸锁乳突肌筋线）
 	for side in [-1, 1]:
-		var shin: Node3D = shin_l if side < 0 else shin_r
-		var foot: Node3D = foot_l if side < 0 else foot_r
-		var leg: Node3D = leg_l if side < 0 else leg_r
-		if shin == null or foot == null or leg == null:
-			continue
-		# 鞋带（靴筒前脸三道交叉）
-		for li in 3:
-			var ly: float = -0.196 - 0.019 * li
-			_cbox(shin, Vector3(0.058, 0.0075, 0.0085), Vector3(-0.012, ly, -0.0905), p["wrap"], 0.003, 0.0, 0.9, Vector3(0.0, 0.0, 0.42))
-			_cbox(shin, Vector3(0.058, 0.0075, 0.0085), Vector3(0.012, ly, -0.0905), p["wrap"], 0.003, 0.0, 0.9, Vector3(0.0, 0.0, -0.42))
-		# 靴筒踝带 + 外侧小扣
-		_smooth(shin, ModelKit.loft([
-			Vector4(0.0, 0.0, -0.238, -0.006),
-			Vector4(0.085, 0.093, -0.246, -0.006),
-			Vector4(0.089, 0.097, -0.256, -0.006),
-			Vector4(0.089, 0.097, -0.270, -0.006),
-			Vector4(0.084, 0.092, -0.278, -0.006),
-			Vector4(0.0, 0.0, -0.288, -0.006),
-		], 14), p["belt"])
-		_cbox(shin, Vector3(0.014, 0.036, 0.030), Vector3(0.090 * side, -0.263, -0.006), p["metal"], 0.004, 0.5, 0.45)
-		# 后跟提环
-		_cbox(shin, Vector3(0.030, 0.038, 0.012), Vector3(0.0, -0.203, 0.090), p["boots_light"], 0.004)
-		# 鞋底齿（前掌 3 条 + 中掌 1 条 + 后跟 1 条）
-		var lugs := [[-0.170, 0.100], [-0.128, 0.126], [-0.080, 0.132], [-0.024, 0.128], [0.036, 0.104]]
-		for lg in lugs:
-			_cbox(foot, Vector3(float(lg[1]), 0.011, 0.030), Vector3(0.0, -0.100, float(lg[0])), p["sole"], 0.003)
-		# ③ 裤子：膝盖耐磨补丁 + 大腿外侧工装袋（带袋盖）
-		_smooth(leg, ModelKit.ellipsoid(0.078, 0.066, 0.0130, Vector3.ZERO, 6, 12), p["pants_dark"], Vector3(0.0, -0.398, -0.104))
-		_cbox(leg, Vector3(0.024, 0.112, 0.086), Vector3(0.112 * side, -0.215, -0.012), p["pants_dark"], 0.010)
-		_cbox(leg, Vector3(0.028, 0.030, 0.094), Vector3(0.113 * side, -0.166, -0.012), p["pants"], 0.008)
-	# ④ 腰带绊（一圈四个方向）
-	for lx in [-0.090, 0.090]:
-		var lz: float = -0.168 if lx != 0.0 else 0.0
-		_cbox(torso, Vector3(0.022, 0.064, 0.014), Vector3(lx, 0.042, -0.170), p["pants_dark"], 0.004)
-		_cbox(torso, Vector3(0.022, 0.064, 0.014), Vector3(lx, 0.042, 0.172), p["pants_dark"], 0.004)
-	_cbox(torso, Vector3(0.014, 0.064, 0.022), Vector3(-0.212, 0.042, 0.0), p["pants_dark"], 0.004)
-	_cbox(torso, Vector3(0.014, 0.064, 0.022), Vector3(0.212, 0.042, 0.0), p["pants_dark"], 0.004)
+		_smooth(torso, ModelKit.bone(0.012, 0.009, 0.105, 8), p["skin_shade"], Vector3(0.052 * side, 0.582, -0.030), 0.86, 0.0, Vector3(0.42, 0.0, 0.30 * side))
 	if not hide_backpack:
-		# ⑤ 背包：侧面袋盖、后背横向皮带 + 金属扣、顶盖扣带、水壶盖环
+		# ④ 背包：侧面袋盖、后背横向皮带 + 金属扣、顶盖扣带、水壶盖环（素体默认不背，留着给后续装备/背包系统）
 		for side in [-1, 1]:
 			_cbox(torso, Vector3(0.060, 0.034, 0.128), Vector3(0.186 * side, 0.292, 0.19), p["pack"], 0.014)
 			_cbox(torso, Vector3(0.030, 0.030, 0.040), Vector3(0.186 * side, 0.262, 0.112), p["metal"], 0.006, 0.5, 0.5)
@@ -1184,9 +1148,6 @@ func _build_player_details(p: Dictionary) -> void:
 		# 水壶盖 + 绑扎带
 		_cbox(torso, Vector3(0.040, 0.086, 0.040), Vector3(0.240, 0.130, 0.205), p["pack_dark"], 0.012)
 		_cbox(torso, Vector3(0.050, 0.014, 0.050), Vector3(0.240, 0.210, 0.205), p["wrap"], 0.005)
-	# ⑥ 下颚/颏下：锁骨两条（衣领上方露出一点胸锁乳突肌筋线）
-	for side in [-1, 1]:
-		_smooth(torso, ModelKit.bone(0.012, 0.009, 0.105, 8), p["skin_shade"], Vector3(0.052 * side, 0.582, -0.030), 0.86, 0.0, Vector3(0.42, 0.0, 0.30 * side))
 
 
 ## 左手手指骨段（挂到 fore_l，并登记进 _left_palm_meshes 以便拿双持枪时自动隐藏）
@@ -1477,9 +1438,11 @@ func _update_hair(delta: float) -> void:
 
 func _palette(k: String) -> Dictionary:
 	if k == "player":
-		return {
+		var d := {
 			"skin": Color(0.87, 0.70, 0.54), "skin_dark": Color(0.68, 0.52, 0.38), "skin_shade": Color(0.79, 0.61, 0.46), "skin_mid": Color(0.83, 0.66, 0.50),
 			"hair": Color(0.20, 0.15, 0.115),
+			# v0.72 素体只穿一条白短裤（短裤 + 腰头松紧带）
+			"shorts": Color(0.84, 0.84, 0.82), "shorts_band": Color(0.90, 0.90, 0.88),
 			"shirt": Color(0.32, 0.40, 0.25), "shirt_light": Color(0.42, 0.49, 0.32), "shirt_dark": Color(0.22, 0.28, 0.18),
 			"sleeve": Color(0.31, 0.385, 0.245), "sleeve_light": Color(0.40, 0.47, 0.31),
 			"belt": Color(0.20, 0.15, 0.10), "pants": Color(0.30, 0.35, 0.44), "pants_dark": Color(0.21, 0.25, 0.33),
@@ -1491,6 +1454,10 @@ func _palette(k: String) -> Dictionary:
 			"brow": Color(0.24, 0.17, 0.12), "lip": Color(0.80, 0.60, 0.49), "lip_light": Color(0.83, 0.64, 0.52),
 			"mouth": Color(0.25, 0.135, 0.115), "blood": Color(0.30, 0.06, 0.05),
 		}
+		var tone: Dictionary = SKIN_TONES.get(skin_tone, SKIN_TONES["yellow"])
+		for kn in tone:
+			d[kn] = tone[kn]
+		return d
 	if k == "brute":
 		return {
 			"skin": Color(0.30, 0.37, 0.27), "hair": Color(0.105, 0.098, 0.085),
