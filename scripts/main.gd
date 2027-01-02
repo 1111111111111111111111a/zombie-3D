@@ -9087,12 +9087,15 @@ func _run_noisedemo(delta: float) -> void:
 # ———————————————— v0.88 迷雾系统（全局覆盖，无移动雾带；野外有雾、家园无雾；开局家园也有雾，点燃第一座篝火后驱散） ————————————————
 const FOG_OUTER_R := 30.0          # 离家园中心超过 30m 进入「浓雾」
 const FOG_FIRE_NEAR := 3.4         # 离已点燃篝火 3.4m 内算「火边」
+const FOG_CLEAR_R := 7.0           # v0.88.3 篝火照亮的无雾圆圈半径（圈外是雾）
+var _lit_fire_positions: Array = []   # 当前已点燃篝火的世界 xz（传给雾场着色器挖出无雾圆圈）
 const FOG_RESIST_CAP := 0.8
 
 
 func _campfire_scan(pos: Vector3) -> Dictionary:
 	var lit_any := false
 	var best := 1e9
+	var lit_pos: Array = []
 	if build_sys != null:
 		for k in build_sys.pieces.keys():
 			var p = build_sys.pieces[k]
@@ -9100,10 +9103,11 @@ func _campfire_scan(pos: Vector3) -> Dictionary:
 				continue
 			if bool(p.get("campfire_lit")):
 				lit_any = true
+				lit_pos.append(Vector2(p.global_position.x, p.global_position.z))
 				var d: float = Vector2(p.global_position.x - pos.x, p.global_position.z - pos.z).length()
 				if d < best:
 					best = d
-	return {"lit": lit_any, "nearest_fire": best}
+	return {"lit": lit_any, "nearest_fire": best, "lit_pos": lit_pos}
 
 
 func _tick_fog(delta: float) -> void:
@@ -9112,28 +9116,31 @@ func _tick_fog(delta: float) -> void:
 	_fog_hint_cd = maxf(_fog_hint_cd - delta, 0.0)
 	var scan := _campfire_scan(player.global_position)
 	fog_campfire_lit = bool(scan["lit"])
+	_lit_fire_positions = scan["lit_pos"]
 	var pd := Vector2(player.global_position.x, player.global_position.z)
 	var dist_camp := pd.distance_to(WorldMap3D.CAMP_C)
-	var in_home := dist_camp <= WorldMap3D.CAMP_R
 	var prev := fog_level_now
-	if in_home and fog_campfire_lit:
+	# v0.88.3 篝火照亮圆圈：离最近一座已点燃篝火 ≤7m 的圈内无雾；圈外全是雾（家园里圈外也有雾）
+	var in_fire_circle: bool = fog_campfire_lit and float(scan["nearest_fire"]) <= FOG_CLEAR_R
+	if in_fire_circle:
 		fog_level_now = 0
-	elif in_home:
-		fog_level_now = 2          # 开局家园也被雾线罩着，点燃第一座篝火才散
 	elif dist_camp <= FOG_OUTER_R:
-		fog_level_now = 2          # 野外雾线
+		fog_level_now = 2          # 圈外雾线
 	else:
-		fog_level_now = 3          # 远处浓雾
+		fog_level_now = 3          # 离营地 >30m 的圈外浓雾
 	fog_near_fire = fog_campfire_lit and float(scan["nearest_fire"]) <= FOG_FIRE_NEAR
 	hud.fog_level_v = fog_level_now
 	if delta > 0.0 and prev != fog_level_now and _fog_hint_cd <= 0.0 and not fogdemo_mode:
 		_fog_hint_cd = 6.0
 		if prev == 0 and fog_level_now >= 2:
-			hud.show_toast("出了家园就是雾线 — 会慢慢攒迷雾症（回篝火边能退）")
+			if dist_camp <= WorldMap3D.CAMP_R:
+				hud.show_toast("出了篝火照亮的圈 — 家园里圈外也是雾（回火边能退）")
+			else:
+				hud.show_toast("出了火光的范围就是雾线 — 会慢慢攒迷雾症（回篝火边能退）")
 		elif prev == 2 and fog_level_now == 3:
 			hud.show_toast("前面是浓雾 — 雾症涨得更快，远处看不太清")
 		elif prev >= 2 and fog_level_now == 0:
-			hud.show_toast("进了已驱雾的家园 — 雾症在退")
+			hud.show_toast("进了篝火照亮的无雾圈 — 雾症在退")
 	# —— 雾症结算（照 2D 版《废土孤影》口径：雾线 1.1/s、浓雾 2.2/s；火边 -9/s；已驱雾家园/薄雾 -1.4/s）——
 	if not player.dead:
 		var resist: float = clampf(player.get_attr("fog_resist"), 0.0, FOG_RESIST_CAP)
@@ -9180,7 +9187,7 @@ func _apply_fog_env(delta: float) -> void:
 	if fog_fx != null:
 		fog_fx.mapoverview_active = mapoverview_mode
 		var ffocus: Vector3 = player.global_position if player != null else _cam_pos
-		fog_fx.set_state(fog_level_now, fog_campfire_lit, ffocus, delta, not mapoverview_mode)
+		fog_fx.set_state(fog_level_now, _lit_fire_positions, ffocus, delta, not mapoverview_mode)
 	if mapoverview_mode:
 		return
 	# v0.88.2 雾的可见部分交给世界空间雾场平面（一片片有边缘的雾团，见 fog_field.gdshader）；
@@ -9276,7 +9283,7 @@ func _run_fog_test() -> void:
 	player.global_position = Vector3(-3.0, 0.0, 1.8)
 	_tick_fog(0.0)
 	check.call("home_fog_initial", fog_level_now == 2 and not fog_campfire_lit)
-	check.call("fog_visual_visible", fog_fx != null and fog_fx.home_fog_enabled() and fog_fx.sheet_alpha() > 0.5)
+	check.call("fog_visual_visible", fog_fx != null and fog_fx.fire_circle_count() == 0 and fog_fx.sheet_alpha() > 0.45)
 	player.fog_sick = 0.0
 	_tick_fog(1.0)
 	check.call("home_fog_rate", absf(player.fog_sick - 1.1) < 0.08)
@@ -9306,8 +9313,8 @@ func _run_fog_test() -> void:
 	hud._touch_down(1, hud._station_btn_c())
 	hud._touch_up(1)
 	_tick_fog(0.0)
-	check.call("hud_light_fire_clears_home", bool(fp.campfire_lit) and fog_campfire_lit and fog_level_now == 0 and hud.fire_prompt == "")
-	check.call("fog_visual_clears_home", fog_fx != null and not fog_fx.home_fog_enabled() and fog_fx.screen_density() < 0.01)
+	check.call("hud_light_fire_clears_circle", bool(fp.campfire_lit) and fog_campfire_lit and fog_level_now == 0 and hud.fire_prompt == "")
+	check.call("fog_visual_fire_circle", fog_fx != null and fog_fx.fire_circle_count() == 1 and fog_fx.screen_density() < 0.01)
 	fog_hint_stage = 0
 
 	# 5) 已驱雾家园里雾症缓慢退（-1.4/s）
@@ -9326,7 +9333,7 @@ func _run_fog_test() -> void:
 	player.global_position = Vector3(30.0, 0.0, 4.0)
 	_tick_fog(0.0)
 	check.call("far_is_dense_fog", fog_level_now == 3)
-	check.call("fog_visual_denser_in_deep", fog_fx != null and fog_fx.densify() > 0.5 and fog_fx.sheet_alpha() > 0.7)
+	check.call("fog_visual_denser_in_deep", fog_fx != null and fog_fx.densify() > 0.5 and fog_fx.sheet_alpha() > 0.6)
 	player.fog_sick = 0.0
 	_tick_fog(1.0)
 	check.call("dense_rate", absf(player.fog_sick - 2.2) < 0.1)
@@ -9339,7 +9346,10 @@ func _run_fog_test() -> void:
 	check.call("fog_resist_attr", absf(player.fog_sick - 1.1) < 0.08)
 	player.attr_flat.erase("fog_resist")
 
-	# 8) 火边：快速退（-9/s）+ 健康缓回
+	# 8) 篝火照亮圆圈的边界（圈内无雾、圈外有雾）+ 火边快速退（-9/s）
+	player.global_position = Vector3(3.0, 0.0, 1.0)   # 距篝火 (-5,1) 约 8m：在 7m 圆圈外
+	_tick_fog(0.0)
+	check.call("outside_fire_circle_has_fog", fog_level_now == 2 and not fog_near_fire)
 	player.global_position = Vector3(-4.0, 0.0, 1.0)
 	_tick_fog(0.0)
 	check.call("near_fire_flag", fog_near_fire and fog_level_now == 0)
@@ -9418,7 +9428,8 @@ func _setup_fogdemo() -> void:
 	_fogd_step = 0
 	_fogd_done = false
 	_cam_pos = player.global_position + CAM_OFFSET
-	_apply_fog_env(0.0)
+	_lit_fire_positions = []
+	_tick_fog(0.0)
 	if hud != null:
 		hud.touch_ui = true
 		hud.visible = true
@@ -9467,7 +9478,7 @@ func _run_fogdemo(delta: float) -> void:
 				_fogd_t = 0.0
 				_fogd_step = 4
 				if hud != null:
-					hud.show_toast("④ 篝火点燃：家园里的雾散了（雾症开始退）")
+					hud.show_toast("④ 篝火点燃：火光照出一圈没有雾（圈外还是白雾）")
 				player.demo_run = true
 				player.demo_move = Vector3(1.0, 0.0, 0.0)
 		4:
@@ -9479,7 +9490,7 @@ func _run_fogdemo(delta: float) -> void:
 				_fogd_step = 5
 				player.fog_sick = 71.5
 				if hud != null:
-					hud.show_toast("⑤ 出了家园就是雾线：雾症开始涨，重度会掉健康/掉血")
+					hud.show_toast("⑤ 出了火光的圆圈就是雾：雾症上涨，重度掉健康/掉血")
 		5:
 			if _fogd_t >= 2.2:
 				_fogd_t = 0.0
@@ -9496,7 +9507,7 @@ func _run_fogdemo(delta: float) -> void:
 				_fogd_t = 0.0
 				_fogd_step = 7
 				if hud != null:
-					hud.show_toast("⑦ 回到篝火边：雾症快速退（-9/秒）")
+					hud.show_toast("⑦ 回到火光圆圈内：雾消失，雾症快速退")
 		7:
 			if _fogd_t >= 5.0 and not _fogd_done:
 				_fogd_done = true

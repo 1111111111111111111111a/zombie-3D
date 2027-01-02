@@ -1,21 +1,20 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_test_disabled, depth_draw_never, blend_mix, shadows_disabled;
-// v0.88.2 世界空间迷雾层：整张地图铺一张水平雾场平面，世界坐标锚定 FBM 噪声形成「一片片有边缘的雾团」
-//   · 雾团边界是软边的（噪声阈值 + 细碎侵蚀），边界外是清楚的，走到边缘/钻进去才看到雾
-//   · 开局家园是一整团有边界的雾（campfire_lit=0 时营地圈内强制成雾）；点燃篝火后圈内清空（软边过渡）
-//   · densify=0 雾线（雾团稀疏、空隙多）/ 1 浓雾（雾团更密更厚）
-uniform float alpha_scale = 0.55;
-uniform float home_lit = 0.0;        // 0 未点篝火（家园有雾）/ 1 已点（家园圈内清空）
+// v0.88.3 世界空间迷雾层：整张地图铺水平雾场平面（3 层），世界坐标锚定 FBM 噪声成雾。
+//   · 雾在外圈到处都是（雾线较薄有缕状空隙、浓雾更厚），但不是整屏 2D 糊白；
+//   · 每座已点燃的篝火会「照出一个圆圈」：圈内清空无雾，圈外是雾（软边过渡）；
+//   · 未点篝火时没有清空圈，家园里也是一片雾。
+uniform float alpha_scale = 0.50;
 uniform float densify = 0.0;         // 0 雾线 / 1 浓雾
 uniform float layer = 0.0;           // 0/1/2 三层高度错开
 uniform float seed = 0.0;
 uniform float drift_speed = 0.022;
-uniform vec3 fog_color : source_color = vec3(0.78, 0.82, 0.88);
-uniform vec2 home_c = vec2(0.0, -6.0);
-uniform float home_r = 18.0;
-uniform vec2 bank_c = vec2(20.0, 1.5);   // 营地东侧外一道雾团（出营地就撞上它的边缘）
-uniform float bank_r = 11.5;
-uniform float bank_on = 1.0;
+uniform vec3 fog_color : source_color = vec3(0.54, 0.60, 0.68);
+// 已点燃篝火的位置（世界 xz），最多 8 座；篝火照亮圈内无雾、圈外有雾
+uniform vec2 fire_pos[8];
+uniform float fire_count = 0.0;
+uniform float fire_clear_r = 7.0;
+uniform float fire_soft = 2.0;
 
 varying vec2 wpos;
 
@@ -44,33 +43,27 @@ void vertex() {
 	wpos = wp.xz;
 }
 void fragment() {
-	// 世界坐标噪声（约 25m 的大雾团 + 细碎边）
 	vec2 p = wpos * 0.036 + vec2(seed * 5.3 + layer * 2.7, seed * 2.1 - layer * 1.9);
 	float t = TIME * drift_speed * (1.0 + layer * 0.45);
 	float n1 = fbm3(p + vec2(t, t * 0.30));
 	float n2 = fbm3(p * 2.5 - vec2(t * 1.25, -t * 0.42) + n1 * 0.95 + 9.0);
 	float f = n1 * 0.68 + n2 * 0.42;
-	// 雾线：只留下较浓的团块（大片清楚的空隙，团块边缘清楚可见）；浓雾：阈值降低，团块连成片
-	float th = mix(0.60, 0.46, densify);
+	// 雾线：大部分地方有雾、夹着缕状空隙；浓雾：几乎连成整片
+	float th = mix(0.34, 0.20, densify);
 	float bank = smoothstep(th, th + 0.11, f);
-	// 团块内部也有稀薄处（缕状）
 	float wisp = smoothstep(0.26, 0.72, n2 * 0.72 + n1 * 0.50);
 
-	// 家园中心距离
-	float dh = distance(wpos, home_c);
-	// 已点篝火：圈内清空（边缘往里 4m 渐变）
-	float clear_m = home_lit * (1.0 - smoothstep(home_r - 4.0, home_r + 2.0, dh));
-	// 未点篝火：家园是一整团有边界的雾（圈内强制成雾）
-	float force_m = (1.0 - home_lit) * (1.0 - smoothstep(home_r - 3.0, home_r + 2.0, dh));
-	float d = max(bank, force_m);
-	// 营地东侧外那道示范雾团（有清晰软边）
-	float db = distance(wpos, bank_c);
-	float bank_force = bank_on * (1.0 - smoothstep(bank_r - 5.5, bank_r, db));
-	d = max(d, bank_force);
-	// 已驱雾家园圈内压掉所有雾
-	d *= (1.0 - clear_m);
+	// 已点燃篝火照亮的圆圈：圈内清空（软边从半径向外 2m 淡入雾）
+	float clear = 0.0;
+	for (int i = 0; i < 8; i++) {
+		if (float(i) < fire_count) {
+			float dd = distance(wpos, fire_pos[i]);
+			clear = max(clear, 1.0 - smoothstep(fire_clear_r, fire_clear_r + fire_soft, dd));
+		}
+	}
 
+	float d = bank * (1.0 - clear);
 	float a = d * mix(0.50, 1.0, wisp) * alpha_scale;
 	ALBEDO = fog_color;
-	ALPHA = clamp(a, 0.0, 0.88);
+	ALPHA = clamp(a, 0.0, 0.86);
 }

@@ -1,28 +1,25 @@
 class_name FogFx3D
 extends Node3D
-## v0.88.2 迷雾可见化（有边缘的雾团，对标《僵尸毁灭工程》那种看得出来边界的雾）：
-##   · 不再用整屏 2D 雾罩（进区域就满屏白雾是错的）
-##   · 改为 3 层世界空间贴地雾场平面（y=0.7/1.6/2.6，depth_test_disabled 压在场景之上），
-##     由 shaders/fog_field.gdshader 按世界坐标噪声生成一片片有软边的雾团：
-##       雾线——雾团稀疏、空隙多，靠近雾团边缘才看得到白雾，走进去才置身雾中；
-##       浓雾——雾团更密更厚；
-##       开局家园是一整团有边界的雾（campfire_lit=0），点燃篝火后家园圈内清空（软边过渡）。
-##   · 夜色环境深度雾只保留基础薄雾，不再整屏发白。
+## v0.88.3 迷雾可见化（雾团 + 篝火照亮圆圈）：
+##   · 3 层世界空间贴地雾场平面（y=0.7/1.6/2.6，depth_test_disabled 压在场景之上、HUD 之下），
+##     世界坐标噪声生成冷灰蓝的雾（不是整屏 2D 白罩，雾色已压灰不过白）；
+##   · 篝火照亮的圆圈：每座已点燃篝火把半径 7m 内清空（软边 2m），圈内无雾、圈外是雾；
+##     多座篝火各自照一圈；一座都没点时家园里也是一片雾；拆掉篝火后圈内重新起雾。
+##   · 雾线（2 档）雾较薄、浓雾（3 档）更厚。
 
 const LAYER_Y := [0.70, 1.60, 2.60]
-const LAYER_W := [0.72, 0.62, 0.52]
-const ALPHA_FOGLINE := 0.58
-const ALPHA_DENSE := 0.74
-const HOME_C := Vector2(0.0, -6.0)
-const HOME_R := 18.0
-const DEMO_BANK_C := Vector2(20.0, 1.5)
-const DEMO_BANK_R := 11.5
+const LAYER_W := [0.68, 0.58, 0.48]
+const ALPHA_FOGLINE := 0.50
+const ALPHA_DENSE := 0.66
+const FIRE_CLEAR_R := 7.0
+const FIRE_SOFT := 2.0
+const MAX_FIRES := 8
 
 var _planes: Array[MeshInstance3D] = []
 var _mats: Array[ShaderMaterial] = []
 var _cur_alpha := 0.0
 var _target_alpha := 0.0
-var _home_lit := 0.0
+var _fire_count := 0
 var _densify := 0.0
 var _active := false
 var mapoverview_active := false
@@ -54,12 +51,12 @@ func _build_planes() -> void:
 		mat.set_shader_parameter("layer", float(i))
 		mat.set_shader_parameter("seed", float(i) * 1.37 + 0.6)
 		mat.set_shader_parameter("drift_speed", 0.022 + 0.007 * float(i))
-		mat.set_shader_parameter("home_c", HOME_C)
-		mat.set_shader_parameter("home_r", HOME_R)
-		mat.set_shader_parameter("bank_c", DEMO_BANK_C)
-		mat.set_shader_parameter("bank_r", DEMO_BANK_R)
-		mat.set_shader_parameter("bank_on", 1.0)
 		mat.set_shader_parameter("alpha_scale", 0.0)
+		mat.set_shader_parameter("fire_clear_r", FIRE_CLEAR_R)
+		mat.set_shader_parameter("fire_soft", FIRE_SOFT)
+		mat.set_shader_parameter("fire_count", 0.0)
+		mat.set_shader_parameter("densify", 0.0)
+		mat.set_shader_parameter("fire_pos", PackedVector2Array())
 		mi.material_override = mat
 		mi.visible = false
 		add_child(mi)
@@ -67,12 +64,20 @@ func _build_planes() -> void:
 		_mats.append(mat)
 
 
-func set_state(level: int, home_lit: bool, focus: Vector3, delta: float, active: bool = true) -> void:
+func set_state(level: int, fire_positions_xz: Array, focus: Vector3, delta: float, active: bool = true) -> void:
 	_active = active
 	_focus = focus
-	_home_lit = 1.0 if home_lit else 0.0
 	_densify = 1.0 if (active and level >= 3) else 0.0
-	# 只要不是地图总览，雾场平面就开着（已点篝火时家园圈内会被 clear_m 压成 0，只留圈外的雾团）
+	_fire_count = mini(fire_positions_xz.size(), MAX_FIRES)
+	var arr := PackedVector2Array()
+	for i in MAX_FIRES:
+		if i < _fire_count:
+			arr.append(fire_positions_xz[i])
+		else:
+			arr.append(Vector2.ZERO)
+	for mat in _mats:
+		mat.set_shader_parameter("fire_pos", arr)
+		mat.set_shader_parameter("fire_count", float(_fire_count))
 	if not active:
 		_target_alpha = 0.0
 	else:
@@ -89,7 +94,6 @@ func _apply_visuals(delta: float) -> void:
 	var show_planes: bool = mapoverview_active == false and (_cur_alpha > 0.01)
 	for i in _planes.size():
 		var mat := _mats[i]
-		mat.set_shader_parameter("home_lit", _home_lit)
 		mat.set_shader_parameter("densify", _densify)
 		mat.set_shader_parameter("alpha_scale", _cur_alpha * float(LAYER_W[i]))
 		if _planes[i].visible != show_planes:
@@ -100,8 +104,13 @@ func sheet_alpha() -> float:
 	return _cur_alpha
 
 
+func fire_circle_count() -> int:
+	return _fire_count
+
+
 func home_fog_enabled() -> bool:
-	return _home_lit < 0.5
+	# 兼容旧测试名：没有篝火照亮圈时家园（和野外一样）到处都是雾
+	return _fire_count == 0
 
 
 func densify() -> float:
