@@ -1445,6 +1445,7 @@ func _res_label(kind: String, n: int) -> String:
 func _on_collected(kind: String, amount: int, pos: Vector3) -> void:
 	if player == null:
 		return
+	player.add_prof("gather", 10 + amount * 5)   # v0.83.5 三维：采集完成涨采集熟练度
 	var landed := [0]
 	for i in amount:
 		var cb := func() -> void:
@@ -1474,6 +1475,8 @@ func spawn_zombie(kind: String, pos: Vector3, force_chase: bool = false) -> Zomb
 
 func _on_zombie_died(z: Zombie3D) -> void:
 	kills += 1
+	if player != null:
+		player.add_prof("combat", 25)   # v0.83.5 三维：击杀涨战斗熟练度
 	if hud != null:
 		hud.set_kills(kills)
 	_shake = maxf(_shake, 0.5)
@@ -6960,6 +6963,7 @@ func _station_deliver(st, rec: Dictionary) -> void:
 		return
 	if st != null and st.has_method("flash_done"):
 		st.flash_done()   # 制作完成：台子头顶冒出半透明的勾
+	player.add_prof("craft", 12)   # v0.83.5 三维：工作台出货涨制作熟练度
 	var txt := ""
 	if String(rec.get("out_kind", "")) != "":
 		var n: int = maxi(1, int(rec.get("n", 1)))

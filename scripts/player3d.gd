@@ -12,6 +12,10 @@ const RUN_SPEED := 5.8
 const CROUCH_SPEED := 1.8        # 蹲走约为走路的一半，潜行更慢
 const CROUCH_SENSE_MUL := 0.60   # 蹲着时丧尸的察觉半径打六折
 const MAX_HP := 100.0
+const MAX_SATIETY := 100.0     # v0.83.5 饱食度上限（左上三维条：血量/饱食度/健康值）
+const MAX_HEALTH := 100.0      # v0.83.5 健康值上限（受击下降、绷带恢复）
+const SATIETY_DECAY := 0.05    # 饱食度自然消耗：每秒 -0.05（满到空约 33 分钟）
+const PROF_LEVEL_EXP := 100     # 三维熟练度：每 100 点升 1 级
 const ATTACK_RANGE := 1.70
 const ATTACK_HALF_ARC := 1.05
 const ATTACK_INNER_RADIUS := 0.42  # 仅完全贴身重叠时的极小保护半径（去掉原 1.15m 背后 360° 命中）
@@ -82,6 +86,9 @@ const TURN_LEAN_MIN_DEG := 3.0
 const TURN_LEAN_MAX_DEG := 8.0
 
 var hp := MAX_HP
+var satiety := MAX_SATIETY      # v0.83.5 饱食度（吃罐头恢复）
+var health_val := MAX_HEALTH    # v0.83.5 健康值（受击下降，绷带恢复）
+var prof_exp := {"combat": 0, "craft": 0, "gather": 0}   # v0.83.5 三维熟练度经验：战斗 / 制作 / 采集
 var yaw := 0.0
 var facing := Vector3(0.0, 0.0, -1.0)
 var show_hit_range := false      # 显示柴刀地面命中扇形（按 H 切换，验收范围用）
@@ -246,9 +253,23 @@ func _apply_floor_y(delta: float) -> void:
 		set_deferred("collision_mask", m)
 
 
+func prof_level(k: String) -> int:
+	return 1 + int(prof_exp.get(k, 0)) / PROF_LEVEL_EXP
+
+
+func prof_progress(k: String) -> float:
+	return float(int(prof_exp.get(k, 0)) % PROF_LEVEL_EXP) / float(PROF_LEVEL_EXP)
+
+
+func add_prof(k: String, exp: int) -> void:
+	prof_exp[k] = int(prof_exp.get(k, 0)) + exp
+
+
 func _physics_process(delta: float) -> void:
 	attack_cd = maxf(0.0, attack_cd - delta)
 	_hurt_cd = maxf(0.0, _hurt_cd - delta)
+	if hp > 0.0:
+		satiety = maxf(0.0, satiety - delta * SATIETY_DECAY)
 
 	var mv := Vector3.ZERO
 	var running := false
@@ -1353,6 +1374,7 @@ func take_damage(dmg: float) -> void:
 	if is_healing():
 		_cancel_heal("受击打断包扎，材料未消耗")
 	hp = maxf(0.0, hp - dmg)
+	health_val = maxf(0.0, health_val - dmg * 0.35)   # v0.83.5 受击同时掉健康值
 	model.play_hit()
 	hp_changed.emit(hp, MAX_HP)
 	hurt.emit()
@@ -1504,6 +1526,10 @@ func _finish_heal() -> void:
 	add_item(k, -1)
 	var amt := BANDAGE_HEAL if k == "bandage" else FOOD_HEAL
 	hp = minf(MAX_HP, hp + amt)
+	if k == "bandage":
+		health_val = minf(MAX_HEALTH, health_val + 30.0)   # v0.83.5 包扎恢复健康值
+	else:
+		satiety = minf(MAX_SATIETY, satiety + 45.0)         # v0.83.5 吃罐头恢复饱食度
 	hp_changed.emit(hp, MAX_HP)
 	healed.emit(amt, k)
 

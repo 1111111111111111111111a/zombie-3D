@@ -232,8 +232,8 @@ func _reload_c() -> Vector2:
 	return Vector2(_w - 270.0, _h - 244.0)
 
 func _crouch_c() -> Vector2:
-	# v0.83.4 按市面手游布局口径：下蹲挪到右侧、右下攻击键的下方偏右（不再放在左下摇杆旁）
-	return Vector2(_w - 74.0, _h - 46.0)
+	# v0.83.5 按用户口径：下蹲放在右下攻击键的左下角（贴着攻击键左下外缘，市面手游蹲键位）
+	return Vector2(_w - 212.0, _h - 54.0)
 
 func _switch_btn_c() -> Vector2:
 	# v0.83.3 按用户口径：切换武器挪到右下攻击键旁边（类似其他手游「跳跃」键的位置：攻击键右上侧）；
@@ -448,19 +448,8 @@ func _on_draw() -> void:
 		c.draw_rect(Rect2(0.0, 0.0, b, _h), Color(0.55, 0.03, 0.02, 0.38 * a))
 		c.draw_rect(Rect2(_w - b, 0.0, b, _h), Color(0.55, 0.03, 0.02, 0.38 * a))
 
-	# —— 左上：生命 ——
-	var px := 28.0
-	var py := 24.0
-	c.draw_style_box(_bg, Rect2(px, py, 336.0, 82.0))
-	c.draw_string(font, Vector2(px + 18.0, py + 32.0), "生命", HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(0.86, 0.84, 0.78))
-	_draw_outlined(c, Vector2(px + 72.0, py + 32.0), "%d / %d" % [int(ceil(hp)), int(hp_max)], 20, Color(0.98, 0.95, 0.88), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
-	var bar := Rect2(px + 18.0, py + 44.0, 300.0, 22.0)
-	c.draw_style_box(_bar_bg, bar)
-	var ratio := clampf(hp / maxf(hp_max, 1.0), 0.0, 1.0)
-	if ratio > 0.001:
-		var fw := maxf(8.0, bar.size.x * ratio)
-		c.draw_style_box(_bar_fill, Rect2(bar.position.x, bar.position.y, fw, bar.size.y))
-		c.draw_rect(Rect2(bar.position.x + 4.0, bar.position.y + 3.0, maxf(0.0, fw - 8.0), 5.0), Color(1.0, 0.68, 0.58, 0.32))
+	# —— 左上：明日之后式三围条（血量 / 饱食度 / 健康值）+ 三维（战斗 / 制作 / 采集）——
+	_draw_vitals(c)
 
 	# —— 右上：小地图（v0.83.4 按用户口径：右上角换成地图，不再显示材料收集数量/进度）——
 	_draw_minimap(c)
@@ -477,8 +466,8 @@ func _on_draw() -> void:
 
 	# —— 柴刀命中范围参数条（开启范围显示时可见）——
 	if player != null and player.show_hit_range:
-		c.draw_style_box(_bg, Rect2(28.0, 114.0, 505.0, 36.0))
-		c.draw_string(font, Vector2(42.0, 139.0), "柴刀命中：半径 1.70m · 扇形 ±60° · 单体（只打最近 1 只）", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0, 0.86, 0.48))
+		c.draw_style_box(_bg, Rect2(28.0, 182.0, 505.0, 36.0))
+		c.draw_string(font, Vector2(42.0, 207.0), "柴刀命中：半径 1.70m · 扇形 ±60° · 单体（只打最近 1 只）", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0, 0.86, 0.48))
 
 	# —— 顶部中央：击杀数 ——
 	if kills > 0:
@@ -1355,14 +1344,97 @@ func _draw_surv_icon(c: Control, kind: String, p: Vector2, sc: float = 1.0) -> v
 			_draw_stone_icon(c, p - Vector2(18.0, 0.0))
 
 
+func _draw_vitals(c: Control) -> void:
+	# v0.83.5 照《明日之后》左上状态区：血量（红·粗主条）+ 饱食度（橙）+ 健康值（绿）三条，下面一排「战斗 / 制作 / 采集」三维等级
+	var px := 28.0
+	var py := 24.0
+	var pw := 352.0
+	var ph := 150.0
+	c.draw_style_box(_bg, Rect2(px, py, pw, ph))
+	var hp_v: float = hp
+	var hp_m: float = maxf(hp_max, 1.0)
+	var sat_v := 100.0
+	var hlt_v := 100.0
+	var p_lv := {"combat": 1, "craft": 1, "gather": 1}
+	var p_pr := {"combat": 0.0, "craft": 0.0, "gather": 0.0}
+	if player != null:
+		sat_v = float(player.satiety)
+		hlt_v = float(player.health_val)
+		for k in p_lv.keys():
+			p_lv[k] = int(player.prof_level(k))
+			p_pr[k] = float(player.prof_progress(k))
+
+	# ① 血量：心形图标 + 粗红条（条内右侧写数值）
+	var hc := Vector2(px + 28.0, py + 30.0)
+	var hcol := Color(0.92, 0.26, 0.22)
+	c.draw_circle(hc + Vector2(-5.5, -3.0), 6.2, hcol)
+	c.draw_circle(hc + Vector2(5.5, -3.0), 6.2, hcol)
+	c.draw_colored_polygon(PackedVector2Array([hc + Vector2(-11.0, 0.5), hc + Vector2(11.0, 0.5), hc + Vector2(0.0, 13.0)]), hcol)
+	_draw_outlined(c, Vector2(px + 46.0, py + 37.0), "血量", 17, Color(0.95, 0.92, 0.86), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	var bar_h := Rect2(px + 92.0, py + 15.0, 244.0, 25.0)
+	c.draw_style_box(_bar_bg, bar_h)
+	var r_h := clampf(hp_v / hp_m, 0.0, 1.0)
+	if r_h > 0.001:
+		var fw := maxf(8.0, bar_h.size.x * r_h)
+		var h_rect := Rect2(bar_h.position.x, bar_h.position.y, fw, bar_h.size.y)
+		c.draw_rect(h_rect, Color(0.56, 0.11, 0.12, 1.0))
+		c.draw_rect(Rect2(h_rect.position.x, h_rect.position.y, fw, h_rect.size.y * 0.48), Color(0.86, 0.26, 0.24, 1.0))
+		c.draw_rect(Rect2(h_rect.position.x + 3.0, h_rect.position.y + 3.0, maxf(0.0, fw - 6.0), 4.0), Color(1.0, 0.74, 0.66, 0.34))
+	_draw_outlined(c, Vector2(bar_h.position.x, bar_h.position.y + 19.0), "%d / %d" % [int(ceil(hp_v)), int(hp_m)], 14, Color(1.0, 0.97, 0.92), HORIZONTAL_ALIGNMENT_RIGHT, bar_h.size.x - 8.0, 3)
+
+	# ② 饱食度：罐头图标 + 细橙条
+	_draw_surv_icon(c, "food", Vector2(px + 28.0, py + 57.0), 0.42)
+	_draw_outlined(c, Vector2(px + 46.0, py + 62.0), "饱食度", 14, Color(0.95, 0.86, 0.70), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	var bar_s := Rect2(px + 108.0, py + 50.0, 228.0, 12.0)
+	c.draw_style_box(_bar_bg, bar_s)
+	var r_s := clampf(sat_v / 100.0, 0.0, 1.0)
+	if r_s > 0.001:
+		c.draw_rect(Rect2(bar_s.position.x, bar_s.position.y, maxf(6.0, bar_s.size.x * r_s), bar_s.size.y), Color(0.93, 0.63, 0.22, 0.96))
+		c.draw_rect(Rect2(bar_s.position.x + 2.0, bar_s.position.y + 2.0, maxf(0.0, bar_s.size.x * r_s - 4.0), 3.0), Color(1.0, 0.86, 0.60, 0.32))
+	_draw_outlined(c, Vector2(bar_s.position.x, bar_s.position.y + 11.0), "%d" % int(round(sat_v)), 11, Color(1.0, 0.96, 0.88), HORIZONTAL_ALIGNMENT_RIGHT, bar_s.size.x - 6.0, 3)
+
+	# ③ 健康值：医疗十字 + 细绿条
+	var gc := Vector2(px + 28.0, py + 83.0)
+	var gcol := Color(0.42, 0.82, 0.52)
+	c.draw_rect(Rect2(gc.x - 3.5, gc.y - 9.0, 7.0, 18.0), gcol)
+	c.draw_rect(Rect2(gc.x - 9.0, gc.y - 3.5, 18.0, 7.0), gcol)
+	_draw_outlined(c, Vector2(px + 46.0, py + 88.0), "健康值", 14, Color(0.88, 0.94, 0.86), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	var bar_l := Rect2(px + 108.0, py + 76.0, 228.0, 12.0)
+	c.draw_style_box(_bar_bg, bar_l)
+	var r_l := clampf(hlt_v / 100.0, 0.0, 1.0)
+	if r_l > 0.001:
+		c.draw_rect(Rect2(bar_l.position.x, bar_l.position.y, maxf(6.0, bar_l.size.x * r_l), bar_l.size.y), Color(0.32, 0.72, 0.48, 0.96))
+		c.draw_rect(Rect2(bar_l.position.x + 2.0, bar_l.position.y + 2.0, maxf(0.0, bar_l.size.x * r_l - 4.0), 3.0), Color(0.70, 0.95, 0.78, 0.30))
+	_draw_outlined(c, Vector2(bar_l.position.x, bar_l.position.y + 11.0), "%d" % int(round(hlt_v)), 11, Color(1.0, 0.96, 0.88), HORIZONTAL_ALIGNMENT_RIGHT, bar_l.size.x - 6.0, 3)
+
+	# 分隔线
+	c.draw_line(Vector2(px + 14.0, py + 102.0), Vector2(px + pw - 14.0, py + 102.0), Color(1.0, 1.0, 0.95, 0.12), 1.0)
+
+	# ④ 三维：战斗 / 制作 / 采集（等级 + 熟练度细条）
+	var defs := [["combat", "战斗", Color(0.94, 0.52, 0.38)], ["craft", "制作", Color(0.95, 0.78, 0.40)], ["gather", "采集", Color(0.52, 0.88, 0.55)]]
+	for i in defs.size():
+		var d: Array = defs[i]
+		var k := String(d[0])
+		var col: Color = d[2]
+		var rx := px + 12.0 + float(i) * 112.0
+		var ry := py + 110.0
+		c.draw_style_box(_bar_bg, Rect2(rx, ry, 104.0, 30.0))
+		c.draw_rect(Rect2(rx + 6.0, ry + 8.0, 4.0, 14.0), col)                 # 左侧色条
+		_draw_outlined(c, Vector2(rx + 15.0, ry + 20.0), String(d[1]), 14, Color(0.95, 0.92, 0.85), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+		_draw_outlined(c, Vector2(rx + 48.0, ry + 20.0), "Lv.%d" % int(p_lv[k]), 14, col.lightened(0.18), HORIZONTAL_ALIGNMENT_RIGHT, 50.0, 3)
+		# 熟练度细条（底部）
+		c.draw_rect(Rect2(rx + 6.0, ry + 25.0, 92.0, 2.5), Color(0.0, 0.0, 0.0, 0.5))
+		c.draw_rect(Rect2(rx + 6.0, ry + 25.0, maxf(0.0, 92.0 * clampf(float(p_pr[k]), 0.0, 1.0)), 2.5), Color(col.r, col.g, col.b, 0.85))
+
+
 func _map_panel_rect() -> Rect2:
-	# v0.83.4 右上角小地图面板（240×260：标题 30 + 220×220 地图 + 下边距 10）
-	return Rect2(_w - 24.0 - 240.0, 24.0, 240.0, 260.0)
+	# v0.83.5 右上角小地图面板：不要任何文字标题/地名（用户口径），只留 220×220 地图 + 指北 N
+	return Rect2(_w - 24.0 - 236.0, 24.0, 236.0, 236.0)
 
 
 func _map_inner_rect() -> Rect2:
 	var pr := _map_panel_rect()
-	return Rect2(pr.position.x + 10.0, pr.position.y + 30.0, 220.0, 220.0)
+	return Rect2(pr.position.x + 8.0, pr.position.y + 8.0, 220.0, 220.0)
 
 
 func _map_pt(wx: float, wz: float, ir: Rect2) -> Vector2:
@@ -1376,12 +1448,6 @@ func _draw_minimap(c: Control) -> void:
 	var ir := _map_inner_rect()
 	var sc := ir.size.x / WorldMap3D.SIZE
 	c.draw_style_box(_bg, pr)
-	# 标题 + 指北
-	c.draw_string(font, Vector2(pr.position.x + 12.0, pr.position.y + 21.0), "营地 · 周边", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, Color(0.94, 0.90, 0.78))
-	var nx := pr.position.x + pr.size.x - 38.0
-	var ny := pr.position.y + 16.0
-	_draw_outlined(c, Vector2(nx - 12.0, ny + 4.0), "N", 13, Color(0.86, 0.92, 0.98), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-	c.draw_colored_polygon(PackedVector2Array([Vector2(nx + 8.0, ny - 8.0), Vector2(nx + 4.0, ny + 3.0), Vector2(nx + 12.0, ny + 3.0)]), Color(0.86, 0.92, 0.98, 0.92))
 
 	# 底色（地表）
 	c.draw_rect(ir, Color(0.075, 0.105, 0.085, 0.96))
@@ -1411,20 +1477,10 @@ func _draw_minimap(c: Control) -> void:
 	if rp.size() >= 2:
 		c.draw_polyline(rp, Color(0.11, 0.105, 0.095, 0.95), maxf(4.0, WorldMap3D.ROAD_HALF_W * 2.0 * sc + 2.0), true)
 		c.draw_polyline(rp, Color(0.42, 0.40, 0.35, 0.95), maxf(3.0, WorldMap3D.ROAD_HALF_W * 2.0 * sc), true)
-	# 分区文字
-	var lcol := Color(0.80, 0.84, 0.74, 0.62)
-	var p_w := _map_pt(WorldMap3D.WOODS_C.x, WorldMap3D.WOODS_C.y, ir)
-	c.draw_string(font, Vector2(p_w.x - 30.0, p_w.y + 4.0), "林地", HORIZONTAL_ALIGNMENT_CENTER, 60.0, 11, lcol)
-	var p_q := _map_pt(WorldMap3D.QUARRY_C.x, WorldMap3D.QUARRY_C.y, ir)
-	c.draw_string(font, Vector2(p_q.x - 30.0, p_q.y + 4.0), "采石场", HORIZONTAL_ALIGNMENT_CENTER, 60.0, 11, Color(0.90, 0.82, 0.66, 0.62))
-	var p_g := _map_pt(WorldMap3D.GAS_C.x, WorldMap3D.GAS_C.y, ir)
-	c.draw_string(font, Vector2(minf(p_g.x - 34.0, ir.end.x - 72.0), p_g.y + 20.0), "加油站", HORIZONTAL_ALIGNMENT_CENTER, 68.0, 11, Color(0.84, 0.84, 0.82, 0.76))
-	c.draw_string(font, Vector2(ir.position.x + 6.0, y_riv + 16.0), "河", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.62, 0.80, 0.94, 0.7))
-	# 营地范围圈 + 标注
+	# 营地范围圈（不写文字）
 	var pc := _map_pt(WorldMap3D.CAMP_C.x, WorldMap3D.CAMP_C.y, ir)
 	c.draw_circle(pc, WorldMap3D.CAMP_R * sc, Color(0.95, 0.78, 0.40, 0.07))
 	c.draw_arc(pc, WorldMap3D.CAMP_R * sc, 0.0, TAU, 40, Color(0.95, 0.78, 0.40, 0.72), 1.6, true)
-	c.draw_string(font, Vector2(pc.x - 24.0, pc.y - WorldMap3D.CAMP_R * sc - 5.0), "营地", HORIZONTAL_ALIGNMENT_CENTER, 48.0, 11, Color(0.98, 0.84, 0.48, 0.9))
 	# 工作台（青点）与未搜刮补给箱（琥珀小方块）
 	for k in stations_ref.keys():
 		var st = stations_ref[k]
@@ -1461,6 +1517,11 @@ func _draw_minimap(c: Control) -> void:
 		var b2 := pp - dir * 5.0 - perp * 4.8
 		c.draw_colored_polygon(PackedVector2Array([tip + dir * 1.5, b1 - dir * 1.0, b2 - dir * 1.0]), Color(0.08, 0.07, 0.05, 0.85))
 		c.draw_colored_polygon(PackedVector2Array([tip, b1, b2]), Color(1.0, 0.94, 0.72, 1.0))
+	# 指北 N（画在框内右上角）
+	var nx := ir.end.x - 26.0
+	var ny := ir.position.y + 16.0
+	_draw_outlined(c, Vector2(nx - 10.0, ny + 5.0), "N", 13, Color(0.86, 0.92, 0.98, 0.88), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	c.draw_colored_polygon(PackedVector2Array([Vector2(nx + 10.0, ny - 8.0), Vector2(nx + 6.0, ny + 4.0), Vector2(nx + 14.0, ny + 4.0)]), Color(0.86, 0.92, 0.98, 0.88))
 	# 内框描边
 	c.draw_rect(ir, Color(1.0, 1.0, 0.95, 0.16), false, 1.5)
 
