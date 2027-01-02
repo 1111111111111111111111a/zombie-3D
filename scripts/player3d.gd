@@ -131,6 +131,15 @@ const TOOL_RECIPES := [
 	{"id": "tool_torch", "out_tool": "torch", "name": "制作 火把", "sub": "照明+点燃灼烧3秒", "cost": {"wood": 2, "cloth": 2}},
 	{"id": "repair_melee", "repair_current": true, "name": "保养当前近战", "sub": "手持近战耐久回满", "cost": {"parts": 2}},
 ]
+# v0.73 穿戴装备：采集来的麻（→布料）手缝粗麻套装；slot 决定套在哪里（vest 背心 / shorts 短裤）
+const GEAR_DEFS := {
+	"hemp_shorts": {"slot": "shorts", "name": "粗麻短裤", "sub": "粗麻布手缝 · 麻绳裤腰 · 外侧贴袋", "cost": {"cloth": 3}},
+	"hemp_vest": {"slot": "vest", "name": "粗麻背心", "sub": "无袖麻袋布 · 麻绳腰带 · 侧缝绑绳", "cost": {"cloth": 4}},
+}
+const GEAR_ORDER := ["hemp_shorts", "hemp_vest"]
+var gear_owned := {"hemp_shorts": false, "hemp_vest": false}
+var gear_on := {"vest": "", "shorts": ""}
+var last_gear_text := ""
 var heal_kind := ""
 var heal_t := 0.0
 var heal_dur := 1.5
@@ -1322,4 +1331,83 @@ func craft_recipe(rid: String) -> bool:
 		stats_b["repairs"] = int(stats_b["repairs"]) + 1
 		last_craft_text = "「%s」耐久已修满" % cur_melee_name()
 	crafted.emit(rid)
+	return true
+
+
+# ———————————————— v0.73 穿戴装备：粗麻背心 / 粗麻短裤 ————————————————
+func gear_state(id: String) -> String:
+	if not bool(gear_owned.get(id, false)):
+		return "未拥有"
+	return "worn" if is_gear_on(id) else "owned"
+
+
+func is_gear_on(id: String) -> bool:
+	if not GEAR_DEFS.has(id):
+		return false
+	var slot := String(GEAR_DEFS[id]["slot"])
+	return String(gear_on.get(slot, "")) == id
+
+
+func gear_can_craft(id: String) -> bool:
+	if not GEAR_DEFS.has(id) or bool(gear_owned.get(id, false)):
+		return false
+	var cost: Dictionary = GEAR_DEFS[id]["cost"]
+	for ck in cost.keys():
+		if int(inv.get(ck, 0)) < int(cost[ck]):
+			return false
+	return true
+
+
+## 制作并直接穿上（材料：采麻/击杀掉落的布料）
+func gear_craft(id: String) -> bool:
+	if not GEAR_DEFS.has(id):
+		return false
+	if bool(gear_owned.get(id, false)):
+		return false
+	var cost: Dictionary = GEAR_DEFS[id]["cost"]
+	if not gear_can_craft(id):
+		var lacks := PackedStringArray()
+		for ck in cost.keys():
+			if int(inv.get(ck, 0)) < int(cost[ck]):
+				lacks.append("%s×%d" % [String(ITEM_NAMES.get(ck, ck)), int(cost[ck])])
+		if model != null:
+			model.notice.emit("材料不足：需要 " + " + ".join(lacks) + "（采麻 / 击杀掉落布料）")
+		return false
+	for ck in cost.keys():
+		add_item(String(ck), -int(cost[ck]))
+	gear_owned[id] = true
+	last_craft_text = "已缝好「%s」并穿上" % String(GEAR_DEFS[id]["name"])
+	equip_gear(id)
+	crafted.emit("gear_" + id)
+	return true
+
+
+func equip_gear(id: String) -> bool:
+	if not GEAR_DEFS.has(id) or not bool(gear_owned.get(id, false)):
+		return false
+	var slot := String(GEAR_DEFS[id]["slot"])
+	gear_on[slot] = id
+	if model != null:
+		model.set_gear(slot, id)
+	return true
+
+
+func unequip_slot(slot: String) -> void:
+	if not gear_on.has(slot):
+		return
+	gear_on[slot] = ""
+	if model != null:
+		model.set_gear(slot, "")
+
+
+## 穿上 ↔ 脱下 切换（未拥有返回 false）
+func toggle_gear(id: String) -> bool:
+	if not GEAR_DEFS.has(id) or not bool(gear_owned.get(id, false)):
+		return false
+	if is_gear_on(id):
+		unequip_slot(String(GEAR_DEFS[id]["slot"]))
+		last_gear_text = "已脱下「%s」" % String(GEAR_DEFS[id]["name"])
+		return false
+	equip_gear(id)
+	last_gear_text = "已穿上「%s」" % String(GEAR_DEFS[id]["name"])
 	return true

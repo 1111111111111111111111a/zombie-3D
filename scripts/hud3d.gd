@@ -818,6 +818,15 @@ func _bag_wep_btn_rect(i: int, s: int) -> Rect2:
 	var r := _bag_wep_row_rect(i)
 	return Rect2(r.position.x + r.size.x - 124.0 + float(s) * 62.0, r.position.y + 2.0, 58.0, 28.0)
 
+# v0.73 背包「穿戴装备」页
+func _bag_gear_row_rect(i: int) -> Rect2:
+	var pr := _bag_panel_rect()
+	return Rect2(pr.position.x + 28.0, pr.position.y + 104.0 + float(i) * 74.0, 402.0, 66.0)
+
+func _bag_gear_btn_rect(i: int) -> Rect2:
+	var r := _bag_gear_row_rect(i)
+	return Rect2(r.position.x + r.size.x - 108.0, r.position.y + 14.0, 96.0, 38.0)
+
 
 func open_bag() -> void:
 	if build_open:
@@ -857,10 +866,22 @@ func _bag_click(pos: Vector2) -> bool:
 	if _bag_close_rect().has_point(pos) or not _bag_panel_rect().has_point(pos):
 		close_bag()
 		return true
-	for bi in 3:
+	for bi in 4:
 		if _bag_tab_rect(bi).has_point(pos):
 			bag_tab = bi
 			return true
+	if bag_tab == 3:
+		# 穿戴装备页：点按钮 = 未拥有→制作并穿上 / 已拥有→穿上↔脱下
+		for gi in Player3D.GEAR_ORDER.size():
+			if _bag_gear_btn_rect(gi).has_point(pos):
+				var gid := String(Player3D.GEAR_ORDER[gi])
+				flash_button("gear_" + gid, 0.24)
+				if player != null and bool(player.gear_owned.get(gid, false)):
+					trigger_ui("gear_toggle:" + gid)
+				else:
+					trigger_ui("gear_craft:" + gid)
+				return true
+		return true
 	if bag_tab == 2:
 		# 主副武器页：点每行的「主」「副」把该武器装进对应槽位
 		for wi in WEP_PICK_ORDER.size():
@@ -987,9 +1008,9 @@ func _draw_bag_panel(c: Control) -> void:
 	c.draw_style_box(_sb_card, cr)
 	_draw_outlined(c, Vector2(cr.position.x, cr.position.y + 29.0), "关闭", 20, Color(1.0, 0.86, 0.62), HORIZONTAL_ALIGNMENT_CENTER, cr.size.x, 4)
 
-	# 页签（v0.67 新增「主副武器」）
-	var tab_names := ["补给与弹药", "工具与修理", "主副武器"]
-	for bi in 3:
+	# 页签（v0.67 新增「主副武器」；v0.73 新增「穿戴装备」）
+	var tab_names := ["补给与弹药", "工具与修理", "主副武器", "穿戴装备"]
+	for bi in 4:
 		var tr := _bag_tab_rect(bi)
 		var on := (bag_tab == bi)
 		c.draw_rect(tr, Color(0.34, 0.28, 0.12, 0.96) if on else Color(0.12, 0.13, 0.12, 0.96))
@@ -997,6 +1018,9 @@ func _draw_bag_panel(c: Control) -> void:
 		_draw_outlined(c, Vector2(tr.position.x, tr.position.y + 25.0), String(tab_names[bi]), 18, Color(1.0, 0.92, 0.66) if on else Color(0.80, 0.80, 0.76), HORIZONTAL_ALIGNMENT_CENTER, tr.size.x, 3)
 	if bag_tab == 2:
 		_draw_bag_weapons(c, pr)
+		return
+	if bag_tab == 3:
+		_draw_bag_gear(c, pr)
 		return
 
 	var sub_notes := ["读条 3.0s · 回血 +40", "读条 2.4s · 回血 +25", "布料×2 做绷带", "零件做子弹/修工具", "砍树获得", "挖矿获得"]
@@ -1069,6 +1093,88 @@ func _draw_bag_panel(c: Control) -> void:
 		_draw_outlined(c, Vector2(br2.position.x, br2.position.y + 24.0), "保养" if bool(rec.get("repair_current", false)) else "制作", 18, Color(0.88, 1.0, 0.90) if can_c else Color(0.58, 0.58, 0.56), HORIZONTAL_ALIGNMENT_CENTER, br2.size.x, 4)
 		if _flash.has("craft_" + rid):
 			c.draw_rect(rr.grow(2.0), Color(0.45, 1.0, 0.55, 0.35), false, 3.0)
+
+
+# v0.73 背包「穿戴装备」页：左侧粗麻短裤 / 粗麻背心（制作 → 穿上 ↔ 脱下），右侧说明
+func _draw_bag_gear(c: Control, pr: Rect2) -> void:
+	for gi in Player3D.GEAR_ORDER.size():
+		var gid := String(Player3D.GEAR_ORDER[gi])
+		var def: Dictionary = Player3D.GEAR_DEFS[gid]
+		var r := _bag_gear_row_rect(gi)
+		var owned: bool = player != null and bool(player.gear_owned.get(gid, false))
+		var worn: bool = player != null and player.is_gear_on(gid)
+		c.draw_style_box(_sb_card, r)
+		if worn:
+			c.draw_rect(r.grow(-1.0), Color(0.96, 0.76, 0.34, 0.55), false, 2.0)
+		# 粗麻小图标：麻布方块 + 织纹横线（背心再画个领口缺口）
+		var ic := r.position + Vector2(26.0, 33.0)
+		if gid == "hemp_vest":
+			c.draw_rect(Rect2(ic.x - 11.0, ic.y - 13.0, 22.0, 26.0), Color(0.64, 0.54, 0.37) if owned else Color(0.36, 0.33, 0.28))
+			c.draw_rect(Rect2(ic.x - 5.0, ic.y - 13.0, 10.0, 8.0), Color(0.12, 0.13, 0.12))
+			c.draw_rect(Rect2(ic.x - 16.0, ic.y - 2.0, 5.0, 9.0), Color(0.64, 0.54, 0.37) if owned else Color(0.36, 0.33, 0.28))
+			c.draw_rect(Rect2(ic.x + 11.0, ic.y - 2.0, 5.0, 9.0), Color(0.64, 0.54, 0.37) if owned else Color(0.36, 0.33, 0.28))
+			c.draw_rect(Rect2(ic.x - 11.0, ic.y + 3.0, 22.0, 4.0), Color(0.48, 0.38, 0.22))
+		else:
+			c.draw_rect(Rect2(ic.x - 12.0, ic.y - 8.0, 24.0, 18.0), Color(0.59, 0.495, 0.33) if owned else Color(0.34, 0.31, 0.26))
+			c.draw_rect(Rect2(ic.x - 12.0, ic.y - 12.0, 24.0, 5.0), Color(0.50, 0.40, 0.24))
+		for li in 3:
+			c.draw_line(Vector2(ic.x - 12.0, ic.y - 2.0 + li * 5.0), Vector2(ic.x + 12.0, ic.y - 2.0 + li * 5.0), Color(0.28, 0.22, 0.13, 0.8), 1.4)
+		_draw_outlined(c, r.position + Vector2(48.0, 25.0), String(def["name"]), 18, Color(0.98, 0.94, 0.84) if owned else Color(0.82, 0.80, 0.74), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+		var st := "未拥有"
+		var stc := Color(0.80, 0.64, 0.54)
+		if worn:
+			st = "已穿戴"
+			stc = Color(0.99, 0.86, 0.46)
+		elif owned:
+			st = "已拥有 · 未穿"
+			stc = Color(0.74, 0.92, 0.70)
+		c.draw_string(font, r.position + Vector2(186.0, 25.0), st, HORIZONTAL_ALIGNMENT_LEFT, -1, 14, stc)
+		c.draw_string(font, r.position + Vector2(48.0, 48.0), String(def["sub"]), HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.76, 0.82, 0.74))
+		# 按钮：未拥有「制作 布×N」 / 已拥有未穿「穿上」 / 已穿戴「脱下」
+		var cost: Dictionary = def["cost"]
+		var br := _bag_gear_btn_rect(gi)
+		var label := ""
+		var ok := false
+		if not owned:
+			label = "制作 布×%d" % int(cost.get("cloth", 0))
+			ok = player != null and player.gear_can_craft(gid)
+		elif worn:
+			label = "脱下"
+			ok = true
+		else:
+			label = "穿上"
+			ok = true
+		c.draw_style_box(_sb_btn_ok if ok else _sb_btn_dim, br)
+		_draw_outlined(c, Vector2(br.position.x, br.position.y + 25.0), label, 16, Color(0.88, 1.0, 0.90) if ok else Color(0.58, 0.58, 0.56), HORIZONTAL_ALIGNMENT_CENTER, br.size.x, 4)
+		if _flash.has("gear_" + gid):
+			c.draw_rect(r.grow(2.0), Color(0.45, 1.0, 0.55, 0.35), false, 3.0)
+	# 右侧说明
+	var nx := pr.position.x + 448.0
+	var ny := pr.position.y + 108.0
+	var lines := [
+		["粗麻穿戴装备 · 采集自给", Color(1.0, 0.90, 0.64), 19],
+		["· 采麻 / 打怪掉「布料」，在左边点「制作」", Color(0.86, 0.90, 0.84), 15],
+		["  缝好自动穿上；已拥有的点「穿上 / 脱下」切换", Color(0.86, 0.90, 0.84), 15],
+		["· 粗麻短裤：布料×3 —— 宽松麻袋布短裤 + 麻绳裤腰", Color(0.86, 0.90, 0.84), 15],
+		["· 粗麻背心：布料×4 —— 无袖麻袋布背心 + 麻绳腰带", Color(0.86, 0.90, 0.84), 15],
+		["· 穿短裤自动盖住素体白短裤；背心罩在躯干外", Color(0.86, 0.90, 0.84), 15],
+		["· 装备跟着骨架动：弯腰采麻、走跑都不穿模", Color(0.86, 0.90, 0.84), 15],
+		["", Color(0.86, 0.90, 0.84), 10],
+		["后续装备继续往这页加（护腕 / 护腿 / 背包）", Color(0.78, 0.86, 0.78), 14],
+	]
+	for li in lines.size():
+		var ln: Array = lines[li]
+		if String(ln[0]) == "":
+			ny += 10.0
+			continue
+		_draw_outlined(c, Vector2(nx, ny), String(ln[0]), int(ln[2]), ln[1], HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+		ny += float(ln[2]) + 13.0
+	var cur := ""
+	if player != null:
+		var vn := String(Player3D.GEAR_DEFS[String(player.gear_on.get("vest", ""))]["name"]) if String(player.gear_on.get("vest", "")) != "" else "未穿"
+		var sn := String(Player3D.GEAR_DEFS[String(player.gear_on.get("shorts", ""))]["name"]) if String(player.gear_on.get("shorts", "")) != "" else "未穿"
+		cur = "当前穿戴：背心 %s · 短裤 %s" % [vn, sn]
+	_draw_outlined(c, Vector2(nx, pr.position.y + pr.size.y - 44.0), cur, 16, Color(0.96, 0.92, 0.76), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
 
 
 # v0.67 背包「主副武器」页：左侧 10 把武器逐行 [主][副]，右侧操作说明

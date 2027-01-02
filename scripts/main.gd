@@ -136,6 +136,14 @@ var lootclose_mode := false
 var toolb_mode := false          # 方案 B 正式俯视角验收：新武器+耐久+UZI+LDoE 采集键+背包重做（--toolb）
 var toolclose_mode := false      # 新工具/UZI/火把近景握持检查并自动存 PNG（--toolclose）
 var uidemo_mode := false         # v0.67 UI 演示：主/副武器切换 + 采集共享攻击键 + 背包主副武器页（--uidemo）
+var geardemo_mode := false        # v0.73 穿戴装备验收演示：背包「穿戴装备」页制作粗麻短裤/背心 + 穿脱 + 穿着采麻（--geardemo）
+var geartest_mode := false        # v0.73 穿戴装备无头测试（--gear）
+var gearshot_mode := false        # v0.73 近景存图核对粗麻背心/短裤（--gearshot）
+var _gear_step := 0
+var _gear_t := 0.0
+var _gear_done := false
+var _gs_t := 0.0
+var _gs_shots := []
 var _ud_step := 0
 var _ud_t := 0.0
 var _tb_t := 0.0
@@ -251,6 +259,9 @@ func _ready() -> void:
 	toolb_mode = "--toolb" in OS.get_cmdline_user_args()
 	toolclose_mode = "--toolclose" in OS.get_cmdline_user_args()
 	uidemo_mode = "--uidemo" in OS.get_cmdline_user_args()
+	geardemo_mode = "--geardemo" in OS.get_cmdline_user_args()
+	geartest_mode = "--gear" in OS.get_cmdline_user_args()
+	gearshot_mode = "--gearshot" in OS.get_cmdline_user_args()
 	topwalk_mode = "--topwalk" in OS.get_cmdline_user_args()
 	zomlife_mode = "--zomlife" in OS.get_cmdline_user_args()
 	builddemo_mode = "--builddemo" in OS.get_cmdline_user_args()
@@ -425,6 +436,8 @@ func _ready() -> void:
 		player.demo_crouch = false
 	if goretest_mode:
 		call_deferred("_run_gore_test")
+	if geartest_mode:
+		call_deferred("_run_gear_test")
 	if slashrange_mode:
 		_setup_slashrange()
 	if mlock_mode:
@@ -449,6 +462,10 @@ func _ready() -> void:
 		_setup_toolclose()
 	if uidemo_mode:
 		_setup_uidemo()
+	if geardemo_mode:
+		_setup_geardemo()
+	if gearshot_mode:
+		_setup_gearshot()
 	if showcase_mode:
 		hud.visible = false
 		if "--gait" in OS.get_cmdline_user_args():
@@ -2378,6 +2395,25 @@ func _on_hud_action(action: String) -> void:
 			FX3D.spawn_number(self, player.global_position + Vector3(0.0, 2.25, 0.0), ctxt, Color(0.48, 1.0, 0.58), hud.font, 52)
 			_sv_stats["crafts"] = int(_sv_stats["crafts"]) + 1
 		return
+	# v0.73 穿戴装备（粗麻背心 / 粗麻短裤）：制作并穿上 / 穿上↔脱下
+	if action.begins_with("gear_craft:"):
+		var gid := action.substr(11)
+		print("[GEAR] gear_craft:%s cloth=%d -> %s" % [gid, int(player.inv.get("cloth", 0)), str(player.gear_can_craft(gid))])
+		if player.gear_craft(gid):
+			_play_surv_sfx("craft_done", -4.0)
+			var gtxt := player.last_craft_text
+			hud.show_toast("制作完成：" + gtxt)
+			FX3D.spawn_number(self, player.global_position + Vector3(0.0, 2.25, 0.0), gtxt, Color(0.94, 0.82, 0.50), hud.font, 46)
+			_sv_stats["crafts"] = int(_sv_stats["crafts"]) + 1
+		return
+	if action.begins_with("gear_toggle:"):
+		var gid2 := action.substr(12)
+		print("[GEAR] gear_toggle:%s owned=%s worn_before=%s cloth=%d" % [gid2, str(bool(player.gear_owned.get(gid2, false))), str(player.is_gear_on(gid2)), int(player.inv.get("cloth", 0))])
+		if bool(player.gear_owned.get(gid2, false)):
+			player.toggle_gear(gid2)
+			_play_surv_sfx("craft_done", -8.0)
+			hud.show_toast(player.last_gear_text)
+		return
 	match action:
 		"bandage", "use_bandage":
 			if player.start_heal("bandage"):
@@ -2641,6 +2677,10 @@ func _process(delta: float) -> void:
 		_run_toolclose_step(delta)
 	if uidemo_mode and cam != null and player != null:
 		_run_uidemo(delta)
+	if geardemo_mode and cam != null and player != null:
+		_run_geardemo(delta)
+	if gearshot_mode and cam != null and player != null:
+		_run_gearshot(delta)
 	if hud != null and player != null and not showcase_mode:
 		hud.prompt = "" if hud.build_open else player.gather_prompt
 	if hud != null and player != null and not player.demo_control:
@@ -2666,6 +2706,10 @@ func _process(delta: float) -> void:
 		if lootclose_mode:
 			_run_lootclose_cam(delta)
 			cam.v_offset = sin(_time * 53.0 + 1.3) * 0.16 * _shake
+		elif gearshot_mode:
+			_run_gearshot_cam(delta)
+			cam.h_offset = 0.0
+			cam.v_offset = 0.0
 		elif toolclose_mode:
 			_run_toolclose_cam(delta)
 			cam.h_offset = 0.0
@@ -3045,7 +3089,7 @@ func _setup_survival() -> void:
 	_survival_core_on = survival_mode or not (
 		demo_mode or lootclose_mode or slashrange_mode or mlock_mode or mobgun_mode or sgdemo_mode
 		or mapdemo_mode or zomdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode
-		or gunpose_mode or topgun_mode or topwalk_mode or topdown_mode or toolclose_mode
+		or gunpose_mode or topgun_mode or topwalk_mode or topdown_mode or toolclose_mode or geardemo_mode or geartest_mode or gearshot_mode
 		or builddemo_mode or buildtest_mode or goredemo_mode or goretest_mode or atmoshot_mode or cratedemo_mode or cardemo_mode or lightdemo_mode
 	)
 	if not _survival_core_on:
@@ -5399,3 +5443,327 @@ func _run_uidemo(delta: float) -> void:
 				_ud_step = 18
 				_ud_t = 0.0
 				print("UIDEMO_RESULT slots=%s active_slot=%d held=%s auto_tool=%s hud_ok=true" % [str(player.wep_slots), player.wep_slot, player.model.weapon_kind, player._auto_tool])
+
+
+# —————————————————— v0.73 穿戴装备：粗麻背心 / 粗麻短裤（--gear 无头测试 / --geardemo 俯视角 HUD 演示 / --gearshot 近景存图） ——————————————————
+
+func _run_gear_test() -> void:
+	for i in 4:
+		await get_tree().physics_frame
+	var results: Array = []
+	var cnts := {"pass": 0, "fail": 0}
+	var check := func(name_s: String, ok: bool) -> void:
+		results.append("%s:%s" % [name_s, "OK" if ok else "FAIL"])
+		cnts["pass"] = int(cnts["pass"]) + (1 if ok else 0)
+		cnts["fail"] = int(cnts["fail"]) + (0 if ok else 1)
+	_bd_clear_area(Vector3(0.0, 0.0, 2.0), 20.0)
+	await get_tree().physics_frame
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.gear_on = {"vest": "", "shorts": ""}
+	player.gear_owned = {"hemp_shorts": false, "hemp_vest": false}
+	var m: Humanoid = player.model
+	m.set_gear("vest", "")
+	m.set_gear("shorts", "")
+	# 1) 素体初始：白短裤可见、未穿戴
+	var base_vis0 := true
+	for mi in m._base_shorts_mis:
+		if not is_instance_valid(mi) or not (mi as MeshInstance3D).visible:
+			base_vis0 = false
+	check.call("base_start_visible", base_vis0 and not m.is_gear_on("vest") and not m.is_gear_on("shorts"))
+	# 2) 布料不足不能制作，不扣材料
+	player.inv["cloth"] = 2
+	check.call("cant_craft_leather_low", (not player.gear_can_craft("hemp_shorts")) and (not player.gear_craft("hemp_shorts")) and int(player.inv["cloth"]) == 2 and not bool(player.gear_owned["hemp_shorts"]))
+	# 3) 制作短裤：扣 3 布料、自动穿上、素体白短裤隐藏、网格建立
+	player.inv["cloth"] = 10
+	var ok_s: bool = player.gear_craft("hemp_shorts")
+	var nodes_s: int = (m._gear_nodes.get("shorts", []) as Array).size()
+	var hidden := true
+	for mi in m._base_shorts_mis:
+		if (mi as MeshInstance3D).visible:
+			hidden = false
+	check.call("craft_shorts", ok_s and bool(player.gear_owned["hemp_shorts"]) and player.is_gear_on("hemp_shorts") and int(player.inv["cloth"]) == 7 and String(m.gear_worn["shorts"]) == "hemp_shorts" and hidden and nodes_s >= 12)
+	# 4) 制作背心：扣 4 布料、自动穿上、网格建立
+	var ok_v: bool = player.gear_craft("hemp_vest")
+	var nodes_v: int = (m._gear_nodes.get("vest", []) as Array).size()
+	check.call("craft_vest", ok_v and bool(player.gear_owned["hemp_vest"]) and player.is_gear_on("hemp_vest") and int(player.inv["cloth"]) == 10 - 3 - 4 + 0 and String(m.gear_worn["vest"]) == "hemp_vest" and nodes_v >= 14)
+	# 5) 材质：装备网格用的是粗麻 ShaderMaterial（hemp_cloth.gdshader）
+	var mat_ok := false
+	for nn in (m._gear_nodes.get("vest", []) as Array):
+		var mm = (nn as MeshInstance3D).material_override
+		if mm is ShaderMaterial and (mm as ShaderMaterial).shader != null and String((mm as ShaderMaterial).shader.resource_path).ends_with("hemp_cloth.gdshader"):
+			mat_ok = true
+			break
+	check.call("hemp_shader_mat", mat_ok)
+	# 6) 已拥有不可重复制作、不扣材料
+	player.inv["cloth"] = 10
+	check.call("no_double_craft", (not player.gear_craft("hemp_vest")) and int(player.inv["cloth"]) == 10)
+	# 7) 脱下背心：节点清空、未穿；短裤仍穿
+	player.toggle_gear("hemp_vest")
+	check.call("toggle_vest_off", (not player.is_gear_on("hemp_vest")) and String(m.gear_worn["vest"]) == "" and (m._gear_nodes.get("vest", []) as Array).is_empty() and player.is_gear_on("hemp_shorts"))
+	# 8) 再穿上背心
+	player.toggle_gear("hemp_vest")
+	check.call("toggle_vest_on", player.is_gear_on("hemp_vest") and (m._gear_nodes["vest"] as Array).size() >= 14)
+	# 9) 脱短裤：白短裤恢复可见、装备节点清空
+	player.toggle_gear("hemp_shorts")
+	var base_vis1 := true
+	for mi in m._base_shorts_mis:
+		if not (mi as MeshInstance3D).visible:
+			base_vis1 = false
+	check.call("toggle_shorts_off_base_back", (not player.is_gear_on("hemp_shorts")) and base_vis1 and (m._gear_nodes.get("shorts", []) as Array).is_empty())
+	# 10) 再穿短裤：白短裤再次隐藏
+	player.toggle_gear("hemp_shorts")
+	var hidden2 := true
+	for mi in m._base_shorts_mis:
+		if (mi as MeshInstance3D).visible:
+			hidden2 = false
+	check.call("toggle_shorts_on_base_hidden", player.is_gear_on("hemp_shorts") and hidden2)
+	# 11) 走跑若干帧：装备节点仍挂在对应关节下（随骨架动）、不报错
+	m.equip_weapon("machete")
+	player.demo_move = Vector3(0.0, 0.0, -1.0)
+	for i in 30:
+		await get_tree().physics_frame
+	player.demo_move = Vector3.ZERO
+	var still_parented := true
+	for nn in (m._gear_nodes.get("vest", []) as Array):
+		if not is_instance_valid(nn) or (nn as Node3D).get_parent() != m.torso:
+			still_parented = false
+	for nn in (m._gear_nodes.get("shorts", []) as Array):
+		if not is_instance_valid(nn) or (nn as Node3D).get_parent() == null:
+			still_parented = false
+	check.call("gear_follows_rig", still_parented and player.is_gear_on("hemp_vest") and player.is_gear_on("hemp_shorts"))
+	# 12) 真实 HUD 路径：打开背包 → 点第 4 页签 → 脱背心按钮 → 穿背心按钮
+	player.gear_owned = {"hemp_shorts": true, "hemp_vest": true}
+	hud.open_bag()
+	hud._touch_down(881, hud._bag_tab_rect(3).get_center())
+	hud._touch_up(881)
+	var tab_ok: bool = hud.bag_tab == 3 and hud.bag_open
+	hud._touch_down(882, hud._bag_gear_btn_rect(1).get_center())
+	hud._touch_up(882)
+	var off_ok: bool = not player.is_gear_on("hemp_vest")
+	hud._touch_down(883, hud._bag_gear_btn_rect(1).get_center())
+	hud._touch_up(883)
+	check.call("hud_click_toggle_vest", tab_ok and off_ok and player.is_gear_on("hemp_vest"))
+	hud.close_bag()
+	print("GEAR_RESULT pass=%d fail=%d items=%s" % [int(cnts["pass"]), int(cnts["fail"]), ",".join(results)])
+	get_tree().quit(0 if int(cnts["fail"]) == 0 else 1)
+
+
+func _setup_geardemo() -> void:
+	player.demo_control = false
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.demo_crouch = false
+	player.global_position = Vector3(0.0, 0.0, 3.0)
+	player.velocity = Vector3.ZERO
+	player.reset_motion()
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.facing = Vector3(0.0, 0.0, -1.0)
+	player.hp = player.MAX_HP
+	player.hp_changed.emit(player.hp, player.MAX_HP)
+	player.model.set_gun_aim(false)
+	player.model.equip_weapon("machete")
+	# 重置为素体（白短裤 + 裸上身）
+	player.gear_on = {"vest": "", "shorts": ""}
+	player.gear_owned = {"hemp_shorts": false, "hemp_vest": false}
+	player.model.set_gear("vest", "")
+	player.model.set_gear("shorts", "")
+	player.inv["cloth"] = 8
+	if hud != null:
+		hud.touch_ui = true
+		hud.visible = true
+		hud.title_alpha = 0.0
+		hud.close_bag()
+		hud.bag_tab = 0
+		hud.show_toast("v0.73 穿戴装备：粗麻短裤 + 粗麻背心（采麻布手缝）")
+	# 清理演示区（营地空地）并摆两丛麻
+	for r in get_tree().get_nodes_in_group("resources"):
+		if is_instance_valid(r) and (r as Node3D).global_position.distance_to(Vector3(0.0, 0.0, 0.0)) < 14.0:
+			r.queue_free()
+	var keep_t := []
+	for t in _trees:
+		if t != null and is_instance_valid(t):
+			keep_t.append(t)
+	_trees.clear()
+	for t in keep_t:
+		_trees.append(t)
+	for cr in _crates.duplicate():
+		if cr != null and is_instance_valid(cr) and (cr as Node3D).global_position.distance_to(Vector3(0.0, 0.0, 0.0)) < 14.0:
+			_crates.erase(cr)
+			cr.queue_free()
+	for z in get_tree().get_nodes_in_group("zombies"):
+		z.queue_free()
+	_spawn_hemp(Vector3(0.0, 0.0, -1.95), 9401, 1.0)
+	_spawn_hemp(Vector3(1.25, 0.0, -1.95), 9402, 1.0)
+	_cam_pos = player.global_position + CAM_OFFSET
+	_gear_step = 0
+	_gear_t = 0.0
+	_gear_done = false
+
+
+func _run_geardemo(delta: float) -> void:
+	_gear_t += delta
+	match _gear_step:
+		0:
+			if _gear_t >= 1.0:
+				_gear_step = 1
+				_gear_t = 0.0
+				_ud_tap(hud._bag_c(), 201)
+				hud.show_toast("① 素体（白短裤 + 裸上身）→ 打开背包，第 4 页签「穿戴装备」")
+		1:
+			if _gear_t >= 0.6:
+				_gear_step = 2
+				_gear_t = 0.0
+				_ud_tap(hud._bag_tab_rect(3).get_center(), 202)
+				hud.show_toast("② 点「穿戴装备」：粗麻短裤 布×3 · 粗麻背心 布×4（采麻布手缝）")
+		2:
+			if _gear_t >= 1.5:
+				_gear_step = 3
+				_gear_t = 0.0
+				_ud_tap(hud._bag_gear_btn_rect(0).get_center(), 203)
+				hud.show_toast("③ 点「制作 布×3」→ 缝好粗麻短裤并自动穿上（盖住素体白短裤）")
+		3:
+			if _gear_t >= 1.9:
+				_gear_step = 4
+				_gear_t = 0.0
+				_ud_tap(hud._bag_gear_btn_rect(1).get_center(), 204)
+				hud.show_toast("④ 点「制作 布×4」→ 缝好粗麻背心并自动穿上（麻绳腰带 + 侧缝绑绳）")
+		4:
+			if _gear_t >= 2.1:
+				print("[GEARDEMO] crafted: cloth=%d vest=%s shorts=%s" % [int(player.inv.get("cloth", 0)), String(player.gear_on["vest"]), String(player.gear_on["shorts"])])
+				_gear_step = 5
+				_gear_t = 0.0
+				_ud_tap(hud._bag_close_rect().get_center(), 205)
+				hud.show_toast("⑤ 关背包：粗麻背心 + 粗麻短裤已穿好 → 走动 / 弯腰采麻看贴身")
+		5:
+			if _gear_t >= 0.7:
+				_gear_step = 6
+				_gear_t = 0.0
+		6:
+			if _ud_steer(Vector3(0.0, 0.0, -1.0), 0.62):
+				hud.move_vec = Vector2.ZERO
+				_gear_step = 7
+				_gear_t = 0.0
+				hud._touch_down(206, hud._fire_c())
+				hud.show_toast("⑥ 穿着粗麻装采麻：背心随躯干俯身、短裤跟着腿（粗麻须条垂在裤脚）")
+		7:
+			if _gear_t >= 2.8:
+				hud._touch_up(206)
+				hud.move_vec = Vector2.ZERO
+				hud.show_toast("⑦ 采完麻 → 回背包试「脱下 / 穿上」")
+				_gear_step = 8
+				_gear_t = 0.0
+		8:
+			if _gear_t >= 0.5:
+				_gear_step = 9
+				_gear_t = 0.0
+				_ud_tap(hud._bag_c(), 207)
+		9:
+			if _gear_t >= 0.5:
+				_gear_step = 10
+				_gear_t = 0.0
+				_ud_tap(hud._bag_tab_rect(3).get_center(), 208)
+				hud.show_toast("⑧ 已拥有可随时穿脱：先点背心「脱下」→ 露出素体上身")
+		10:
+			if _gear_t >= 0.9:
+				_gear_step = 11
+				_gear_t = 0.0
+				_ud_tap(hud._bag_gear_btn_rect(1).get_center(), 209)
+				hud.show_toast("⑨ 脱掉背心 → 上身回到素体（粗麻短裤仍穿着）")
+		11:
+			if _gear_t >= 0.8:
+				_gear_step = 12
+				_gear_t = 0.0
+				_ud_tap(hud._bag_close_rect().get_center(), 210)
+		12:
+			if _gear_t >= 1.9:
+				_gear_step = 13
+				_gear_t = 0.0
+				_ud_tap(hud._bag_c(), 211)
+				hud.show_toast("⑩ 脱掉背心的样子：素体上身 + 粗麻短裤 → 回背包再穿回背心")
+		13:
+			if _gear_t >= 0.5:
+				_gear_step = 14
+				_gear_t = 0.0
+				_ud_tap(hud._bag_tab_rect(3).get_center(), 212)
+		14:
+			if _gear_t >= 0.8:
+				_gear_step = 15
+				_gear_t = 0.0
+				_ud_tap(hud._bag_gear_btn_rect(1).get_center(), 213)
+				hud.show_toast("⑪ 点背心「穿上」→ 粗麻背心罩回躯干")
+		15:
+			if _gear_t >= 0.8:
+				_gear_step = 16
+				_gear_t = 0.0
+				_ud_tap(hud._bag_close_rect().get_center(), 214)
+				hud.show_toast("v0.73 粗麻背心 + 粗麻短裤：可制作 / 可穿脱 / 贴身跟骨")
+		16:
+			if _gear_t >= 1.5 and not _gear_done:
+				_gear_done = true
+				print("GEAR_DEMO_RESULT vest=%s shorts=%s owned_vest=%s owned_shorts=%s cloth=%d" % [String(player.gear_on["vest"]), String(player.gear_on["shorts"]), str(bool(player.gear_owned["hemp_vest"])), str(bool(player.gear_owned["hemp_shorts"])), int(player.inv.get("cloth", 0))])
+
+
+func _setup_gearshot() -> void:
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.demo_crouch = false
+	player.global_position = Vector3(0.0, 0.0, 20.0)
+	player.velocity = Vector3.ZERO
+	player.reset_motion()
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.facing = Vector3(0.0, 0.0, -1.0)
+	player.model.set_gun_aim(false)
+	player.model.equip_weapon("machete")
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if is_instance_valid(z) and (z as Node3D).global_position.distance_to(player.global_position) < 20.0:
+			z.queue_free()
+	player.inv["cloth"] = 12
+	player.gear_owned = {"hemp_shorts": false, "hemp_vest": false}
+	player.gear_on = {"vest": "", "shorts": ""}
+	player.model.set_gear("vest", "")
+	player.model.set_gear("shorts", "")
+	player.gear_craft("hemp_shorts")
+	player.gear_craft("hemp_vest")
+	if hud != null:
+		hud.visible = false
+	_gs_t = 0.0
+	_gs_shots = [
+		[Vector3(0.55, 1.38, -2.30), Vector3(0.0, 1.00, 0.0)],
+		[Vector3(-2.45, 1.30, -0.35), Vector3(0.0, 1.00, 0.0)],
+		[Vector3(0.50, 1.40, 2.35), Vector3(0.0, 1.00, 0.0)],
+		[Vector3(0.42, 1.52, -1.30), Vector3(0.0, 1.30, 0.0)],
+		[Vector3(0.40, 1.02, -1.32), Vector3(0.0, 0.90, 0.0)],
+		[Vector3(-0.95, 1.38, 1.65), Vector3(0.0, 1.05, 0.0)],
+	]
+
+
+func _run_gearshot(delta: float) -> void:
+	_gs_t += delta
+	var dur := 1.05
+	var idx := mini(int(_gs_t / dur), _gs_shots.size() - 1)
+	var local_t := fmod(_gs_t, dur)
+	if local_t >= 0.80 and not has_meta("gs_shot_%d" % idx):
+		set_meta("gs_shot_%d" % idx, true)
+		var img := get_viewport().get_texture().get_image()
+		if img != null:
+			var outp := "/tmp/gear_shot_%d.png" % idx
+			img.save_png(outp)
+			print("GEARSHOT_SAVED ", outp)
+
+
+func _run_gearshot_cam(_delta: float) -> void:
+	if _gs_shots.is_empty():
+		return
+	var idx := mini(int(_gs_t / 1.05), _gs_shots.size() - 1)
+	var cu := player.global_position
+	var off: Vector3 = _gs_shots[idx][0]
+	var look: Vector3 = _gs_shots[idx][1]
+	cam.global_position = cu + off
+	cam.look_at(cu + look, Vector3.UP)
+	cam.h_offset = 0.0
+	cam.v_offset = 0.0

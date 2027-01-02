@@ -187,6 +187,13 @@ var _t := 0.0
 var hunch := 0.0
 # v0.53 丧尸去木偶收势 + 吃尸体
 var hide_backpack := false
+# v0.73 穿戴装备：slot = "vest" / "shorts"，id = ""（空）或 "hemp_vest" / "hemp_shorts"
+var gear_worn := {"vest": "", "shorts": ""}
+var _gear_nodes := {}        # slot -> Array[Node3D] 本次穿上的网格实例（脱下时释放）
+var _gear_mats := {}         # slot -> Array[Material]
+var _base_shorts_mis: Array = []   # 素体白短裤的网格（穿上短裤装备时隐藏）
+var _hemp_shader: Shader
+const HEMP_SHADER_PATH := "res://shaders/hemp_cloth.gdshader"
 # v0.72 主角素体：纯肉色 + 白短裤（方便后续叠加装备）；三种纯色肤色可选（黄/白/黑），build("player") 前设置或命令行 --skin white|yellow|black
 var skin_tone := "yellow"
 const SKIN_TONES := {
@@ -810,8 +817,9 @@ func _build_zombie_head(parent: Node3D, p: Dictionary, s: float, brute: bool) ->
 func _build_player(p: Dictionary) -> void:
 	# ———————— v0.72 素体（纯肉色 + 一条白短裤，方便后续叠穿装备）————————
 	# 骨盆 = 白短裤裤身（胯部平滑放样）+ 顶部松紧腰头
+	_base_shorts_mis.clear()
 	pelvis = _node(root_visual, Vector3(0.0, 0.90, 0.0))
-	_smooth(pelvis, ModelKit.loft([
+	_base_shorts_mis.append(_smooth(pelvis, ModelKit.loft([
 		Vector4(0.0, 0.0, -0.175, 0.0),
 		Vector4(0.156, 0.120, -0.145, 0.0),
 		Vector4(0.206, 0.142, -0.060, 0.0),
@@ -819,15 +827,15 @@ func _build_player(p: Dictionary) -> void:
 		Vector4(0.226, 0.146, 0.030, 0.0),
 		Vector4(0.202, 0.134, 0.085, 0.0),
 		Vector4(0.0, 0.0, 0.105, 0.0),
-	], 16), p["shorts"])
+	], 16), p["shorts"]))
 	# 松紧腰头（一圈略鼓的白色腰边）
-	_smooth(pelvis, ModelKit.loft([
+	_base_shorts_mis.append(_smooth(pelvis, ModelKit.loft([
 		Vector4(0.0, 0.0, 0.052, 0.0),
 		Vector4(0.224, 0.144, 0.062, 0.0),
 		Vector4(0.222, 0.143, 0.086, 0.0),
 		Vector4(0.210, 0.138, 0.104, 0.0),
 		Vector4(0.0, 0.0, 0.114, 0.0),
-	], 16), p["shorts_band"], Vector3.ZERO, 0.85)
+	], 16), p["shorts_band"], Vector3.ZERO, 0.85))
 
 	# ———————— 躯干（v0.72 裸上身素体：腰→胸→肩→颈 一整块平滑放样，纯肤色，胸宽腰窄倒三角）————————
 	torso = _node(root_visual, Vector3(0.0, 1.00, 0.0))
@@ -1013,7 +1021,7 @@ func _build_player(p: Dictionary) -> void:
 		_smooth(leg, ModelKit.bone(0.118, 0.100, 0.40, 14), p["skin"])
 		_smooth(leg, ModelKit.ellipsoid(0.090, 0.092, 0.094, Vector3(0.0, -0.40, 0.0), 6, 12), p["skin"])
 		# 白短裤裤腿（包住大腿上段约 18cm，裤脚外翻一圈）
-		_smooth(leg, ModelKit.loft([
+		_base_shorts_mis.append(_smooth(leg, ModelKit.loft([
 			Vector4(0.0, 0.0, 0.050, 0.0),
 			Vector4(0.126, 0.128, 0.020, 0.0),
 			Vector4(0.132, 0.132, -0.060, 0.0),
@@ -1021,7 +1029,7 @@ func _build_player(p: Dictionary) -> void:
 			Vector4(0.136, 0.136, -0.166, 0.0),
 			Vector4(0.132, 0.132, -0.176, 0.0),
 			Vector4(0.0, 0.0, -0.182, 0.0),
-		], 16), p["shorts"])
+		], 16), p["shorts"]))
 		var shin := _node(leg, Vector3(0.0, -0.40, 0.0))
 		# 光小腿（膝下 → 小腿肚后凸 → 脚踝收细）
 		_smooth(shin, ModelKit.loft([
@@ -1148,6 +1156,248 @@ func _build_player_details(p: Dictionary) -> void:
 		# 水壶盖 + 绑扎带
 		_cbox(torso, Vector3(0.040, 0.086, 0.040), Vector3(0.240, 0.130, 0.205), p["pack_dark"], 0.012)
 		_cbox(torso, Vector3(0.050, 0.014, 0.050), Vector3(0.240, 0.210, 0.205), p["wrap"], 0.005)
+
+
+# ———————————————— v0.73 穿戴装备：粗麻背心 / 粗麻短裤（程序化缝制，脱穿即时切换） ————————————————
+## 穿/脱一件装备：slot = "vest" / "shorts"；id = ""（脱掉）或 "hemp_vest" / "hemp_shorts"
+func set_gear(slot: String, id: String) -> void:
+	if not gear_worn.has(slot):
+		return
+	if String(gear_worn[slot]) == id:
+		return
+	_clear_gear(slot)
+	gear_worn[slot] = id
+	if id == "hemp_vest":
+		_build_hemp_vest(slot)
+	elif id == "hemp_shorts":
+		_build_hemp_shorts(slot)
+	if slot == "shorts":
+		# 穿上短裤：藏掉素体白短裤；脱下恢复
+		var covered := id != ""
+		for mi in _base_shorts_mis:
+			if is_instance_valid(mi):
+				(mi as MeshInstance3D).visible = not covered
+
+
+func is_gear_on(slot: String) -> bool:
+	return String(gear_worn.get(slot, "")) != ""
+
+
+func _clear_gear(slot: String) -> void:
+	if _gear_nodes.has(slot):
+		for n in _gear_nodes[slot]:
+			if is_instance_valid(n):
+				if n.get_parent() != null:
+					n.get_parent().remove_child(n)
+				n.queue_free()
+		_gear_nodes[slot] = []
+	if _gear_mats.has(slot):
+		_gear_mats[slot] = []
+
+
+func _gear_track(slot: String, n: Node3D) -> void:
+	if not _gear_nodes.has(slot):
+		_gear_nodes[slot] = []
+	(_gear_nodes[slot] as Array).append(n)
+
+
+func _hemp_mat(slot: String, base: Color, dark: Color, light: Color, scale_v: float = 720.0, dirt: float = 1.0) -> ShaderMaterial:
+	if _hemp_shader == null:
+		_hemp_shader = load(HEMP_SHADER_PATH)
+	var sm := ShaderMaterial.new()
+	sm.shader = _hemp_shader
+	sm.set_shader_parameter("base_color", base)
+	sm.set_shader_parameter("dark_color", dark)
+	sm.set_shader_parameter("light_color", light)
+	sm.set_shader_parameter("weave_scale", scale_v)
+	sm.set_shader_parameter("dirt", dirt)
+	if not _gear_mats.has(slot):
+		_gear_mats[slot] = []
+	(_gear_mats[slot] as Array).append(sm)
+	return sm
+
+
+## 装备网格件（用粗麻材质，挂到指定关节节点下并登记以便脱下时释放）
+func _gm(slot: String, parent: Node3D, mesh: ArrayMesh, mat: Material, pos: Vector3 = Vector3.ZERO, rot: Vector3 = Vector3.ZERO) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation = rot
+	parent.add_child(mi)
+	_gear_track(slot, mi)
+	return mi
+
+
+## 扁带状布条/麻绳：从 p0 到 p1 的倒角薄盒，ref 是朝外（布面法线）参考方向
+func _gseg(slot: String, parent: Node3D, p0: Vector3, p1: Vector3, w: float, th: float, mat: Material, ref: Vector3, bevel: float = 0.006) -> MeshInstance3D:
+	var d := p1 - p0
+	var ln := d.length()
+	if ln < 0.0005:
+		return null
+	var yv := d / ln
+	var zv := ref - yv * ref.dot(yv)
+	if zv.length() < 0.001:
+		zv = Vector3(0.0, 0.0, -1.0) - yv * (-yv.z)
+	zv = zv.normalized()
+	var xv := yv.cross(zv).normalized()
+	zv = xv.cross(yv).normalized()
+	var mi := MeshInstance3D.new()
+	mi.mesh = ModelKit.chamfer_box(Vector3(w, ln + 0.012, th), bevel)
+	mi.material_override = mat
+	mi.transform = Transform3D(Basis(xv, yv, zv), (p0 + p1) * 0.5)
+	parent.add_child(mi)
+	_gear_track(slot, mi)
+	return mi
+
+
+## 麻绳段（圆截面骨段）
+func _grope(slot: String, parent: Node3D, p0: Vector3, p1: Vector3, r0: float, r1: float, mat: Material) -> MeshInstance3D:
+	var d := p1 - p0
+	var ln := d.length()
+	if ln < 0.0005:
+		return null
+	var mi := _gm(slot, parent, ModelKit.bone(r0, r1, ln, 8), mat, (p0 + p1) * 0.5)
+	mi.basis = Basis(Quaternion(Vector3(0, 1, 0), d / ln))
+	return mi
+
+
+## 粗麻背心：无袖麻袋布汗衫（下摆垂在白短裤外）+ 粗麻肩带 + 麻绳腰带（打结垂两条绳头）+ 侧缝绑绳 + 补丁 + 毛边
+func _build_hemp_vest(slot: String) -> void:
+	if torso == null:
+		return
+	var m_main := _hemp_mat(slot, Color(0.72, 0.58, 0.36), Color(0.50, 0.39, 0.22), Color(0.88, 0.76, 0.50), 430.0, 1.0)
+	var m_patch := _hemp_mat(slot, Color(0.88, 0.76, 0.52), Color(0.60, 0.47, 0.27), Color(0.97, 0.88, 0.64), 400.0, 0.8)
+	var m_fray := _hemp_mat(slot, Color(0.84, 0.71, 0.48), Color(0.56, 0.44, 0.26), Color(0.95, 0.85, 0.62), 470.0, 0.7)
+	var m_rope := _hemp_mat(slot, Color(0.58, 0.45, 0.25), Color(0.32, 0.24, 0.12), Color(0.74, 0.60, 0.36), 520.0, 0.6)
+	# ① 背心主体（loft 筒：下摆外翻卷边 → 松垮到腋下 → 上沿卷进躯干内侧）
+	_gm(slot, torso, ModelKit.loft([
+		Vector4(0.0, 0.0, -0.042, 0.004),
+		Vector4(0.222, 0.186, -0.038, 0.004),
+		Vector4(0.238, 0.198, -0.030, 0.004),
+		Vector4(0.240, 0.198, 0.030, 0.003),
+		Vector4(0.236, 0.194, 0.105, 0.0),
+		Vector4(0.248, 0.198, 0.200, 0.0),
+		Vector4(0.266, 0.205, 0.300, 0.0),
+		Vector4(0.276, 0.209, 0.400, 0.0),
+		Vector4(0.270, 0.202, 0.438, 0.0),
+		Vector4(0.258, 0.192, 0.452, 0.0),
+		Vector4(0.232, 0.165, 0.456, 0.0),
+	], 20), m_main)
+	# ② 肩带（左右各一条，从胸前上沿翻过肩头到后背）
+	for sd in [-1.0, 1.0]:
+		# 贴着胸→肩斜面的无袖肩片（沿躯干曲面：胸前 y0.40 → 肩坡 → 肩顶 y0.549 → 后背）
+		var sp: Array = [
+			Vector3(0.106 * sd, 0.398, -0.190),
+			Vector3(0.110 * sd, 0.462, -0.176),
+			Vector3(0.112 * sd, 0.505, -0.134),
+			Vector3(0.112 * sd, 0.528, -0.088),
+			Vector3(0.110 * sd, 0.546, -0.030),
+			Vector3(0.108 * sd, 0.550, 0.000),
+			Vector3(0.110 * sd, 0.546, 0.030),
+			Vector3(0.112 * sd, 0.528, 0.086),
+			Vector3(0.112 * sd, 0.505, 0.130),
+			Vector3(0.110 * sd, 0.462, 0.174),
+			Vector3(0.106 * sd, 0.398, 0.186),
+		]
+		var refs: Array = [
+			Vector3(0.2 * sd, 0.05, -1.0), Vector3(0.2 * sd, 0.25, -1.0), Vector3(0.2 * sd, 0.55, -0.8),
+			Vector3(0.15 * sd, 0.9, -0.45), Vector3(0.1 * sd, 1.0, -0.2), Vector3(0.1 * sd, 1.0, 0.0),
+			Vector3(0.1 * sd, 1.0, 0.2), Vector3(0.15 * sd, 0.9, 0.45), Vector3(0.2 * sd, 0.55, 0.8),
+			Vector3(0.2 * sd, 0.25, 1.0),
+		]
+		for i in sp.size() - 1:
+			_gseg(slot, torso, sp[i], sp[i + 1], 0.086, 0.018, m_main, refs[i], 0.008)
+	# ③ 麻绳腰带（绕腰一圈的粗绳，正前偏左打结 + 两条垂下的绳头）
+	_gm(slot, torso, ModelKit.loft([
+		Vector4(0.0, 0.0, 0.050, 0.002),
+		Vector4(0.244, 0.202, 0.054, 0.002),
+		Vector4(0.252, 0.208, 0.070, 0.002),
+		Vector4(0.252, 0.208, 0.090, 0.002),
+		Vector4(0.244, 0.202, 0.104, 0.002),
+		Vector4(0.0, 0.0, 0.108, 0.002),
+	], 20), m_rope)
+	_gm(slot, torso, ModelKit.ellipsoid(0.030, 0.026, 0.020, Vector3.ZERO, 6, 10), m_rope, Vector3(0.066, 0.078, -0.212))
+	_grope(slot, torso, Vector3(0.070, 0.062, -0.214), Vector3(0.086, -0.012, -0.222), 0.011, 0.009, m_rope)
+	_grope(slot, torso, Vector3(0.086, -0.012, -0.222), Vector3(0.082, -0.070, -0.214), 0.009, 0.007, m_rope)
+	_grope(slot, torso, Vector3(0.056, 0.060, -0.214), Vector3(0.044, -0.004, -0.220), 0.011, 0.009, m_rope)
+	_grope(slot, torso, Vector3(0.044, -0.004, -0.220), Vector3(0.050, -0.052, -0.212), 0.009, 0.007, m_rope)
+	# ④ 左肋侧缝：竖绳 + 3 道交叉绑绳（手缝收边）
+	_grope(slot, torso, Vector3(-0.230, 0.110, 0.0), Vector3(-0.262, 0.330, 0.0), 0.008, 0.008, m_rope)
+	for bi in 3:
+		var by: float = 0.140 + 0.058 * float(bi)
+		var bx: float = -0.240 - 0.042 * (by - 0.110) / 0.22
+		_gseg(slot, torso, Vector3(bx, by - 0.018, -0.032), Vector3(bx, by + 0.018, 0.032), 0.016, 0.014, m_rope, Vector3(-1.0, 0.0, 0.0), 0.005)
+	# ⑤ 补丁（右胸 + 后背 + 左肩前，颜色略浅、歪歪扭扭手工缝上去）
+	_gm(slot, torso, ModelKit.chamfer_box(Vector3(0.082, 0.066, 0.014), 0.01), m_patch, Vector3(0.092, 0.312, -0.196), Vector3(0.0, 0.0, 0.10))
+	_gm(slot, torso, ModelKit.chamfer_box(Vector3(0.098, 0.082, 0.014), 0.012), m_patch, Vector3(-0.048, 0.236, 0.200), Vector3(0.0, 0.0, -0.08))
+	_gm(slot, torso, ModelKit.chamfer_box(Vector3(0.056, 0.050, 0.012), 0.008), m_patch, Vector3(-0.130, 0.404, -0.176), Vector3(0.0, 0.0, 0.16))
+	# ⑥ 下摆毛边（一圈垂下参差的粗麻须条）
+	for k in 18:
+		var a := TAU * (float(k) + 0.31) / 18.0
+		var fx: float = cos(a) * 0.226
+		var fz: float = sin(a) * 0.188 + 0.004
+		var fl: float = 0.014 + 0.022 * absf(sin(float(k) * 2.17 + 0.7))
+		_gseg(slot, torso, Vector3(fx, -0.036, fz), Vector3(fx * 1.02, -0.036 - fl, fz * 1.02), 0.018, 0.008, m_fray, Vector3(fx, -0.3, fz), 0.003)
+
+
+## 粗麻短裤：宽松麻袋布短裤（比素体白短裤大一圈、裤腿更长更垮，盖住白短裤）+ 麻绳裤腰 + 侧袋 + 补丁 + 毛边裤脚
+func _build_hemp_shorts(slot: String) -> void:
+	if pelvis == null or leg_l == null or leg_r == null:
+		return
+	var m_main := _hemp_mat(slot, Color(0.68, 0.55, 0.34), Color(0.47, 0.36, 0.21), Color(0.85, 0.72, 0.47), 420.0, 1.0)
+	var m_patch := _hemp_mat(slot, Color(0.86, 0.73, 0.50), Color(0.58, 0.45, 0.26), Color(0.96, 0.86, 0.62), 390.0, 0.9)
+	var m_fray := _hemp_mat(slot, Color(0.82, 0.69, 0.46), Color(0.54, 0.42, 0.25), Color(0.94, 0.83, 0.60), 470.0, 0.7)
+	var m_rope := _hemp_mat(slot, Color(0.58, 0.45, 0.25), Color(0.32, 0.24, 0.12), Color(0.74, 0.60, 0.36), 520.0, 0.6)
+	# ① 裤身（骨盆处松垮麻布）
+	_gm(slot, pelvis, ModelKit.loft([
+		Vector4(0.0, 0.0, -0.202, 0.0),
+		Vector4(0.162, 0.130, -0.188, 0.0),
+		Vector4(0.218, 0.156, -0.080, 0.0),
+		Vector4(0.236, 0.160, -0.012, 0.0),
+		Vector4(0.230, 0.158, 0.045, 0.0),
+		Vector4(0.208, 0.146, 0.100, 0.0),
+		Vector4(0.0, 0.0, 0.114, 0.0),
+	], 18), m_main)
+	# ② 裤腰麻绳（绕腰一圈 + 正前打结 + 两条抽绳头）
+	_gm(slot, pelvis, ModelKit.loft([
+		Vector4(0.0, 0.0, 0.074, 0.0),
+		Vector4(0.214, 0.150, 0.078, 0.0),
+		Vector4(0.220, 0.154, 0.092, 0.0),
+		Vector4(0.220, 0.154, 0.108, 0.0),
+		Vector4(0.208, 0.146, 0.120, 0.0),
+		Vector4(0.0, 0.0, 0.124, 0.0),
+	], 18), m_rope)
+	_gm(slot, pelvis, ModelKit.ellipsoid(0.026, 0.022, 0.018, Vector3.ZERO, 6, 10), m_rope, Vector3(0.038, 0.094, -0.168))
+	_grope(slot, pelvis, Vector3(0.042, 0.080, -0.170), Vector3(0.058, 0.006, -0.176), 0.010, 0.008, m_rope)
+	_grope(slot, pelvis, Vector3(0.058, 0.006, -0.176), Vector3(0.054, -0.050, -0.168), 0.008, 0.006, m_rope)
+	_grope(slot, pelvis, Vector3(0.028, 0.080, -0.170), Vector3(0.012, 0.014, -0.176), 0.010, 0.008, m_rope)
+	_grope(slot, pelvis, Vector3(0.012, 0.014, -0.176), Vector3(0.014, -0.038, -0.168), 0.008, 0.006, m_rope)
+	# ③ 裤腿（左右各一条：宽松垮到大腿中下段，裤脚外翻再收进大腿内侧）
+	for side in [-1, 1]:
+		var leg: Node3D = leg_l if side < 0 else leg_r
+		_gm(slot, leg, ModelKit.loft([
+			Vector4(0.0, 0.0, 0.082, 0.0),
+			Vector4(0.136, 0.140, 0.058, 0.0),
+			Vector4(0.148, 0.148, -0.020, 0.0),
+			Vector4(0.152, 0.152, -0.120, 0.0),
+			Vector4(0.158, 0.158, -0.230, 0.0),
+			Vector4(0.166, 0.166, -0.278, 0.0),
+			Vector4(0.158, 0.158, -0.296, 0.0),
+			Vector4(0.106, 0.106, -0.300, 0.0),
+		], 16), m_main)
+		# 外侧贴袋 + 袋盖
+		_gm(slot, leg, ModelKit.chamfer_box(Vector3(0.028, 0.108, 0.094), 0.012), m_patch, Vector3(0.148 * side, -0.140, -0.012))
+		_gm(slot, leg, ModelKit.chamfer_box(Vector3(0.034, 0.032, 0.102), 0.01), m_main, Vector3(0.148 * side, -0.072, -0.012))
+		# 裤脚毛边（一圈参差的粗麻须条）
+		for k in 10:
+			var a2 := TAU * (float(k) + 0.37) / 10.0
+			var fx: float = cos(a2) * 0.158
+			var fz: float = sin(a2) * 0.158
+			var fl: float = 0.016 + 0.024 * absf(sin(float(k) * 2.3 + float(side)))
+			_gseg(slot, leg, Vector3(fx, -0.290, fz), Vector3(fx * 1.02, -0.290 - fl, fz * 1.02), 0.020, 0.008, m_fray, Vector3(fx, -0.3, fz), 0.003)
+	# ④ 左腿前侧补丁
+	_gm(slot, leg_l, ModelKit.chamfer_box(Vector3(0.086, 0.074, 0.014), 0.01), m_patch, Vector3(-0.012, -0.196, -0.151), Vector3(0.0, 0.0, 0.12))
 
 
 ## 左手手指骨段（挂到 fore_l，并登记进 _left_palm_meshes 以便拿双持枪时自动隐藏）
