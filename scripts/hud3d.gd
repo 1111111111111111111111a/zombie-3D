@@ -2987,34 +2987,29 @@ func _world_biome_rect(i: int) -> Rect2:
 
 
 func _world_name_rect() -> Rect2:
-	return Rect2(_world_right_x(), _world_panel_rect().position.y + 278.0, 388.0, 44.0)
+	return Rect2(_world_right_x(), _world_panel_rect().position.y + 300.0, 388.0, 44.0)
 
 
 func _world_create_rect() -> Rect2:
-	return Rect2(_world_right_x(), _world_panel_rect().position.y + 356.0, 318.0, 52.0)
+	return Rect2(_world_right_x(), _world_panel_rect().position.y + 358.0, 318.0, 50.0)
 
 
 func _world_clear_rect() -> Rect2:
-	return Rect2(_world_right_x() + 334.0, _world_panel_rect().position.y + 356.0, 154.0, 52.0)
+	return Rect2(_world_right_x() + 334.0, _world_panel_rect().position.y + 358.0, 154.0, 50.0)
 
 
-func _world_row_rect(i: int) -> Rect2:
-	return Rect2(_world_right_x(), _world_panel_rect().position.y + 478.0 + float(i) * 40.0, _world_right_w(), 38.0)
-
-
-func _world_row_enter_rect(i: int) -> Rect2:
-	var rr := _world_row_rect(i)
-	return Rect2(rr.position.x + rr.size.x - 184.0, rr.position.y + 2.0, 104.0, 34.0)
-
-
-func _world_row_del_rect(i: int) -> Rect2:
-	var rr := _world_row_rect(i)
-	return Rect2(rr.position.x + rr.size.x - 72.0, rr.position.y + 2.0, 68.0, 34.0)
-
-
-func _world_pager_rect(which: int) -> Rect2:
-	var base_y := _world_panel_rect().position.y + 644.0
-	return Rect2(_world_right_x() + _world_right_w() - 170.0 + float(which) * 92.0, base_y, 74.0, 26.0)
+func _world_delete_badge_rect(r: Dictionary) -> Rect2:
+	# 地图上区域块右上角的删除小 ×（营地不可删；太小的 1 格块不显示）
+	if int(r.get("id", 0)) == 0:
+		return Rect2()
+	var rr := _world_cell_px(int(r.get("cx", 0)), int(r.get("cz", 0)), int(r.get("cw", 1)), int(r.get("ch", 1)))
+	# 够大的块把 × 放在块内右上角，避免压到区域中心；1 格小块把 × 贴在块右上角外侧一半
+	var ctr: Vector2
+	if rr.size.x >= 32.0 and rr.size.y >= 32.0:
+		ctr = Vector2(rr.end.x - 9.0, rr.position.y + 9.0)
+	else:
+		ctr = Vector2(rr.end.x - 1.0, rr.position.y + 1.0)
+	return Rect2(ctr.x - 7.0, ctr.y - 7.0, 14.0, 14.0)
 
 
 func _world_sel_cells() -> Rect2i:
@@ -3142,30 +3137,18 @@ func _world_click(pos: Vector2) -> bool:
 		else:
 			_world_show_msg("请先在地图上框选一块不与已有区域重叠的格子")
 		return true
-	# 已有区域列表
-	if world_ref != null:
-		var total: int = world_ref.regions.size()
-		var pages := maxi(1, int(ceil(float(total) / 4.0)))
-		world_page = clampi(world_page, 0, pages - 1)
-		if pages > 1:
-			if _world_pager_rect(0).has_point(pos) and world_page > 0:
-				world_page -= 1
+	# 世界地图上先判删除 ×（1 格小块的 × 会探出块外一点），再判点区域块/图标 → 前往该区域
+	if mr.has_point(pos) and world_ref != null:
+		for r in world_ref.regions:
+			var br := _world_delete_badge_rect(r)
+			if br.size.x > 0.0 and br.has_point(pos):
+				trigger_ui("world_delete:%d" % int(r.get("id", -1)))
 				return true
-			if _world_pager_rect(1).has_point(pos) and world_page < pages - 1:
-				world_page += 1
-				return true
-		for row in 6:
-			var idx := world_page * 4 + row
-			if idx >= total or row >= 4:
-				break
-			var r: Dictionary = world_ref.regions[idx]
-			var rid := int(r.get("id", -1))
-			if _world_row_enter_rect(row).has_point(pos):
-				trigger_ui("world_enter:%d" % rid)
-				return true
-			if rid != 0 and _world_row_del_rect(row).has_point(pos):
-				trigger_ui("world_delete:%d" % rid)
-				return true
+		var cell := _world_pos_to_cell(pos)
+		var reg: Dictionary = world_ref.region_at_cell(cell.x, cell.y)
+		if not reg.is_empty():
+			trigger_ui("world_enter:%d" % int(reg.get("id", -1)))
+			return true
 	if mr.has_point(pos):
 		var cell := _world_pos_to_cell(pos)
 		world_dragging = true
@@ -3220,28 +3203,113 @@ func _world_btn(c: Control, rect: Rect2, text: String, enabled: bool, active: bo
 	_draw_outlined(c, Vector2(rect.position.x, rect.position.y + rect.size.y * 0.5 + 6.0), text, 17 if rect.size.y < 40.0 else 19, col, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 3)
 
 
+func _world_cur_tag(c: Control, rr: Rect2) -> void:
+	# 当前所在区域左上角金色「当前」小牌
+	var tr := Rect2(rr.position.x + 5.0, rr.position.y + 5.0, 40.0, 17.0)
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.92, 0.72, 0.26, 0.96)
+	sb.set_corner_radius_all(4)
+	c.draw_style_box(sb, tr)
+	_draw_outlined(c, Vector2(tr.position.x, tr.position.y + 13.0), "当前", 11, Color(0.16, 0.11, 0.04), HORIZONTAL_ALIGNMENT_CENTER, tr.size.x, 1)
+
+
+func _world_biome_icon(c: Control, biome: String, ctr: Vector2, size: float, col: Color) -> void:
+	# 按地形画一枚小图标（世界地图区域块与图例共用）：s ≈ 图标半高（像素）
+	var s := size
+	var dark := Color(col.r * 0.32, col.g * 0.32, col.b * 0.32, col.a)
+	match biome:
+		"camp":
+			# 帐篷 + 篝火
+			c.draw_colored_polygon(PackedVector2Array([ctr + Vector2(-s * 0.95, s * 0.72), ctr + Vector2(-s * 0.25, -s * 0.78), ctr + Vector2(s * 0.45, s * 0.72)]), col)
+			c.draw_colored_polygon(PackedVector2Array([ctr + Vector2(-s * 0.25, -s * 0.78), ctr + Vector2(s * 0.12, s * 0.72), ctr + Vector2(-s * 0.02, s * 0.72)]), dark)
+			c.draw_colored_polygon(PackedVector2Array([ctr + Vector2(s * 0.52, -s * 0.10), ctr + Vector2(s * 1.05, s * 0.72), ctr + Vector2(s * 0.25, s * 0.72)]), col.darkened(0.12))
+			c.draw_colored_polygon(PackedVector2Array([ctr + Vector2(s * 0.20, s * 0.78), ctr + Vector2(s * 0.40, s * 0.10), ctr + Vector2(s * 0.60, s * 0.78)]), Color(1.0, 0.66, 0.24, 1.0))
+		"wasteland":
+			# 裂地荒原：两块石头 + 裂缝
+			c.draw_colored_polygon(PackedVector2Array([ctr + Vector2(-s * 0.95, s * 0.62), ctr + Vector2(-s * 0.70, -s * 0.25), ctr + Vector2(-s * 0.12, -s * 0.62), ctr + Vector2(s * 0.18, s * 0.10), ctr + Vector2(s * 0.05, s * 0.62)]), col)
+			c.draw_colored_polygon(PackedVector2Array([ctr + Vector2(s * 0.18, s * 0.62), ctr + Vector2(s * 0.48, 0.02), ctr + Vector2(s * 0.92, s * 0.20), ctr + Vector2(s * 0.98, s * 0.62)]), col.darkened(0.18))
+			c.draw_line(ctr + Vector2(-s * 0.95, s * 0.68), ctr + Vector2(s * 0.98, s * 0.68), dark, maxf(1.4, s * 0.14), true)
+		"woods":
+			# 两层松树 + 树干
+			c.draw_colored_polygon(PackedVector2Array([ctr + Vector2(0.0, -s), ctr + Vector2(s * 0.72, s * 0.12), ctr + Vector2(-s * 0.72, s * 0.12)]), col)
+			c.draw_colored_polygon(PackedVector2Array([ctr + Vector2(0.0, -s * 0.32), ctr + Vector2(s * 0.92, s * 0.62), ctr + Vector2(-s * 0.92, s * 0.62)]), col.darkened(0.10))
+			c.draw_rect(Rect2(ctr + Vector2(-s * 0.16, s * 0.56), Vector2(s * 0.32, s * 0.42)), dark)
+		"town":
+			# 小楼：墙体 + 屋顶 + 门窗
+			c.draw_rect(Rect2(ctr + Vector2(-s * 0.72, -s * 0.12), Vector2(s * 1.44, s * 0.88)), col)
+			c.draw_colored_polygon(PackedVector2Array([ctr + Vector2(-s * 0.98, -s * 0.10), ctr + Vector2(0.0, -s * 0.92), ctr + Vector2(s * 0.98, -s * 0.10)]), col.darkened(0.16))
+			c.draw_rect(Rect2(ctr + Vector2(-s * 0.18, s * 0.24), Vector2(s * 0.36, s * 0.52)), dark)
+			c.draw_rect(Rect2(ctr + Vector2(s * 0.26, -s * 0.02), Vector2(s * 0.24, s * 0.24)), dark)
+		"industrial":
+			# 厂房 + 锯齿屋顶 + 烟囱
+			c.draw_rect(Rect2(ctr + Vector2(-s * 0.95, -s * 0.08), Vector2(s * 1.45, s * 0.80)), col)
+			for k in 3:
+				var x0 := ctr.x - s * 0.95 + float(k) * s * 0.48
+				c.draw_colored_polygon(PackedVector2Array([Vector2(x0, ctr.y - s * 0.08), Vector2(x0 + s * 0.48, ctr.y - s * 0.56), Vector2(x0 + s * 0.48, ctr.y - s * 0.08)]), col.darkened(0.16))
+			c.draw_rect(Rect2(ctr + Vector2(s * 0.52, -s * 0.95), Vector2(s * 0.30, s * 0.88)), col.darkened(0.22))
+			c.draw_rect(Rect2(ctr + Vector2(-s * 0.55, s * 0.26), Vector2(s * 0.26, s * 0.30)), dark)
+			c.draw_rect(Rect2(ctr + Vector2(-s * 0.12, s * 0.26), Vector2(s * 0.26, s * 0.30)), dark)
+		_:  # river
+			# 三道水波 + 岸线
+			for k in 3:
+				var yy := ctr.y - s * 0.52 + float(k) * s * 0.48
+				var pts := PackedVector2Array()
+				for j in 7:
+					var xx := ctr.x - s * 0.95 + float(j) / 6.0 * s * 1.9
+					pts.append(Vector2(xx, yy + sin(float(j) * 1.9 + float(k) * 0.8) * s * 0.15))
+				c.draw_polyline(pts, col if k != 1 else col.darkened(0.14), maxf(1.5, s * 0.18), true)
+			c.draw_line(ctr + Vector2(-s * 0.95, s * 0.86), ctr + Vector2(s * 0.95, s * 0.86), dark, maxf(1.2, s * 0.12), true)
+
+
 func _draw_world_panel(c: Control) -> void:
-	c.draw_rect(Rect2(0.0, 0.0, _w, _h), Color(0.015, 0.02, 0.02, 0.74))
+	c.draw_rect(Rect2(0.0, 0.0, _w, _h), Color(0.012, 0.016, 0.016, 0.88))
 	var pr := _world_panel_rect()
+	# 面板实底（避免透出背后场景，看着像悬空没底）
+	c.draw_rect(pr.grow(-2.0), Color(0.070, 0.082, 0.076, 1.0))
 	c.draw_style_box(_sb_panel, pr)
 	var mr := _world_map_rect()
 	# 标题
 	_draw_outlined(c, pr.position + Vector2(30.0, 38.0), "世界地图", 27, Color(0.99, 0.93, 0.78), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
-	_draw_outlined(c, Vector2(mr.position.x, mr.position.y - 8.0), "1024×1024m · 每格 32m · 点选或拖框圈地，再选地形生成局部地图", 13, Color(0.72, 0.76, 0.70), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	_draw_outlined(c, Vector2(mr.position.x, mr.position.y - 8.0), "1024×1024m · 每格 32m · 点地图上的区域图标直接前往；空白格拖框可划新区域", 13, Color(0.72, 0.76, 0.70), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
 	_world_btn(c, _world_close_rect(), "关闭", true, false)
 
-	# —— 地图底 ——
-	c.draw_rect(mr, Color(0.065, 0.080, 0.074, 1.0))
+	# —— 地图底：深色外框 + 明显的地图底色 + 淡淡的地形色斑（不是纯黑空底）——
+	c.draw_rect(mr.grow(5.0), Color(0.025, 0.032, 0.030, 1.0))
+	c.draw_rect(mr.grow(5.0), Color(0.96, 0.79, 0.38, 0.42), false, 1.6)
+	c.draw_rect(mr, Color(0.155, 0.195, 0.175, 1.0))
+	# 地表色斑：按格子坐标用固定公式铺几片大地形色，给空白处一层“地图底”质感
 	var side := _world_cell_side()
+	var patches := [
+		[Vector2(0.20, 0.26), Vector2(0.30, 0.22), Color(0.34, 0.46, 0.30, 0.14)],
+		[Vector2(0.74, 0.20), Vector2(0.26, 0.30), Color(0.40, 0.38, 0.30, 0.13)],
+		[Vector2(0.52, 0.56), Vector2(0.34, 0.26), Color(0.26, 0.34, 0.40, 0.13)],
+		[Vector2(0.22, 0.80), Vector2(0.28, 0.20), Color(0.38, 0.36, 0.26, 0.12)],
+		[Vector2(0.84, 0.78), Vector2(0.22, 0.24), Color(0.30, 0.42, 0.40, 0.12)],
+	]
+	for pt in patches:
+		var pc: Vector2 = pt[0]
+		var psz: Vector2 = pt[1]
+		var pcol: Color = pt[2]
+		c.draw_circle(Vector2(mr.position.x + pc.x * mr.size.x, mr.position.y + pc.y * mr.size.y), psz.x * mr.size.x * 0.55, pcol)
+		c.draw_circle(Vector2(mr.position.x + pc.x * mr.size.x + psz.x * mr.size.x * 0.35, mr.position.y + pc.y * mr.size.y), psz.y * mr.size.y * 0.45, pcol)
+	# 四边内阴影，让地图底看起来有厚度
+	for k in 6:
+		var ins := 2.0 + float(k) * 4.0
+		c.draw_rect(mr.grow(-ins), Color(0.0, 0.0, 0.0, 0.10), false, 5.0)
+	# 网格
 	for i in WorldRegionsConst.GRID + 1:
-		var a := 0.16 if i % 4 == 0 else 0.075
-		var col := Color(0.62, 0.72, 0.66, a)
+		var a := 0.26 if i % 4 == 0 else 0.12
+		var col := Color(0.74, 0.84, 0.76, a)
 		c.draw_line(Vector2(mr.position.x + float(i) * side, mr.position.y), Vector2(mr.position.x + float(i) * side, mr.end.y), col, 1.0)
 		c.draw_line(Vector2(mr.position.x, mr.position.y + float(i) * side), Vector2(mr.end.x, mr.position.y + float(i) * side), col, 1.0)
+	# 地图内描边
+	c.draw_rect(mr, Color(0.96, 0.88, 0.66, 0.55), false, 1.5)
 
-	# —— 已有区域 ——
+	# —— 地图上的所有区域块（直接点图标前往）——
 	if world_ref != null:
+		var cur_id: int = int(region_info.get("id", -2)) if region_info.size() > 0 else 0
 		for r in world_ref.regions:
+			var rid := int(r.get("id", 0))
 			var cx := int(r.get("cx", 0))
 			var cz := int(r.get("cz", 0))
 			var cw := int(r.get("cw", 1))
@@ -3249,18 +3317,49 @@ func _draw_world_panel(c: Control) -> void:
 			var rr := _world_cell_px(cx, cz, cw, ch)
 			var biome := String(r.get("biome", "wasteland"))
 			var base: Color = world_ref.biome_color(biome)
-			var fill := base
-			fill.a = 0.82
+			var is_cur: bool = rid == cur_id
+			# 块底：投影 + 地形色 + 内描边
+			c.draw_rect(Rect2(rr.position + Vector2(2.0, 3.0), rr.size), Color(0.0, 0.0, 0.0, 0.42))
+			var fill := base.darkened(0.10)
+			fill.a = 0.94
 			c.draw_rect(rr.grow(-1.0), fill)
-			c.draw_rect(rr.grow(-1.0), Color(1.0, 0.94, 0.78, 0.72), false, 2.0 if int(r.get("id", 0)) == 0 else 1.5)
+			c.draw_rect(rr.grow(-3.0), Color(1.0, 1.0, 1.0, 0.10), false, 1.0)
+			if is_cur:
+				c.draw_rect(rr.grow(-1.0), Color(1.0, 0.82, 0.36, 0.98), false, 3.0)
+			else:
+				c.draw_rect(rr.grow(-1.0), Color(0.98, 0.94, 0.82, 0.62), false, 1.6)
 			var nm := String(r.get("name", ""))
 			var sz: Vector2i = world_ref.region_size_m(r)
-			var tw := minf(rr.size.x - 6.0, 230.0)
-			var small := rr.size.x < 90.0
-			if rr.size.x >= 36.0:
-				_draw_outlined(c, Vector2(rr.position.x + 3.0, rr.position.y + (16.0 if small else 18.0)), nm, 11 if small else 14, Color(0.99, 0.97, 0.90), HORIZONTAL_ALIGNMENT_LEFT, tw, 3)
-				if rr.size.y >= 40.0:
-					_draw_outlined(c, Vector2(rr.position.x + 3.0, rr.position.y + (31.0 if small else 35.0)), "%d×%dm" % [sz.x, sz.y], 10 if small else 12, Color(0.90, 0.92, 0.86), HORIZONTAL_ALIGNMENT_LEFT, tw, 3)
+			var icon_col := Color(0.99, 0.96, 0.86)
+			var w := rr.size.x
+			var h := rr.size.y
+			if w >= 96.0 and h >= 64.0:
+				# 大块：左侧图标 + 右侧名称/尺寸
+				_world_biome_icon(c, biome, Vector2(rr.position.x + 22.0, rr.position.y + h * 0.5 - 2.0), minf(30.0, h * 0.42), icon_col)
+				_draw_outlined(c, Vector2(rr.position.x + 42.0, rr.position.y + 24.0), nm, 16, Color(0.99, 0.97, 0.90), HORIZONTAL_ALIGNMENT_LEFT, maxf(40.0, w - 100.0), 3)
+				_draw_outlined(c, Vector2(rr.position.x + 42.0, rr.position.y + 43.0), "%s · %d×%dm" % [String(WorldRegionsConst.BIOME_NAMES.get(biome, biome)), sz.x, sz.y], 12, Color(0.90, 0.92, 0.86), HORIZONTAL_ALIGNMENT_LEFT, maxf(40.0, w - 100.0), 3)
+				if is_cur:
+					_world_cur_tag(c, rr)
+			elif w >= 42.0 and h >= 42.0:
+				# 中等块：图标居中偏上 + 下方名称 + 尺寸
+				var icon_sz := clampf(minf(w, h) * 0.34, 13.0, 20.0)
+				_world_biome_icon(c, biome, Vector2(rr.position.x + w * 0.5, rr.position.y + h * 0.30), icon_sz, icon_col)
+				_draw_outlined(c, Vector2(rr.position.x, rr.position.y + h * 0.62), nm, 10 if w < 64.0 else 11, Color(0.99, 0.97, 0.90), HORIZONTAL_ALIGNMENT_CENTER, w, 3)
+				if h >= 54.0:
+					_draw_outlined(c, Vector2(rr.position.x, rr.position.y + h * 0.62 + 13.0), "%d×%dm" % [sz.x, sz.y], 9, Color(0.88, 0.90, 0.84), HORIZONTAL_ALIGNMENT_CENTER, w, 3)
+				if is_cur:
+					c.draw_rect(rr.grow(-1.0), Color(1.0, 0.82, 0.36, 0.98), false, 2.5)
+			else:
+				# 小块（1~2 格）：只画居中图标
+				_world_biome_icon(c, biome, rr.get_center(), clampf(minf(w, h) * 0.34, 6.0, 13.0), icon_col)
+			# 非营地且块够大：右上角删除 ×
+			var dbr := _world_delete_badge_rect(r)
+			if dbr.size.x > 0.0:
+				var dc := dbr.get_center()
+				c.draw_circle(dc, 7.0, Color(0.10, 0.06, 0.06, 0.90))
+				c.draw_arc(dc, 7.0, 0.0, TAU, 18, Color(1.0, 0.62, 0.50, 0.94), 1.5, true)
+				c.draw_line(dc + Vector2(-3.0, -3.0), dc + Vector2(3.0, 3.0), Color(1.0, 0.86, 0.80), 1.7, true)
+				c.draw_line(dc + Vector2(-3.0, 3.0), dc + Vector2(3.0, -3.0), Color(1.0, 0.86, 0.80), 1.7, true)
 
 	# —— 当前框选 ——
 	var sel := _world_sel_cells()
@@ -3278,10 +3377,10 @@ func _draw_world_panel(c: Control) -> void:
 		if not valid:
 			_draw_outlined(c, Vector2(sr.position.x, maxf(mr.position.y + 22.0, sr.position.y - 4.0)), "与已有区域重叠", 14, Color(1.0, 0.55, 0.44), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
 
-	# 地图左下角标注
-	var tag := "格 = 32m   世界 = 1024×1024m"
-	c.draw_rect(Rect2(mr.position.x + 8.0, mr.end.y - 32.0, 232.0, 24.0), Color(0.03, 0.04, 0.04, 0.78))
-	_draw_outlined(c, Vector2(mr.position.x + 16.0, mr.end.y - 14.0), tag, 13, Color(0.90, 0.90, 0.82), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	# 地图左下角标注（两行：格尺 + 开关提示）
+	c.draw_rect(Rect2(mr.position.x + 8.0, mr.end.y - 50.0, 300.0, 42.0), Color(0.03, 0.04, 0.04, 0.82))
+	_draw_outlined(c, Vector2(mr.position.x + 16.0, mr.end.y - 33.0), "格 = 32m   世界 = 1024×1024m", 13, Color(0.92, 0.92, 0.84), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	_draw_outlined(c, Vector2(mr.position.x + 16.0, mr.end.y - 15.0), "M 键 / 底部「地图」圆钮 开关 · 右上小地图只做显示", 11, Color(0.76, 0.80, 0.74), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
 
 	# —— 右栏：① 划区 ——
 	var rx := _world_right_x()
@@ -3302,10 +3401,10 @@ func _draw_world_panel(c: Control) -> void:
 		var bcol: Color = WorldRegionsConst.BIOME_COLORS[key]
 		_world_btn(c, br, String(WorldRegionsConst.BIOME_NAMES[key]), true, world_biome == key, bcol.darkened(0.42))
 		c.draw_rect(Rect2(br.position.x + 8.0, br.position.y + 12.0, 8.0, br.size.y - 24.0), bcol)
-	_draw_outlined(c, Vector2(rx, ry + 258.0), "地形说明：" + String(WorldRegionsConst.BIOME_DESCS.get(world_biome, "")), 14, Color(0.74, 0.80, 0.74), HORIZONTAL_ALIGNMENT_LEFT, 510.0, 3)
+	_draw_outlined(c, Vector2(rx, ry + 262.0), "地形说明：" + String(WorldRegionsConst.BIOME_DESCS.get(world_biome, "")), 14, Color(0.74, 0.80, 0.74), HORIZONTAL_ALIGNMENT_LEFT, 510.0, 3)
 
 	# 名称
-	_draw_outlined(c, Vector2(rx, ry + 294.0), "区域名称", 16, Color(0.86, 0.88, 0.82), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	_draw_outlined(c, Vector2(rx, ry + 294.0), "区域名称", 15, Color(0.86, 0.88, 0.82), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
 	var nr := _world_name_rect()
 	var nsb := StyleBoxFlat.new()
 	nsb.bg_color = Color(0.10, 0.12, 0.11, 0.95)
@@ -3328,45 +3427,32 @@ func _draw_world_panel(c: Control) -> void:
 	if world_msg_t > 0.0 and world_msg != "":
 		_draw_outlined(c, Vector2(rx, ry + 426.0), world_msg, 13, Color(1.0, 0.80, 0.48), HORIZONTAL_ALIGNMENT_LEFT, 510.0, 3)
 
-	# —— 右栏：② 已有区域 ——
-	_draw_outlined(c, Vector2(rx, ry + 466.0), "② 已有区域", 21, Color(0.99, 0.92, 0.74), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+	# —— 右栏：② 直接点地图前往 ——
+	_draw_outlined(c, Vector2(rx, ry + 472.0), "② 直接点地图前往", 21, Color(0.99, 0.92, 0.74), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
 	if world_ref != null:
-		var total: int = world_ref.regions.size()
-		var pages := maxi(1, int(ceil(float(total) / 4.0)))
-		world_page = clampi(world_page, 0, pages - 1)
-		for row in 4:
-			var idx := world_page * 4 + row
-			if idx >= total:
-				break
-			var r: Dictionary = world_ref.regions[idx]
-			var rid := int(r.get("id", -1))
-			var rr2 := _world_row_rect(row)
-			var is_cur: bool = region_info.size() > 0 and int(region_info.get("id", -2)) == rid
-			var rsb := StyleBoxFlat.new()
-			rsb.bg_color = Color(0.13, 0.16, 0.14, 0.86) if not is_cur else Color(0.20, 0.24, 0.15, 0.92)
-			rsb.border_color = Color(1.0, 0.82, 0.42, 0.6) if is_cur else Color(0.82, 0.82, 0.74, 0.16)
-			rsb.set_border_width_all(1)
-			rsb.set_corner_radius_all(5)
-			c.draw_style_box(rsb, rr2)
-			var bc2: Color = world_ref.biome_color(String(r.get("biome", "wasteland")))
-			c.draw_rect(Rect2(rr2.position.x + 8.0, rr2.position.y + 8.0, 10.0, 24.0), bc2)
-			var sz2: Vector2i = world_ref.region_size_m(r)
-			var label := "%s  %d×%dm" % [String(r.get("name", "")), sz2.x, sz2.y]
-			if is_cur:
-				label += "  · 当前"
-			_draw_outlined(c, Vector2(rr2.position.x + 26.0, rr2.position.y + 25.0), label, 16, Color(0.96, 0.94, 0.86), HORIZONTAL_ALIGNMENT_LEFT, rr2.size.x - 220.0, 3)
-			_world_btn(c, _world_row_enter_rect(row), "进入", true, false, Color(0.16, 0.28, 0.20))
-			if rid != 0:
-				_world_btn(c, _world_row_del_rect(row), "删除", true, false, Color(0.30, 0.15, 0.13))
-		if pages > 1:
-			_world_btn(c, _world_pager_rect(0), "‹", world_page > 0, false)
-			_draw_outlined(c, Vector2(_world_pager_rect(0).position.x + 70.0, _world_pager_rect(0).position.y + 19.0), "%d/%d" % [world_page + 1, pages], 14, Color(0.86, 0.86, 0.80), HORIZONTAL_ALIGNMENT_LEFT, 60.0, 3)
-			_world_btn(c, _world_pager_rect(1), "›", world_page < pages - 1, false)
+		var cur_name := "营地·周边"
+		if region_info.size() > 0:
+			cur_name = String(region_info.get("name", "局部地图"))
+		_draw_outlined(c, Vector2(rx, ry + 502.0), "当前所在：%s" % cur_name, 16, Color(1.0, 0.86, 0.50), HORIZONTAL_ALIGNMENT_LEFT, 510.0, 3)
+		var tips := [
+			"· 所有已划区域都摆在地图上：直接点区域块/图标即可前往",
+			"· 金色边框标记当前所在区域；右上角小 × 删除（营地不可删）",
+			"· 空白格子：点选或拖框圈新区域，再选地形生成",
+		]
+		for ti in tips.size():
+			_draw_outlined(c, Vector2(rx, ry + 530.0 + float(ti) * 23.0), String(tips[ti]), 13, Color(0.80, 0.84, 0.78), HORIZONTAL_ALIGNMENT_LEFT, 510.0, 3)
+		# 地形图例（图标 + 名称，2 行×3 列）
+		_draw_outlined(c, Vector2(rx, ry + 610.0), "地形图例", 13, Color(0.68, 0.72, 0.66), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
+		var legend_keys := ["camp", "wasteland", "woods", "town", "industrial", "river"]
+		for li in legend_keys.size():
+			var lk := String(legend_keys[li])
+			var col := li % 3
+			var row := int(li / 3)
+			var lp := Vector2(rx + 6.0 + float(col) * 168.0, ry + 632.0 + float(row) * 24.0)
+			_world_biome_icon(c, lk, lp + Vector2(9.0, 0.0), 8.0, WorldRegionsConst.BIOME_COLORS.get(lk, Color(0.7, 0.7, 0.7)).lightened(0.45))
+			_draw_outlined(c, lp + Vector2(24.0, 5.0), String(WorldRegionsConst.BIOME_NAMES.get(lk, lk)), 12, Color(0.86, 0.88, 0.82), HORIZONTAL_ALIGNMENT_LEFT, -1, 2)
 	else:
-		_draw_outlined(c, Vector2(rx, ry + 486.0), "（世界地图数据尚未载入）", 15, Color(0.8, 0.6, 0.5))
-
-	# 底部小字
-	_draw_outlined(c, Vector2(rx, pr.end.y - 14.0), "M 键 / 底部「地图」圆钮 开关世界地图 · 右上小地图只做显示", 12, Color(0.66, 0.70, 0.66), HORIZONTAL_ALIGNMENT_LEFT, 520.0, 2)
+		_draw_outlined(c, Vector2(rx, ry + 478.0), "（世界地图数据尚未载入）", 15, Color(0.8, 0.6, 0.5))
 
 
 func _draw_map_icon(c: Control, p: Vector2) -> void:

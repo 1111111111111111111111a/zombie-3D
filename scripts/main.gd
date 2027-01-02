@@ -9786,10 +9786,9 @@ func _run_world_test() -> void:
 	var r1: Dictionary = world_regions.regions[1] if world_regions.regions.size() > 1 else {}
 	check.call("create_region_96x96_woods", world_regions.regions.size() == 2 and not r1.is_empty() and String(r1["biome"]) == "woods" and String(r1["name"]) == "林地-01" and world_regions.region_size_m(r1) == Vector2i(96, 96) and hud._world_sel_cells().size.x == 0)
 
-	# 4) 重叠不可创建
-	hud._world_click(hud._world_cell_px(5, 5).get_center())
-	hud._world_drag(hud._world_cell_px(7, 6).get_center())
-	hud._world_up(hud._world_cell_px(7, 6).get_center())
+	# 4) 重叠不可创建（点已有区域块会直接前往，这里直接摆重叠选区验证数据层拒绝）
+	hud.world_sel_start = Vector2i(5, 5)
+	hud.world_sel_end = Vector2i(7, 6)
 	var overlap_valid: bool = hud._world_sel_valid()
 	hud._world_click(hud._world_create_rect().get_center())
 	check.call("overlap_rejected", not overlap_valid and world_regions.regions.size() == 2)
@@ -9812,9 +9811,10 @@ func _run_world_test() -> void:
 	var r2: Dictionary = world_regions.regions[2] if world_regions.regions.size() > 2 else {}
 	check.call("custom_2x2_name_kb", name_ok and world_regions.regions.size() == 3 and not r2.is_empty() and String(r2["name"]) == "旧城" and world_regions.region_size_m(r2) == Vector2i(64, 64))
 
-	# 6) 进入林地局部地图：真实可走场景 + 记录尺寸/小地图 + 不结算雾
+	# 6) 直接点世界地图上的「林地-01」区域块 → 进入林地局部地图：真实可走场景 + 记录尺寸/小地图 + 不结算雾
 	var camp_pos_before := player.global_position
-	_enter_region(int(r1["id"]))
+	var map_block_click: bool = hud._world_click(hud._world_cell_px(4, 4, 3, 3).get_center())
+	check.call("click_map_block_enters", map_block_click and not hud.world_open and active_region_id == int(r1["id"]))
 	var ok_fog: bool = false
 	if active_region_id == int(r1["id"]) and region_map != null:
 		_tick_fog(0.016)
@@ -9834,29 +9834,39 @@ func _run_world_test() -> void:
 	var ok_load: bool = _apply_save(sv)
 	check.call("load_back_to_camp_keeps_regions", ok_load and active_region_id == 0 and region_map == null and world_regions.regions.size() == 3 and hud.region_info.is_empty())
 
-	# 8) 进入城镇 64×64 局部图，再走到南侧出口门 → 自动回营地
-	_enter_region(int(r2["id"]))
-	var town_ok: bool = active_region_id == int(r2["id"]) and region_map != null and is_equal_approx(region_map.half.x, 32.0) and String(hud.region_info.get("name", "")) == "旧城"
+	# 8) 点世界地图上的「旧城」区域块进入城镇 64×64 局部图，再走到南侧出口门 → 自动回营地
+	hud.open_world()
+	hud._world_click(hud._world_cell_px(10, 4, 2, 2).get_center())
+	var town_ok: bool = active_region_id == int(r2["id"]) and not hud.world_open and region_map != null and is_equal_approx(region_map.half.x, 32.0) and String(hud.region_info.get("name", "")) == "旧城"
 	if town_ok:
 		player.global_position = region_map.position + Vector3(region_map.exit_local.x, 0.05, region_map.exit_local.y)
 		_region_exit_cd = 0.0
 		_tick_region_exit(0.0)
+	print("DBG2 town=",town_ok," active=",active_region_id," rm=",region_map," info=",hud.region_info," pos=",player.global_position," camp=",camp_pos_before," ret=",_region_return_pos)
 	check.call("gate_exit_returns_camp", town_ok and active_region_id == 0 and region_map == null and hud.region_info.is_empty() and Vector2(player.global_position.x, player.global_position.z).distance_to(Vector2(camp_pos_before.x, camp_pos_before.z)) < 1.0)
 
-	# 9) 河岸地形：南侧是水，可走范围与出口自动退到水岸北侧
+	# 9) 地图区域块右上角 × 删除（营地无 × 不可删），右侧不再摆区域列表
+	hud.open_world()
+	var dbr: Rect2 = hud._world_delete_badge_rect(r2)
+	var del_click: bool = hud._world_click(dbr.get_center())
+	check.call("map_delete_badge", del_click and dbr.size.x > 0.0 and world_regions.region_by_id(int(r2["id"])).is_empty() and world_regions.regions.size() == 2)
+	check.call("camp_no_delete_badge", hud._world_delete_badge_rect(world_regions.region_by_id(0)).size.x == 0.0)
+	check.call("no_right_list_only_map_blocks", not hud.has_method("_world_row_enter_rect") and not hud.has_method("_world_row_rect"))
+
+	# 10) 河岸地形：南侧是水，可走范围与出口自动退到水岸北侧
 	var rr: Dictionary = world_regions.add_region("河湾", "river", 22, 6, 2, 4)
 	_enter_region(int(rr.get("id", -1)))
 	var riv_ok: bool = active_region_id == int(rr.get("id", -1)) and region_map != null and region_map.walk_rect.end.y < region_map.half.y - 8.0 and region_map.exit_local.y <= region_map.walk_rect.end.y
 	check.call("river_map_water_and_bank_exit", riv_ok)
 	_enter_region(0)
 
-	# 10) 地图面板：删除区域、营地不可删、关闭按钮、清空选择
+	# 11) 删除区域、营地不可删、清空选择、关闭按钮
 	var rid_riv := int(rr.get("id", -1))
 	hud.open_world()
 	_world_delete_region(rid_riv)
 	var n_after: int = world_regions.regions.size()
 	_world_delete_region(0)
-	check.call("delete_region_but_not_camp", n_after == 3 and world_regions.region_by_id(0).is_empty() == false and world_regions.regions.size() == 3)
+	check.call("delete_region_but_not_camp", n_after == 2 and world_regions.region_by_id(0).is_empty() == false and world_regions.regions.size() == 2)
 	hud._world_click(hud._world_cell_px(2, 2).get_center())
 	hud._world_click(hud._world_clear_rect().get_center())
 	var cleared: bool = hud._world_sel_cells().size.x == 0
@@ -9960,10 +9970,9 @@ func _run_worlddemo(delta: float) -> void:
 			if _wd_t >= 1.7:
 				_wd_t = 0.0
 				_wd_step = 5
-				# ⑤ 点区域行「进入」→ 进入生成的林地局部地图
-				if _wd_region_id >= 0:
-					hud._world_click(hud._world_row_enter_rect(1).get_center())
-				hud.show_toast("⑤ 进入「林地-01」局部地图 —— 96×96m，可实际走动探索")
+				# ⑤ 直接点地图上的区域块/图标 → 进入生成的林地局部地图
+				hud._world_click(_wd_cell_canvas(20, 11))
+				hud.show_toast("⑤ 直接点地图上的「林地-01」图标前往 —— 不需要右侧列表")
 		5:
 			if _wd_t >= 1.4:
 				_wd_t = 0.0
@@ -9980,15 +9989,15 @@ func _run_worlddemo(delta: float) -> void:
 			if _wd_t >= 1.5:
 				_wd_t = 0.0
 				_wd_step = 8
-				# ⑦ 再开世界地图：列表标出「当前」，可一键切回营地
+				# ⑦ 再开世界地图：当前区域金框标出，直接点地图上的图标前往
 				hud.open_world()
-				hud.show_toast("⑦ 再打开世界地图：当前所在区域高亮，可点「进入」切回营地或去别的区域")
+				hud.show_toast("⑦ 再开世界地图：所有区域都摆在地图上，金框=当前所在，点图标直接前往")
 		8:
 			if _wd_t >= 2.2:
 				_wd_t = 0.0
 				_wd_step = 9
-				hud._world_click(hud._world_row_enter_rect(0).get_center())
-				hud.show_toast("⑧ 点营地「进入」→ 回到营地·周边")
+				hud._world_click(_wd_cell_canvas(15, 15))
+				hud.show_toast("⑧ 直接点地图上的「营地·周边」图标 → 回到营地")
 		9:
 			if _wd_t >= 2.0:
 				_wd_t = 0.0
