@@ -11,6 +11,7 @@ signal destroyed_piece(piece: Node)
 signal piece_damaged(piece: Node, amount: float)
 
 const FX3D = preload("res://scripts/fx3d.gd")
+const CampfireScript = preload("res://scripts/campfire3d.gd")
 
 const WALL_H := 2.2
 const HALF_H := 1.1
@@ -85,6 +86,11 @@ const STATS := {
 		"hp": 120.0,
 		"cost": {"wood": 6, "stone": 2},
 	},
+	"campfire": {
+		"name": "篝火",
+		"hp": 99999.0,
+		"cost": {"wood": 5},
+	},
 }
 
 const WALL_CLASS := ["wall", "halfwall", "lowwall"]
@@ -92,6 +98,8 @@ const RES_NAMES := {"wood": "木材", "stone": "石头", "cloth": "布料", "par
 const RES_SHORT := {"wood": "木", "stone": "石", "cloth": "布", "parts": "件", "crystal": "晶"}
 
 var piece_kind := "wall"
+var campfire: Node3D = null
+var campfire_lit := false
 var level := 0
 var tier := 1
 var hp := 300.0
@@ -225,6 +233,7 @@ func _build_all() -> void:
 		remove_child(ch)
 		ch.queue_free()
 	_body = null
+	campfire = null
 	door_col = null
 	_door_pivot = null
 	_hp_root = null
@@ -257,6 +266,8 @@ func _build_all() -> void:
 			_build_slab()
 		"spike":
 			_build_spike()
+		"campfire":
+			_build_campfire()
 	if is_ghost:
 		_ghost_mi_list.clear()
 		for mi in _vis.find_children("*", "MeshInstance3D", true, false):
@@ -265,6 +276,19 @@ func _build_all() -> void:
 	else:
 		_build_hp_bar()
 	_update_hp_bar()
+
+
+func _build_campfire() -> void:
+	campfire = CampfireScript.new()
+	campfire.name = "Campfire"
+	_vis.add_child(campfire)
+	campfire.set_lit(false if is_ghost else campfire_lit)
+
+
+func set_campfire_lit(on: bool) -> void:
+	campfire_lit = on
+	if campfire != null and is_instance_valid(campfire):
+		campfire.set_lit(on)
 
 
 func _box(parent: Node3D, size: Vector3, col: Color, pos: Vector3, rot: Vector3 = Vector3.ZERO, rough: float = 0.92, metal: float = 0.0) -> MeshInstance3D:

@@ -101,6 +101,8 @@ var station_kind := "gear"
 var station_sel := 0
 var station_qty := 1
 var station_prompt := ""
+var fire_prompt := ""               # v0.88 靠近未点燃篝火时底部交互键显示「点燃篝火」
+var fog_level_v := 0                # v0.88 当前所在区域雾浓度（0 无雾 / 2 雾线 / 3 浓雾，由 main 每帧写）
 var station_toast := ""
 var station_toast_ok := true
 var station_toast_t := 0.0
@@ -110,9 +112,9 @@ var ground_tap := Vector2.ZERO
 var mouse_canvas_pos := Vector2(-100, -100)
 var mouse_has_pos := false
 var build_costs: Dictionary = {}
-const BUILD_PIECE_KEYS := ["floor", "wall", "halfwall", "lowwall", "door", "window", "stair", "slab", "spike"]
+const BUILD_PIECE_KEYS := ["floor", "wall", "halfwall", "lowwall", "door", "window", "stair", "slab", "spike", "campfire"]
 const BUILD_MODE_KEYS := ["build", "upgrade", "repair", "demolish"]
-const BUILD_PIECE_NAMES := {"floor": "木地板", "wall": "木墙", "halfwall": "半身墙", "lowwall": "矮墙", "door": "木门墙", "window": "窗墙", "stair": "木楼梯", "slab": "木楼板", "spike": "地刺"}
+const BUILD_PIECE_NAMES := {"floor": "木地板", "wall": "木墙", "halfwall": "半身墙", "lowwall": "矮墙", "door": "木门墙", "window": "窗墙", "stair": "木楼梯", "slab": "木楼板", "spike": "地刺", "campfire": "篝火"}
 const BUILD_MODE_NAMES := {"build": "建造", "upgrade": "升级", "repair": "修理", "demolish": "拆除"}
 
 var canvas: Control
@@ -299,6 +301,9 @@ func _touch_down(idx: int, pos: Vector2) -> bool:
 		return true
 	if station_prompt != "" and pos.distance_to(_station_btn_c()) <= 40.0:
 		trigger_ui("st_open_near")
+		return true
+	if fire_prompt != "" and station_prompt == "" and pos.distance_to(_station_btn_c()) <= 40.0:
+		trigger_ui("light_fire")
 		return true
 	# v0.81 建造面板变高后盖住了右侧建造钮区域：开着面板时先让面板自己吃点击（关面板用面板上的「退出」）
 	if build_open:
@@ -502,6 +507,20 @@ func _on_draw() -> void:
 	# —— 顶部中央：击杀数 ——
 	if kills > 0:
 		_draw_outlined(c, Vector2(0.0, 52.0), "击杀  %d" % kills, 24, Color(0.97, 0.93, 0.84), HORIZONTAL_ALIGNMENT_CENTER, _w, 6)
+
+	# —— v0.88 雾中屏幕边缘灰雾（雾线/浓雾时四边压一层淡灰蓝，不遮中央视野）——
+	if fog_level_v >= 2 and not bag_open and not attr_open and not station_open:
+		var fa2 := (0.075 if fog_level_v == 2 else 0.12)
+		var fogc := Color(0.62, 0.68, 0.74, fa2)
+		var fogc2 := Color(0.62, 0.68, 0.74, fa2 * 0.55)
+		c.draw_rect(Rect2(0.0, 0.0, _w, 54.0), fogc)
+		c.draw_rect(Rect2(0.0, _h - 54.0, _w, 54.0), fogc)
+		c.draw_rect(Rect2(0.0, 0.0, 54.0, _h), fogc)
+		c.draw_rect(Rect2(_w - 54.0, 0.0, 54.0, _h), fogc)
+		c.draw_rect(Rect2(0.0, 54.0, _w, 26.0), fogc2)
+		c.draw_rect(Rect2(0.0, _h - 80.0, _w, 26.0), fogc2)
+		c.draw_rect(Rect2(54.0, 0.0, 26.0, _h), fogc2)
+		c.draw_rect(Rect2(_w - 80.0, 0.0, 26.0, _h), fogc2)
 
 	# —— 手机触屏操作 UI + 小字键盘快捷键提示 ——
 	if touch_ui:
@@ -1565,6 +1584,24 @@ func _draw_vitals(c: Control) -> void:
 	if lit >= 3:
 		c.draw_rect(Rect2(nx0 - 2.5, nbase - 18.5, 22.5, 20.5), Color(1.0, 0.36, 0.28, 0.9), false, 1.5)
 
+	# v0.88 雾症（雾里攒、火边/家园退；≥30 轻、≥72 重）：云团小图标 + 数字，紧跟噪音三格右侧
+	var fog_v := 0.0
+	if player != null:
+		fog_v = float(player.fog_sick)
+	var fog_x := nx0 + 36.0
+	var fcol := Color(0.72, 0.82, 0.90) if fog_v < 30.0 else (Color(1.0, 0.74, 0.38) if fog_v < 72.0 else Color(1.0, 0.42, 0.34))
+	var fcc := Vector2(fog_x + 8.0, cy)
+	c.draw_circle(fcc + Vector2(-3.5, 1.0), 4.6, fcol)
+	c.draw_circle(fcc + Vector2(2.5, -1.0), 5.6, fcol)
+	c.draw_circle(fcc + Vector2(7.0, 1.5), 3.8, fcol)
+	c.draw_rect(Rect2(fcc.x - 7.5, fcc.y + 1.0, 18.0, 4.6), fcol)
+	if fog_v >= 72.0:
+		var fa_p := 0.55 + 0.45 * sin(Time.get_ticks_msec() * 0.014)
+		c.draw_circle(fcc, 12.0, Color(1.0, 0.42, 0.34, 0.18 * fa_p))
+	_draw_outlined(c, Vector2(fog_x + 23.0, cy + 6.0), "%d" % int(round(fog_v)), 15, fcol.lightened(0.18), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	if fog_v >= 30.0:
+		_draw_outlined(c, Vector2(fog_x - 4.0, cy + 26.0), "雾症" if fog_v < 72.0 else "雾症·重", 11, fcol, HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+
 
 func _map_panel_rect() -> Rect2:
 	# v0.83.5 右上角小地图面板：不要任何文字标题/地名（用户口径），只留 220×220 地图 + 指北 N
@@ -2101,7 +2138,7 @@ func _b_cost(k: String) -> Dictionary:
 	if build_costs.has(k):
 		var s: Dictionary = build_costs[k]
 		return s.get("cost", {})
-	return {"floor": {"wood": 6}, "wall": {"wood": 8}, "halfwall": {"wood": 5}, "lowwall": {"wood": 3}, "door": {"wood": 8, "parts": 1}, "window": {"wood": 7, "cloth": 1}, "stair": {"wood": 10}, "slab": {"wood": 8}, "spike": {"wood": 6, "stone": 2}}.get(k, {})
+	return {"floor": {"wood": 6}, "wall": {"wood": 8}, "halfwall": {"wood": 5}, "lowwall": {"wood": 3}, "door": {"wood": 8, "parts": 1}, "window": {"wood": 7, "cloth": 1}, "stair": {"wood": 10}, "slab": {"wood": 8}, "spike": {"wood": 6, "stone": 2}, "campfire": {"wood": 5}}.get(k, {})
 
 
 func _b_cost_str(cost: Dictionary) -> String:
@@ -2170,6 +2207,17 @@ func _draw_build_buttons(c: Control) -> void:
 		c.draw_arc(sp, 33.0, 0.0, TAU, 40, Color(0.62, 0.86, 1.0, 0.9), 2.5, true)
 		_draw_outlined(c, Vector2(sp.x - 32.0, sp.y + 8.0), station_prompt, 18, Color(0.92, 0.96, 1.0), HORIZONTAL_ALIGNMENT_CENTER, 64.0, 4)
 		_draw_outlined(c, Vector2(sp.x + 22.0, sp.y - 20.0), "E", 12, Color(0.90, 0.96, 1.0), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	# v0.88 靠近未点燃篝火时的交互圆钮（与工作台同一底部位置，橙红火色）
+	if fire_prompt != "" and station_prompt == "" and not station_open:
+		var fp := _station_btn_c()
+		c.draw_circle(fp, 33.0, Color(0.34, 0.18, 0.08, 0.90))
+		c.draw_arc(fp, 33.0, 0.0, TAU, 40, Color(1.0, 0.72, 0.36, 0.92), 2.5, true)
+		# 小火苗图标
+		c.draw_colored_polygon(PackedVector2Array([fp + Vector2(0.0, -24.0), fp + Vector2(8.0, -8.0), fp + Vector2(0.0, -2.0), fp + Vector2(-8.0, -8.0)]), Color(1.0, 0.56, 0.18))
+		c.draw_colored_polygon(PackedVector2Array([fp + Vector2(0.0, -17.0), fp + Vector2(4.5, -9.0), fp + Vector2(0.0, -5.0), fp + Vector2(-4.5, -9.0)]), Color(1.0, 0.88, 0.42))
+		_draw_outlined(c, Vector2(fp.x - 34.0, fp.y + 21.0), fire_prompt, 15, Color(1.0, 0.92, 0.80), HORIZONTAL_ALIGNMENT_CENTER, 68.0, 4)
+		if _flash.has("light_fire"):
+			c.draw_arc(fp, 38.0, 0.0, TAU, 40, Color(1.0, 0.80, 0.45, 0.9), 3.5, true)
 
 
 func _draw_build_bar(c: Control) -> void:
@@ -2197,6 +2245,7 @@ func _draw_build_bar(c: Control) -> void:
 			"stair": "木楼梯：占一格斜上 2.4m，旋转换朝向",
 			"slab": "木楼板：铺在头顶做上层地面；3层起要石墙",
 			"spike": "地刺：减速 45% + 每 1.2s 18 伤",
+			"campfire": "篝火：只能建在家园里，建好走近按「点燃篝火」驱散家园迷雾",
 		}.get(build_piece, "木墙"))
 		info_line = ("[%dF·可建到%d层] " % [int(build_cur_level), int(build_unlocked_floors)]) + desc if build_target_sub == "" else build_target_sub
 	else:
@@ -2347,6 +2396,15 @@ func _draw_build_piece_icon(c: Control, kind: String, p: Vector2) -> void:
 				var bx := p.x - 18.0 + float(i) * 9.0
 				c.draw_colored_polygon(PackedVector2Array([Vector2(bx - 4.0, p.y + 12.0), Vector2(bx, p.y - 18.0 + float(i % 2) * 4.0), Vector2(bx + 4.0, p.y + 12.0)]), wood)
 				c.draw_colored_polygon(PackedVector2Array([Vector2(bx - 1.5, p.y - 10.0), Vector2(bx, p.y - 18.0 + float(i % 2) * 4.0), Vector2(bx + 1.5, p.y - 10.0)]), Color(0.88, 0.80, 0.62))
+		"campfire":
+			# 石圈 + 交叉柴 + 火焰
+			for i in 5:
+				var sa := -PI + float(i) * PI / 4.0
+				c.draw_circle(p + Vector2(cos(sa) * 21.0, 14.0 + sin(sa) * 6.0), 4.2, Color(0.42, 0.42, 0.40))
+			c.draw_line(p + Vector2(-15.0, 12.0), p + Vector2(14.0, 4.0), wood, 5.0)
+			c.draw_line(p + Vector2(-14.0, 4.0), p + Vector2(15.0, 12.0), wood_dk, 5.0)
+			c.draw_colored_polygon(PackedVector2Array([p + Vector2(0.0, -20.0), p + Vector2(11.0, 2.0), p + Vector2(0.0, 10.0), p + Vector2(-11.0, 2.0)]), Color(1.0, 0.48, 0.12))
+			c.draw_colored_polygon(PackedVector2Array([p + Vector2(0.0, -11.0), p + Vector2(5.5, 1.0), p + Vector2(0.0, 6.0), p + Vector2(-5.5, 1.0)]), Color(1.0, 0.86, 0.36))
 
 
 # ———————————————— v0.78 工作台制作面板（《明日之后》工作台口径：左配方列表 + 右材料/份数/制作 + 顶部制作队列） ————————————————

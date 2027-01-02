@@ -16,6 +16,7 @@ const MAX_HP := 100.0
 const MAX_SATIETY := 100.0     # v0.83.5 饱食度上限（左上三维条：血量/饱食度/健康值）
 const WorldBarScript := preload("res://scripts/world_bar3d.gd")
 const MAX_HEALTH := 100.0      # v0.83.5 健康值上限（受击下降、绷带恢复）
+const FOG_SICK_MAX := 100.0     # v0.88 迷雾症上限（雾线/浓雾里攒，火边/已驱雾家园退）
 const SATIETY_DECAY := 0.05    # 饱食度自然消耗：每秒 -0.05（满到空约 33 分钟）
 const PROF_LEVEL_EXP := 100     # 三维熟练度：每 100 点升 1 级
 const ATTACK_RANGE := 1.70
@@ -91,6 +92,7 @@ var hp := MAX_HP
 var dead := false               # v0.84 生命归零倒下（等 main 掉落背包并重生）
 var satiety := MAX_SATIETY      # v0.83.5 饱食度（吃罐头恢复）
 var health_val := MAX_HEALTH    # v0.83.5 健康值（受击下降，绷带恢复）
+var fog_sick := 0.0             # v0.88 迷雾症 0~100（>=30 轻度，>=72 重度掉健康/掉血）
 var prof_exp := {"combat": 0, "craft": 0, "gather": 0}   # v0.83.5 三维熟练度经验：战斗 / 制作 / 采集
 var yaw := 0.0
 var facing := Vector3(0.0, 0.0, -1.0)
@@ -1954,6 +1956,7 @@ func get_save_data() -> Dictionary:
 		"hp": hp,
 		"satiety": satiety,
 		"health_val": health_val,
+		"fog_sick": fog_sick,
 		"prof_exp": prof_exp.duplicate(),
 		"inv": inv.duplicate(),
 		"bag_order": bag_order.duplicate(),
@@ -1985,6 +1988,7 @@ func apply_save_data(d: Dictionary) -> void:
 	hp = clampf(float(d.get("hp", MAX_HP)), 1.0, MAX_HP)
 	satiety = clampf(float(d.get("satiety", MAX_SATIETY)), 0.0, MAX_SATIETY)
 	health_val = clampf(float(d.get("health_val", MAX_HEALTH)), 0.0, MAX_HEALTH)
+	fog_sick = clampf(float(d.get("fog_sick", 0.0)), 0.0, FOG_SICK_MAX)
 	var pe: Dictionary = d.get("prof_exp", {})
 	for k in ["combat", "craft", "gather"]:
 		prof_exp[k] = int(pe.get(k, 0))

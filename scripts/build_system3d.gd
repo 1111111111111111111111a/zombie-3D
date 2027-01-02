@@ -20,11 +20,11 @@ const MAX_FLOORS := 5
 const SLAB_STEP := 0.55
 const STAIR_LIFT := 0.9
 const WALL_CLASS := ["wall", "halfwall", "lowwall"]
-const CELL_KINDS := ["floor", "spike", "slab", "stair"]
+const CELL_KINDS := ["floor", "spike", "slab", "stair", "campfire"]
 
 const MODE_NAMES := {"build": "建造", "upgrade": "升级", "repair": "修理", "demolish": "拆除"}
-const PIECE_ORDER := ["floor", "wall", "halfwall", "lowwall", "door", "window", "stair", "slab", "spike"]
-const PIECE_NAMES := {"floor": "木地板", "wall": "木墙", "halfwall": "半身墙", "lowwall": "矮墙", "door": "木门墙", "window": "窗墙", "stair": "木楼梯", "slab": "木楼板", "spike": "地刺"}
+const PIECE_ORDER := ["floor", "wall", "halfwall", "lowwall", "door", "window", "stair", "slab", "spike", "campfire"]
+const PIECE_NAMES := {"floor": "木地板", "wall": "木墙", "halfwall": "半身墙", "lowwall": "矮墙", "door": "木门墙", "window": "窗墙", "stair": "木楼梯", "slab": "木楼板", "spike": "地刺", "campfire": "篝火"}
 
 var player: Node3D = null
 var cam: Camera3D = null
@@ -307,22 +307,29 @@ func resolve_preview(world_pt: Vector3) -> Dictionary:
 		return {"ok": true, "state": 0, "reason": "", "pos": p.global_position, "target": p, "sub": sub}
 	var player_p: Vector3 = player.global_position if player != null else Vector3.ZERO
 	var plv := player_level()
-	if cur_piece == "floor" or cur_piece == "spike":
+	if cur_piece == "floor" or cur_piece == "spike" or cur_piece == "campfire":
 		var c := cell_of(world_pt)
 		var center := cell_center(c)
-		var key := ("f:%d,%d" if cur_piece == "floor" else "s:%d,%d") % [c.x, c.y]
+		var key := ("f:%d,%d" if cur_piece == "floor" else ("s:%d,%d" if cur_piece == "spike" else "c:%d,%d")) % [c.x, c.y]
 		var ok := true
 		var reason := ""
+		var camp_d := Vector2(center.x, center.z).distance_to(WorldMap3D.CAMP_C)
 		if cur_piece == "spike" and plv > 0:
 			ok = false
 			reason = "地刺只能铺在一楼地面"
+		elif cur_piece == "campfire" and plv > 0:
+			ok = false
+			reason = "篝火只能建在一楼地面"
+		elif cur_piece == "campfire" and camp_d > WorldMap3D.CAMP_R - 1.0:
+			ok = false
+			reason = "篝火只能建在家园里（营地圈内）"
 		elif pieces.has(key):
 			ok = false
-			reason = "这格已经铺了木地板" if cur_piece == "floor" else "这格已经有地刺了"
+			reason = "这格已经铺了木地板" if cur_piece == "floor" else ("这格已经有地刺了" if cur_piece == "spike" else "这格已经有一座篝火了")
 		elif Vector2(center.x - player_p.x, center.z - player_p.z).length() > BUILD_REACH:
 			ok = false
 			reason = "离太远（走近到 7.5m 内再建）"
-		elif cur_piece == "spike" and Vector2(center.x - player_p.x, center.z - player_p.z).length() < 0.85:
+		elif (cur_piece == "spike" or cur_piece == "campfire") and Vector2(center.x - player_p.x, center.z - player_p.z).length() < 0.85:
 			ok = false
 			reason = "别放在自己脚下"
 		elif plv == 0 and _res_near(center, 0.85):
@@ -464,6 +471,14 @@ func _mode_target_sub(p: Node) -> String:
 			return "%s · 已满级 %s %d/%d" % [p.tier_name(p.piece_kind, p.tier), hp_label, int(p.hp), int(p.max_hp)]
 		var uc: Dictionary = p.upgrade_cost(p.piece_kind, p.tier)
 		return "升级为「%s」 HP %d · 需 %s" % [p.tier_name(p.piece_kind, p.tier + 1), int(p.tier_hp(p.piece_kind, p.tier + 1)), p.cost_text(uc)]
+	if p.piece_kind == "campfire":
+		if mode == "upgrade":
+			return "篝火不支持升阶（营地升级以后再说）"
+		if mode == "repair":
+			return "篝火不需要修理"
+		if bool(p.campfire_lit):
+			return "篝火 · 已点燃（家园无雾） · 拆除返还 %s" % p.cost_text(p.demolish_return("campfire", 1))
+		return "篝火 · 未点燃（走近按「点燃篝火」） · 拆除返还 %s" % p.cost_text(p.demolish_return("campfire", 1))
 	if p.piece_kind == "floor":
 		if mode == "repair":
 			return "木地板 · 地基无需修理"
@@ -594,14 +609,14 @@ func do_build(kind: String, world_pt: Vector3, ignore_cost: bool = false) -> boo
 	var lv := player_level()
 	if kind == "slab":
 		lv = player_level() + 1
-	elif kind == "floor" or kind == "spike":
+	elif kind == "floor" or kind == "spike" or kind == "campfire":
 		lv = 0
 	var p: Node = BP.new()
 	p.name = "BP_%s" % String(info["key"]).replace(":", "_").replace(",", "_").replace("@", "_L")
 	p.level = lv
 	add_child(p)
 	p.global_position = info["pos"]
-	if kind == "floor" or kind == "spike":
+	if kind == "floor" or kind == "spike" or kind == "campfire":
 		p.rotation.y = 0.0
 	elif kind == "slab" or kind == "stair":
 		p.rotation.y = float(info["yaw"])
@@ -619,7 +634,10 @@ func do_build(kind: String, world_pt: Vector3, ignore_cost: bool = false) -> boo
 	var nm: String = BP.STATS[kind]["name"]
 	FX3D.spawn_number(self, info["pos"] + Vector3(0.0, 2.3 if not (kind in CELL_KINDS) else 0.6, 0.0), "建造 " + nm, Color(0.55, 1.0, 0.64), null, 40)
 	if hud != null:
-		hud.show_toast("建造完成：%s（-%s）" % [nm, BP.cost_text(cost)])
+		if kind == "campfire":
+			hud.show_toast("建造完成：篝火（-%s）— 走近按「点燃篝火」驱散家园迷雾" % BP.cost_text(cost))
+		else:
+			hud.show_toast("建造完成：%s（-%s）" % [nm, BP.cost_text(cost)])
 	if player != null and player.has_method("add_noise"):
 		player.add_noise(8.0)   # v0.85 噪音：施工出声
 	return true
@@ -657,7 +675,7 @@ func do_upgrade(p: Node) -> bool:
 
 
 func do_repair(p: Node) -> bool:
-	if p == null or not is_instance_valid(p) or p.destroyed or p.piece_kind in ["floor", "slab", "stair"]:
+	if p == null or not is_instance_valid(p) or p.destroyed or p.piece_kind in ["floor", "slab", "stair", "campfire"]:
 		if hud != null:
 			hud.show_toast("请选择要修理的墙/门/地刺")
 		return false
@@ -713,6 +731,7 @@ func get_save_data() -> Array:
 			"a": [p.seg_a.x, p.seg_a.z],
 			"b": [p.seg_b.x, p.seg_b.z],
 			"open": bool(p.is_open),
+			"lit": bool(p.get("campfire_lit")),
 		})
 	return out
 
@@ -752,10 +771,35 @@ func apply_save_data(arr: Array) -> int:
 		p.hp = clampf(float(e.get("hp", p.max_hp)), 1.0, p.max_hp)
 		if bool(e.get("open", false)) and kind == "door":
 			p.set_open(true)
+		if kind == "campfire":
+			p.set_campfire_lit(bool(e.get("lit", false)))
 		if view_level >= 0:
 			p.visible = int(p.level) <= view_level
 		n += 1
 	return n
+
+
+func lit_campfires() -> Array:
+	var out: Array = []
+	for k in pieces.keys():
+		var p = pieces[k]
+		if p != null and is_instance_valid(p) and not bool(p.get("destroyed")) and p.piece_kind == "campfire" and bool(p.get("campfire_lit")):
+			out.append(p)
+	return out
+
+
+func nearest_unlit_campfire(pos: Vector3, max_d: float = 2.9) -> Node:
+	var best: Node = null
+	var best_d := max_d
+	for k in pieces.keys():
+		var p = pieces[k]
+		if p == null or is_instance_valid(p) == false or bool(p.get("destroyed")) or p.piece_kind != "campfire" or bool(p.get("campfire_lit")):
+			continue
+		var d := Vector2(p.global_position.x - pos.x, p.global_position.z - pos.z).length()
+		if d < best_d:
+			best_d = d
+			best = p
+	return best
 
 
 func _remove_piece_node(p: Node) -> void:
@@ -909,7 +953,7 @@ func _update_preview_transform() -> void:
 			_make_ghost(cur_piece, 1)
 		_ghost.visible = active
 		_ghost.global_position = info["pos"]
-		if cur_piece == "floor" or cur_piece == "spike":
+		if cur_piece == "floor" or cur_piece == "spike" or cur_piece == "campfire":
 			_ghost.rotation.y = 0.0
 		else:
 			_ghost.rotation.y = float(info.get("yaw", 0.0))

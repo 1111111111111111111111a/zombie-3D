@@ -176,6 +176,18 @@ var _stn_done := false
 var _stations: Array = []
 var _stations_by_kind: Dictionary = {}
 var _near_station = null
+# ———————————————— v0.88 迷雾系统（全局覆盖，无移动雾带；开局家园也有雾，点燃第一座篝火后驱散） ————————————————
+var fogtest_mode := false            # --fogtest 无头测试
+var fogdemo_mode := false            # --fogdemo 俯视角演示
+var fog_campfire_lit := false        # 是否已有已点燃的篝火（家园从此无雾）
+var fog_level_now := 0               # 玩家当前所在区域的雾浓度：0 无雾 / 2 雾线 / 3 浓雾
+var fog_near_fire := false           # 玩家是否在已点燃篝火旁（3.4m 内）
+var fog_hint_stage := 0              # 0 正常 / 1 轻度提示 / 2 重度提示
+var _fog_hint_cd := 0.0
+var _near_unlit_fire = null
+var _fogd_t := 0.0
+var _fogd_step := 0
+var _fogd_done := false
 # ———————————————— v0.84 存档读档 + 死亡掉落回收 ————————————————
 var savetest_mode := false          # --savetest 无头测试
 var savedemo_mode := false          # --savedemo 俯视角演示
@@ -348,6 +360,8 @@ func _ready() -> void:
 	savedemo_mode = "--savedemo" in OS.get_cmdline_user_args()
 	noisetest_mode = "--noisetest" in OS.get_cmdline_user_args()
 	noisedemo_mode = "--noisedemo" in OS.get_cmdline_user_args()
+	fogtest_mode = "--fogtest" in OS.get_cmdline_user_args()
+	fogdemo_mode = "--fogdemo" in OS.get_cmdline_user_args()
 	gatherbar_mode = "--gatherbar" in OS.get_cmdline_user_args()
 	gatherbardemo_mode = "--gatherbardemo" in OS.get_cmdline_user_args()
 	attrdemo_mode = "--attrdemo" in OS.get_cmdline_user_args()
@@ -610,6 +624,10 @@ func _ready() -> void:
 		call_deferred("_setup_savedemo")
 	if noisetest_mode:
 		call_deferred("_run_noise_test")
+	if fogtest_mode:
+		call_deferred("_run_fog_test")
+	if fogdemo_mode:
+		call_deferred("_setup_fogdemo")
 	if noisedemo_mode:
 		call_deferred("_setup_noisedemo")
 	if demo_mode:
@@ -2522,6 +2540,9 @@ func _on_hud_action(action: String) -> void:
 		if build_sys != null:
 			build_sys.toggle_door_near(player.global_position)
 		return
+	if action == "light_fire":
+		_light_campfire_near()
+		return
 	if action.begins_with("build_mode:"):
 		if build_sys != null:
 			build_sys.set_mode(action.substr(11))
@@ -2890,6 +2911,8 @@ func _process(delta: float) -> void:
 		_run_savedemo(delta)
 	if noisedemo_mode and cam != null and player != null:
 		_run_noisedemo(delta)
+	if fogdemo_mode and cam != null and player != null:
+		_run_fogdemo(delta)
 	if gatherbardemo_mode and cam != null and player != null:
 		_run_gatherbardemo(delta)
 	if attrdemo_mode and cam != null and player != null:
@@ -2898,6 +2921,9 @@ func _process(delta: float) -> void:
 		_run_equipdemo(delta)
 	if (_stations.size() > 0) and hud != null and player != null:
 		_update_stations(delta)
+	if hud != null and player != null:
+		_tick_fog(delta)
+		_update_fire_prompt()
 	if stationdemo_mode and cam != null and player != null:
 		_run_stationdemo(delta)
 	if gearshot_mode and cam != null and player != null:
@@ -3313,7 +3339,7 @@ func _setup_survival() -> void:
 		or gunpose_mode or topgun_mode or topwalk_mode or topdown_mode or toolclose_mode or geardemo_mode or geartest_mode or gearshot_mode or bagtest_mode or bagdemo_mode or bagshot_mode or hudshot_mode or gatherbar_mode or gatherbardemo_mode
 		or builddemo_mode or buildtest_mode or goredemo_mode or goretest_mode or atmoshot_mode or cratedemo_mode or cardemo_mode or lightdemo_mode
 		or stationtest_mode or stationdemo_mode or floordemo_mode or floortest_mode
-		or noisetest_mode or noisedemo_mode
+		or noisetest_mode or noisedemo_mode or fogtest_mode or fogdemo_mode
 	)
 	if _survival_core_on or stationtest_mode or stationdemo_mode:
 		if (_survival_core_on and not stationtest_mode and not stationdemo_mode) or stationdemo_mode:
@@ -8237,6 +8263,7 @@ func _collect_save() -> Dictionary:
 		"stations": st_state,
 		"buildings": b_state,
 		"bags": bags,
+		"campfire_lit": fog_campfire_lit,
 	}
 	return d
 
@@ -8272,6 +8299,9 @@ func _apply_save(d: Dictionary) -> bool:
 	# 家园建筑
 	if build_sys != null:
 		build_sys.apply_save_data(d.get("buildings", []))
+	fog_campfire_lit = bool(d.get("campfire_lit", false))
+	_near_unlit_fire = null
+	fog_hint_stage = 0
 	# 死亡掉落背包
 	for bg in _death_bags:
 		if bg != null and is_instance_valid(bg):
@@ -9047,3 +9077,412 @@ func _run_noisedemo(delta: float) -> void:
 				print("NOISEDEMO_DONE t=%.2f noise=%.1f events=%d fired=%d stone=%d" % [_play_secs, player.noise, noise_events, _noise_fired, int(player.inv.get("stone", 0))])
 
 
+
+
+# ———————————————— v0.88 迷雾系统（全局覆盖，无移动雾带；野外有雾、家园无雾；开局家园也有雾，点燃第一座篝火后驱散） ————————————————
+const FOG_OUTER_R := 30.0          # 离家园中心超过 30m 进入「浓雾」
+const FOG_FIRE_NEAR := 3.4         # 离已点燃篝火 3.4m 内算「火边」
+const FOG_RESIST_CAP := 0.8
+
+
+func _campfire_scan(pos: Vector3) -> Dictionary:
+	var lit_any := false
+	var best := 1e9
+	if build_sys != null:
+		for k in build_sys.pieces.keys():
+			var p = build_sys.pieces[k]
+			if p == null or not is_instance_valid(p) or bool(p.get("destroyed")) or p.piece_kind != "campfire":
+				continue
+			if bool(p.get("campfire_lit")):
+				lit_any = true
+				var d: float = Vector2(p.global_position.x - pos.x, p.global_position.z - pos.z).length()
+				if d < best:
+					best = d
+	return {"lit": lit_any, "nearest_fire": best}
+
+
+func _tick_fog(delta: float) -> void:
+	if player == null or hud == null:
+		return
+	_fog_hint_cd = maxf(_fog_hint_cd - delta, 0.0)
+	var scan := _campfire_scan(player.global_position)
+	fog_campfire_lit = bool(scan["lit"])
+	var pd := Vector2(player.global_position.x, player.global_position.z)
+	var dist_camp := pd.distance_to(WorldMap3D.CAMP_C)
+	var in_home := dist_camp <= WorldMap3D.CAMP_R
+	var prev := fog_level_now
+	if in_home and fog_campfire_lit:
+		fog_level_now = 0
+	elif in_home:
+		fog_level_now = 2          # 开局家园也被雾线罩着，点燃第一座篝火才散
+	elif dist_camp <= FOG_OUTER_R:
+		fog_level_now = 2          # 野外雾线
+	else:
+		fog_level_now = 3          # 远处浓雾
+	fog_near_fire = fog_campfire_lit and float(scan["nearest_fire"]) <= FOG_FIRE_NEAR
+	hud.fog_level_v = fog_level_now
+	if delta > 0.0 and prev != fog_level_now and _fog_hint_cd <= 0.0 and not fogdemo_mode:
+		_fog_hint_cd = 6.0
+		if prev == 0 and fog_level_now >= 2:
+			hud.show_toast("出了家园就是雾线 — 会慢慢攒迷雾症（回篝火边能退）")
+		elif prev == 2 and fog_level_now == 3:
+			hud.show_toast("前面是浓雾 — 雾症涨得更快，远处看不太清")
+		elif prev >= 2 and fog_level_now == 0:
+			hud.show_toast("进了已驱雾的家园 — 雾症在退")
+	# —— 雾症结算（照 2D 版《废土孤影》口径：雾线 1.1/s、浓雾 2.2/s；火边 -9/s；已驱雾家园/薄雾 -1.4/s）——
+	if not player.dead:
+		var resist: float = clampf(player.get_attr("fog_resist"), 0.0, FOG_RESIST_CAP)
+		var relief: float = 1.0 + clampf(player.get_attr("fog_relief"), 0.0, 2.0)
+		if delta > 0.0:
+			if fog_near_fire:
+				if player.fog_sick > 0.0:
+					player.fog_sick = maxf(0.0, player.fog_sick - 9.0 * relief * delta)
+					if player.fog_sick <= 0.0 and _fog_hint_cd <= 0.0:
+						_fog_hint_cd = 5.0
+						hud.show_toast("火边暖过来了 — 雾症退了")
+				if player.health_val < Player3D.MAX_HEALTH:
+					player.health_val = minf(Player3D.MAX_HEALTH, player.health_val + 0.55 * delta)
+			elif fog_level_now >= 2:
+				var rate: float = 1.1 * float(fog_level_now - 1) * (1.0 - resist)
+				player.fog_sick = minf(Player3D.FOG_SICK_MAX, player.fog_sick + rate * delta)
+			else:
+				if player.fog_sick > 0.0:
+					player.fog_sick = maxf(0.0, player.fog_sick - 1.4 * relief * delta)
+			# 重度（>=72）：健康在掉、开始缓掉血（不直接弄死，血留 5 兜底）
+			if not fog_near_fire and fog_level_now >= 2 and player.fog_sick >= 72.0:
+				player.health_val = maxf(0.0, player.health_val - 0.6 * delta)
+				if player.hp > 5.0:
+					player.hp = maxf(5.0, player.hp - 0.35 * delta)
+					player.hp_changed.emit(player.hp, Player3D.MAX_HEALTH)
+		# 提示（轻度 30 / 重度 72）
+		if not fog_near_fire and fog_level_now >= 2:
+			if player.fog_sick >= 30.0 and fog_hint_stage < 1:
+				fog_hint_stage = 1
+				if not fogdemo_mode:
+					hud.show_toast("得了迷雾症（轻度）：咳嗽、发冷 — 去篝火边烤烤，或回已驱雾的家园")
+			if player.fog_sick >= 72.0 and fog_hint_stage < 2:
+				fog_hint_stage = 2
+				hud.show_toast("迷雾症加重（重度）！健康在掉、开始掉血 — 快回篝火边")
+		elif player.fog_sick < 10.0:
+			fog_hint_stage = 0
+	# 雾的视觉（环境雾密度/灰蓝色随所在区域平滑过渡）
+	_apply_fog_env(delta)
+
+
+func _apply_fog_env(delta: float) -> void:
+	if _env == null or mapoverview_mode:
+		return
+	var dens := 0.007
+	var col := Color(0.085, 0.100, 0.130)
+	match fog_level_now:
+		1:
+			dens = 0.014
+			col = Color(0.16, 0.18, 0.20)
+		2:
+			dens = 0.024
+			col = Color(0.23, 0.25, 0.26)
+		3:
+			dens = 0.036
+			col = Color(0.29, 0.31, 0.32)
+	var k: float = 1.0 if delta <= 0.0 else (1.0 - exp(-2.6 * delta))
+	_env.fog_enabled = true
+	_env.fog_density = lerpf(_env.fog_density, dens, k)
+	_env.fog_light_color = _env.fog_light_color.lerp(col, k)
+
+
+func _update_fire_prompt() -> void:
+	_near_unlit_fire = null
+	if hud == null or player == null or build_sys == null:
+		return
+	if hud.bag_open or hud.attr_open or hud.build_open or hud.station_prompt != "" or build_sys.active:
+		hud.fire_prompt = ""
+		return
+	var pf = build_sys.nearest_unlit_campfire(player.global_position, 2.9)
+	_near_unlit_fire = pf
+	hud.fire_prompt = "点燃篝火" if pf != null else ""
+
+
+func _light_campfire_near() -> bool:
+	if build_sys == null or player == null:
+		return false
+	var p = _near_unlit_fire
+	if p == null or not is_instance_valid(p) or bool(p.get("campfire_lit")):
+		p = build_sys.nearest_unlit_campfire(player.global_position, 3.0)
+	if p == null:
+		return false
+	var was_lit := fog_campfire_lit
+	p.set_campfire_lit(true)
+	_near_unlit_fire = null
+	fog_campfire_lit = true
+	if not was_lit:
+		if hud != null:
+			hud.show_toast("篝火点燃了 — 家园里的迷雾散了（火边雾症退得更快）")
+	else:
+		if hud != null:
+			hud.show_toast("篝火点燃了")
+	FX3D.burst(self, p.global_position + Vector3(0.0, 0.4, 0.0), Color(1.0, 0.72, 0.30), 18, 2.6, 0.06, 0.55, -3.0, Vector3.UP, 75.0)
+	if player.has_method("add_noise"):
+		player.add_noise(4.0)
+	if hud != null:
+		hud.flash_button("light_fire", 0.35)
+		hud.fire_prompt = ""
+	if _normal_play:
+		save_now("", true)
+	return true
+
+
+# —— v0.88 迷雾系统无头测试（--fogtest） ——
+func _run_fog_test() -> void:
+	for i in 8:
+		await get_tree().physics_frame
+	var results: Array = []
+	var cnts := {"pass": 0, "fail": 0}
+	var check := func(name_s: String, ok: bool) -> void:
+		results.append("%s:%s" % [name_s, "OK" if ok else "FAIL"])
+		cnts["pass"] = int(cnts["pass"]) + (1 if ok else 0)
+		cnts["fail"] = int(cnts["fail"]) + (0 if ok else 1)
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.demo_crouch = false
+	var bs = build_sys
+	bs.apply_save_data([])
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if is_instance_valid(z) and (z as Node3D).global_position.distance_to(Vector3.ZERO) < 45.0:
+			z.queue_free()
+	player.inv["wood"] = 20
+	player.hp = 100.0
+	player.health_val = 100.0
+	player.fog_sick = 0.0
+	player.attr_flat.erase("fog_resist")
+	fog_campfire_lit = false
+	fog_level_now = 2
+	fog_hint_stage = 0
+	_fog_hint_cd = 0.0
+
+	# 1) 开局家园也有雾（无篝火时在家也是雾线）
+	player.global_position = Vector3(-3.0, 0.0, 1.8)
+	_tick_fog(0.0)
+	check.call("home_fog_initial", fog_level_now == 2 and not fog_campfire_lit)
+	player.fog_sick = 0.0
+	_tick_fog(1.0)
+	check.call("home_fog_rate", absf(player.fog_sick - 1.1) < 0.08)
+
+	# 2) 家园里能建篝火（但未点燃时雾不散）
+	player.global_position = Vector3(-3.4, 0.0, 1.3)
+	bs.cur_piece = "campfire"
+	bs.mode = "build"
+	var rp: Dictionary = bs.resolve_preview(Vector3(-5.0, 0.0, 1.0))
+	check.call("campfire_preview_home_ok", bool(rp["ok"]) and String(rp.get("key", "")) == "c:-3,0")
+	var built: bool = bs.do_build("campfire", Vector3(-5.0, 0.0, 1.0), true)
+	var fp = bs.pieces.get("c:-3,0", null)
+	check.call("campfire_built_unlit", built and fp != null and fp.piece_kind == "campfire" and not bool(fp.campfire_lit))
+	_tick_fog(0.0)
+	check.call("unlit_campfire_still_fog", fog_level_now == 2 and not fog_campfire_lit and not fog_near_fire)
+
+	# 3) 篝火只能建在家园里（营地圈外拒绝）
+	player.global_position = Vector3(12.0, 0.0, 2.0)
+	var rp_out: Dictionary = bs.resolve_preview(Vector3(17.0, 0.0, 2.0))
+	check.call("campfire_only_in_home", not bool(rp_out["ok"]) and String(rp_out.get("reason", "")).contains("家园"))
+	player.global_position = Vector3(-3.4, 0.0, 1.3)
+
+	# 4) 走近未点燃篝火 → HUD 底部出现「点燃篝火」→ 触摸点燃 → 家园雾散
+	_tick_fog(0.0)
+	_update_fire_prompt()
+	check.call("fire_prompt_shows", hud.fire_prompt == "点燃篝火" and _near_unlit_fire == fp)
+	hud._touch_down(1, hud._station_btn_c())
+	hud._touch_up(1)
+	_tick_fog(0.0)
+	check.call("hud_light_fire_clears_home", bool(fp.campfire_lit) and fog_campfire_lit and fog_level_now == 0 and hud.fire_prompt == "")
+	fog_hint_stage = 0
+
+	# 5) 已驱雾家园里雾症缓慢退（-1.4/s）
+	player.global_position = Vector3(0.0, 0.0, 0.0)
+	player.fog_sick = 20.0
+	_tick_fog(1.0)
+	check.call("home_clear_recovers", player.fog_sick < 19.0 and player.fog_sick > 17.6)
+
+	# 6) 出家园 = 雾线（2 档，1.1/s）；更远 = 浓雾（3 档，2.2/s）
+	player.global_position = Vector3(20.0, 0.0, 2.0)
+	_tick_fog(0.0)
+	check.call("outside_enters_fogline", fog_level_now == 2 and not fog_near_fire)
+	player.fog_sick = 0.0
+	_tick_fog(1.0)
+	check.call("fogline_rate", absf(player.fog_sick - 1.1) < 0.08)
+	player.global_position = Vector3(30.0, 0.0, 4.0)
+	_tick_fog(0.0)
+	check.call("far_is_dense_fog", fog_level_now == 3)
+	player.fog_sick = 0.0
+	_tick_fog(1.0)
+	check.call("dense_rate", absf(player.fog_sick - 2.2) < 0.1)
+
+	# 7) 雾症抗性属性生效（50% 抗性 → 浓雾涨速减半）
+	player.global_position = Vector3(30.0, 0.0, 4.0)
+	player.fog_sick = 0.0
+	player.attr_flat["fog_resist"] = 0.5
+	_tick_fog(1.0)
+	check.call("fog_resist_attr", absf(player.fog_sick - 1.1) < 0.08)
+	player.attr_flat.erase("fog_resist")
+
+	# 8) 火边：快速退（-9/s）+ 健康缓回
+	player.global_position = Vector3(-4.0, 0.0, 1.0)
+	_tick_fog(0.0)
+	check.call("near_fire_flag", fog_near_fire and fog_level_now == 0)
+	player.fog_sick = 50.0
+	player.health_val = 60.0
+	player.hp = 100.0
+	_tick_fog(1.0)
+	check.call("fire_recovers_fast", player.fog_sick <= 41.2 and player.fog_sick >= 40.4 and player.health_val > 60.4)
+
+	# 9) 重度（>=72）：健康在掉、开始缓掉血
+	player.global_position = Vector3(30.0, 0.0, 4.0)
+	_tick_fog(0.0)
+	player.fog_sick = 80.0
+	player.hp = 100.0
+	player.health_val = 100.0
+	_tick_fog(1.0)
+	check.call("heavy_drains_hp_health", player.hp < 99.8 and player.hp > 99.4 and player.health_val < 99.6 and player.health_val > 99.2)
+
+	# 10) 存档读档：篝火点燃状态与雾症一起保留
+	var sp := "/tmp/zombie3d_fogtest.json"
+	if FileAccess.file_exists(sp):
+		DirAccess.remove_absolute(sp)
+	player.global_position = Vector3(0.0, 0.0, 0.0)
+	player.fog_sick = 42.0
+	_tick_fog(0.0)
+	var ok_s: bool = save_now(sp, true)
+	player.fog_sick = 0.0
+	player.global_position = Vector3(30.0, 0.0, 4.0)
+	fog_campfire_lit = false
+	if fp != null and is_instance_valid(fp):
+		fp.set_campfire_lit(false)
+	_tick_fog(0.0)
+	var ok_l: bool = load_now(true, sp)
+	_tick_fog(0.0)
+	var fp2 = bs.pieces.get("c:-3,0", null)
+	check.call("save_load_campfire_and_fog", ok_s and ok_l and fp2 != null and bool(fp2.campfire_lit) and fog_campfire_lit and absf(player.fog_sick - 42.0) < 0.1 and fog_level_now == 0)
+
+	# 11) 拆掉篝火 → 家园重新起雾（雾又罩回家园）
+	if fp2 != null and is_instance_valid(fp2):
+		bs.do_demolish(fp2)
+	_tick_fog(0.0)
+	check.call("demolish_campfire_fog_returns", not fog_campfire_lit and bs.lit_campfires().is_empty() and fog_level_now == 2)
+
+	print("FOGTEST_RESULT pass=%d fail=%d items=%s" % [int(cnts["pass"]), int(cnts["fail"]), ",".join(results)])
+
+
+# —— v0.88 迷雾系统正式俯视角演示（--fogdemo）：开局家里有雾 → 造并点燃篝火 → 家园雾散 → 出家园起雾涨雾症 → 回火边退雾症 ——
+func _setup_fogdemo() -> void:
+	for z in get_tree().get_nodes_in_group("zombies"):
+		z.queue_free()
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.demo_crouch = false
+	player.global_position = Vector3(1.0, 0.0, 2.2)
+	player.velocity = Vector3.ZERO
+	player.reset_motion()
+	player.yaw = atan2(-2.0, 1.2)
+	player.rotation.y = player.yaw
+	player.facing = Vector3(-sin(player.yaw), 0.0, -cos(player.yaw))
+	player.model.equip_weapon("machete")
+	player.model.set_gun_aim(false)
+	player.hp = 100.0
+	player.hp_changed.emit(player.hp, Player3D.MAX_HEALTH)
+	player.satiety = 88.0
+	player.health_val = 96.0
+	player.fog_sick = 0.0
+	player.inv["wood"] = maxi(int(player.inv.get("wood", 0)), 8)
+	player.inv_changed.emit(player.inv)
+	fog_campfire_lit = false
+	fog_level_now = 2
+	fog_hint_stage = 0
+	_fog_hint_cd = 0.0
+	_near_unlit_fire = null
+	_fogd_t = 0.0
+	_fogd_step = 0
+	_fogd_done = false
+	_cam_pos = player.global_position + CAM_OFFSET
+	_apply_fog_env(0.0)
+	if hud != null:
+		hud.touch_ui = true
+		hud.visible = true
+		hud.title_alpha = 0.0
+		hud.fire_prompt = ""
+		hud.fog_level_v = 2
+		hud.show_toast("① 迷雾来袭：开局连家园里也有雾 — 左上雾症会慢慢涨")
+
+
+func _run_fogdemo(delta: float) -> void:
+	_fogd_t += delta
+	match _fogd_step:
+		0:
+			if _fogd_t >= 1.3:
+				_fogd_t = 0.0
+				_fogd_step = 1
+				player.inv["wood"] = int(player.inv.get("wood", 0)) + 5
+				player.inv_changed.emit(player.inv)
+				if build_sys != null:
+					build_sys.do_build("campfire", Vector3(3.0, 0.0, 1.0), true)
+				if hud != null:
+					hud.show_toast("② 在家园里造一座篝火（木×5）— 还没点，雾还没散")
+		1:
+			if _fogd_t >= 1.3:
+				_fogd_t = 0.0
+				_fogd_step = 2
+				player.global_position = Vector3(1.3, 0.0, 1.4)
+				player.reset_motion()
+				player.demo_move = Vector3.ZERO
+				player.yaw = atan2(-1.7, 0.4)
+				player.rotation.y = player.yaw
+				player.facing = Vector3(-sin(player.yaw), 0.0, -cos(player.yaw))
+				_cam_pos = player.global_position + CAM_OFFSET
+				if hud != null:
+					hud.show_toast("③ 走近未点燃的篝火：底部出现「点燃篝火」")
+		2:
+			if _fogd_t >= 1.2:
+				_fogd_t = 0.0
+				_fogd_step = 3
+				if hud != null:
+					hud._touch_down(1, hud._station_btn_c())
+					hud._touch_up(1)
+					hud.flash_button("light_fire", 0.4)
+		3:
+			if _fogd_t >= 2.4:
+				_fogd_t = 0.0
+				_fogd_step = 4
+				if hud != null:
+					hud.show_toast("④ 篝火点燃：家园里的雾散了（雾症开始退）")
+				player.demo_run = true
+				player.demo_move = Vector3(1.0, 0.0, 0.0)
+		4:
+			var dc := Vector2(player.global_position.x, player.global_position.z).distance_to(WorldMap3D.CAMP_C)
+			if dc > 19.6 or _fogd_t > 7.5:
+				player.demo_move = Vector3.ZERO
+				player.demo_run = false
+				_fogd_t = 0.0
+				_fogd_step = 5
+				player.fog_sick = 71.5
+				if hud != null:
+					hud.show_toast("⑤ 出了家园就是雾线：雾症开始涨，重度会掉健康/掉血")
+		5:
+			if _fogd_t >= 2.2:
+				_fogd_t = 0.0
+				_fogd_step = 6
+				if hud != null:
+					hud.show_toast("⑥ 掉头回篝火：火边每秒退 9 点雾症")
+				player.demo_run = true
+				player.demo_move = Vector3(-1.0, 0.0, 0.0)
+		6:
+			var df := Vector2(player.global_position.x - 3.0, player.global_position.z - 1.0).length()
+			if df < 2.6 or _fogd_t > 8.0:
+				player.demo_move = Vector3.ZERO
+				player.demo_run = false
+				_fogd_t = 0.0
+				_fogd_step = 7
+				if hud != null:
+					hud.show_toast("⑦ 回到篝火边：雾症快速退（-9/秒）")
+		7:
+			if _fogd_t >= 5.0 and not _fogd_done:
+				_fogd_done = true
+				print("FOGDEMO_DONE t=%.2f fog_sick=%.1f level=%d lit=%s hp=%.1f" % [_play_secs, player.fog_sick, fog_level_now, str(fog_campfire_lit), player.hp])

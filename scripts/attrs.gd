@@ -121,8 +121,8 @@ const CATS := [
 	]},
 	{"id": "env", "name": "环境", "groups": [
 		{"name": "环境", "rows": [
-			{"id": "fog_resist", "name": "雾症抗性", "fmt": "pct", "desc": "雾里攒雾症快慢", "on": false},
-			{"id": "fog_relief", "name": "雾症缓解", "fmt": "pct", "desc": "雾症消得快慢", "on": false},
+			{"id": "fog_resist", "name": "雾症抗性", "fmt": "pct", "desc": "雾里攒雾症慢多少（% 减）", "on": true},
+			{"id": "fog_relief", "name": "雾症缓解", "fmt": "pct", "desc": "火边/家园外雾症消得快多少", "on": true},
 			{"id": "cold_res", "name": "寒冷抗性", "fmt": "pct", "desc": "夜晚雨天抗性", "on": false},
 			{"id": "wet_res", "name": "潮湿抗性", "fmt": "pct", "desc": "雨天潮湿抗性", "on": false},
 			{"id": "food_poison", "name": "中毒抗性", "fmt": "pct", "desc": "吃坏东西风险", "on": false},
