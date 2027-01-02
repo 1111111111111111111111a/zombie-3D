@@ -51,6 +51,21 @@ const BAG_FILTER_NAMES := ["全部", "耗材", "材料", "装备"]
 const BAG_FILTER_CATS := ["", "consume", "material", "gear"]
 const BAG_CAT_NAMES := {"consume": "耗材", "material": "材料", "gear": "装备"}
 const ATTRS := preload("res://scripts/attrs.gd")
+# —— v0.89 世界地图 / 划区生成局部地图 ——
+const WorldRegionsConst := preload("res://scripts/world_regions.gd")
+var world_open := false
+var world_ref = null                 # WorldRegions 数据对象（main 注入）
+var world_sel_start := Vector2i(-1, -1)
+var world_sel_end := Vector2i(-1, -1)
+var world_dragging := false
+var world_biome := "wasteland"
+var world_name := ""
+var world_name_manual := false
+var world_name_editing := false
+var world_page := 0
+var world_msg := ""
+var world_msg_t := 0.0
+var region_info := {}                # 当前所在局部地图（非营地时非空）：{name,biome,w,h,origin,exit}
 var attr_open := false      # v0.76 人物属性面板（从 2D 版搬来的 8 大类属性总表）
 var attr_cat := 0           # 当前大类 0..7
 var attr_page := 0          # 当前页
@@ -199,6 +214,8 @@ func _process(delta: float) -> void:
 		_toast_t = maxf(0.0, _toast_t - delta)
 	if station_toast_t > 0.0:
 		station_toast_t = maxf(0.0, station_toast_t - delta)
+	if world_msg_t > 0.0:
+		world_msg_t = maxf(0.0, world_msg_t - delta)
 	if loot_feedback_t > 0.0:
 		loot_feedback_t = maxf(0.0, loot_feedback_t - delta)
 		if loot_feedback_t <= 0.0:
@@ -287,6 +304,8 @@ func _build_close_rect() -> Rect2:
 	return Rect2(328.0, _h - 268.0, 42.0, 38.0)
 
 func _touch_down(idx: int, pos: Vector2) -> bool:
+	if world_open:
+		return _world_click(pos)
 	if loot_open:
 		return _loot_click(pos)
 	if station_open:
@@ -314,6 +333,10 @@ func _touch_down(idx: int, pos: Vector2) -> bool:
 	if pos.distance_to(_bandage_c()) <= 42.0:
 		flash_button("bandage", 0.22)
 		trigger_ui("bandage")
+		return true
+	if pos.distance_to(_map_btn_c()) <= 42.0:
+		flash_button("world_map", 0.22)
+		open_world()
 		return true
 	if pos.distance_to(_bag_c()) <= 42.0:
 		flash_button("backpack", 0.22)
@@ -401,6 +424,10 @@ func _update_joy_vec(pos: Vector2) -> void:
 	move_vec = Vector2.ZERO if v.length() < 0.10 else v
 
 func _input(event: InputEvent) -> void:
+	if world_open and event is InputEventKey and event.pressed:
+		if _world_key(event):
+			get_viewport().set_input_as_handled()
+		return
 	if not touch_ui:
 		return
 	if event is InputEventScreenTouch:
@@ -409,8 +436,14 @@ func _input(event: InputEvent) -> void:
 			if _touch_down(event.index, p):
 				get_viewport().set_input_as_handled()
 		else:
+			if world_open:
+				_world_up(p)
 			_touch_up(event.index)
 	elif event is InputEventScreenDrag:
+		if world_open:
+			_world_drag(_to_canvas_pos(event.position))
+			get_viewport().set_input_as_handled()
+			return
 		if bag_open or attr_open or station_open or loot_open:
 			get_viewport().set_input_as_handled()
 			return
@@ -420,6 +453,10 @@ func _input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion:
 		mouse_canvas_pos = _to_canvas_pos(event.position)
 		mouse_has_pos = true
+		if world_open:
+			if world_dragging:
+				_world_drag(mouse_canvas_pos)
+			return
 		if _joy_id == -2 and not build_open:
 			_update_joy_vec(mouse_canvas_pos)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
@@ -430,6 +467,8 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 		else:
 			var had := _mouse_ui or _joy_id == -2 or _fire_id == -2
+			if world_open:
+				_world_up(mp)
 			_touch_up(-2)
 			_mouse_ui = false
 			if had:
@@ -509,7 +548,7 @@ func _on_draw() -> void:
 		_draw_outlined(c, Vector2(0.0, 52.0), "击杀  %d" % kills, 24, Color(0.97, 0.93, 0.84), HORIZONTAL_ALIGNMENT_CENTER, _w, 6)
 
 	# —— v0.88 雾中屏幕边缘灰雾（雾线/浓雾时四边压一层淡灰蓝，不遮中央视野）——
-	if fog_level_v >= 2 and not bag_open and not attr_open and not station_open:
+	if fog_level_v >= 2 and not bag_open and not attr_open and not station_open and not world_open:
 		var fa2 := (0.075 if fog_level_v == 2 else 0.12)
 		var fogc := Color(0.62, 0.68, 0.74, fa2)
 		var fogc2 := Color(0.62, 0.68, 0.74, fa2 * 0.55)
@@ -537,7 +576,9 @@ func _on_draw() -> void:
 		_draw_loot_panel(c)
 	if build_open:
 		_draw_build_bar(c)
-	c.draw_string(font, Vector2(338.0, _h - 2.0), "键盘：WASD 移动  1 主武器  2 副武器  R 换弹  U 建造  F 开关门  空格 攻击/建造确认  C 蹲  B 背包  V 属性  G 绷带", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.94, 0.93, 0.88, 0.46))
+	if world_open:
+		_draw_world_panel(c)
+	c.draw_string(font, Vector2(338.0, _h - 2.0), "键盘：WASD 移动  1 主武器  2 副武器  R 换弹  U 建造  F 开关门  空格 攻击/建造确认  C 蹲  B 背包  V 属性  G 绷带  M 世界地图", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.94, 0.93, 0.88, 0.46))
 
 	# —— 开场标题 ——
 	if title_alpha > 0.002:
@@ -859,6 +900,10 @@ func _bandage_c() -> Vector2:
 func _bag_c() -> Vector2:
 	# v0.87 按《地球末日生存》底部功能图标行口径：背包圆键放在屏幕下方偏右（不再挂左侧摇杆上方）
 	return Vector2(_w - 310.0, _h - 62.0)
+
+func _map_btn_c() -> Vector2:
+	# v0.89 世界地图独立入口：底部功能图标行、背包键左侧；右上角小地图只做显示不可点
+	return Vector2(_w - 570.0, _h - 62.0)
 
 func _bag_panel_rect() -> Rect2:
 	return Rect2(_w * 0.5 - 550.0, _h * 0.5 - 320.0, 1100.0, 640.0)
@@ -1433,6 +1478,11 @@ func _draw_survival_buttons(c: Control) -> void:
 	elif _flash.has("bandage"):
 		c.draw_arc(bc, 40.5, 0.0, TAU, 40, Color(0.55, 1.0, 0.65, 0.85), 3.5, true)
 
+	var map_c := _map_btn_c()
+	_draw_round_btn(c, map_c, 35.0, "", "", map_c, world_open, false, false)
+	_draw_map_icon(c, map_c + Vector2(0.0, -9.0))
+	_draw_outlined(c, Vector2(map_c.x - 40.0, map_c.y + 28.0), "地图", 14, Color(0.95, 0.92, 0.84), HORIZONTAL_ALIGNMENT_CENTER, 80.0, 4)
+
 	var bag_c := _bag_c()
 	_draw_round_btn(c, bag_c, 35.0, "", "", bag_c, bag_open, false, false)
 	_draw_bag_icon(c, bag_c + Vector2(0.0, -9.0))
@@ -1620,6 +1670,9 @@ func _map_pt(wx: float, wz: float, ir: Rect2) -> Vector2:
 
 
 func _draw_minimap(c: Control) -> void:
+	if region_info.size() > 0:
+		_draw_region_minimap(c)
+		return
 	var pr := _map_panel_rect()
 	var ir := _map_inner_rect()
 	var sc := ir.size.x / WorldMap3D.SIZE
@@ -2891,3 +2944,489 @@ func _draw_station_panel(c: Control) -> void:
 		_draw_outlined(c, pr.position + Vector2(30.0, pr.size.y - 22.0), station_toast, 17, tc, HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
 	else:
 		c.draw_string(font, pr.position + Vector2(30.0, pr.size.y - 22.0), "《明日之后》工作台口径：选配方 → 定份数 → 制作排队；离台也继续做，做完自动进背包", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.62, 0.66, 0.60))
+
+
+# ———————————————— v0.89 世界地图 / 划区生成局部地图 ————————————————
+func _world_panel_rect() -> Rect2:
+	return Rect2(40.0, 26.0, 1200.0, 668.0)
+
+
+func _world_map_rect() -> Rect2:
+	return Rect2(70.0, 104.0, 584.0, 584.0)
+
+
+func _world_right_x() -> float:
+	return 690.0
+
+
+func _world_right_w() -> float:
+	return 520.0
+
+
+func _world_close_rect() -> Rect2:
+	var pr := _world_panel_rect()
+	return Rect2(pr.position.x + pr.size.x - 108.0, pr.position.y + 16.0, 84.0, 40.0)
+
+
+func _world_cell_side() -> float:
+	return _world_map_rect().size.x / float(WorldRegionsConst.GRID)
+
+
+func _world_cell_px(cx: int, cz: int, cw: int = 1, ch: int = 1) -> Rect2:
+	var mr := _world_map_rect()
+	var side := _world_cell_side()
+	return Rect2(mr.position.x + float(cx) * side, mr.position.y + float(cz) * side, float(cw) * side, float(ch) * side)
+
+
+func _world_biome_rect(i: int) -> Rect2:
+	var col := i % 3
+	var row := int(i / 3)
+	var x := _world_right_x() + float(col) * 172.0
+	var y := _world_panel_rect().position.y + 152.0 + float(row) * 52.0
+	return Rect2(x, y, 162.0, 46.0)
+
+
+func _world_name_rect() -> Rect2:
+	return Rect2(_world_right_x(), _world_panel_rect().position.y + 278.0, 388.0, 44.0)
+
+
+func _world_create_rect() -> Rect2:
+	return Rect2(_world_right_x(), _world_panel_rect().position.y + 356.0, 318.0, 52.0)
+
+
+func _world_clear_rect() -> Rect2:
+	return Rect2(_world_right_x() + 334.0, _world_panel_rect().position.y + 356.0, 154.0, 52.0)
+
+
+func _world_row_rect(i: int) -> Rect2:
+	return Rect2(_world_right_x(), _world_panel_rect().position.y + 478.0 + float(i) * 40.0, _world_right_w(), 38.0)
+
+
+func _world_row_enter_rect(i: int) -> Rect2:
+	var rr := _world_row_rect(i)
+	return Rect2(rr.position.x + rr.size.x - 184.0, rr.position.y + 2.0, 104.0, 34.0)
+
+
+func _world_row_del_rect(i: int) -> Rect2:
+	var rr := _world_row_rect(i)
+	return Rect2(rr.position.x + rr.size.x - 72.0, rr.position.y + 2.0, 68.0, 34.0)
+
+
+func _world_pager_rect(which: int) -> Rect2:
+	var base_y := _world_panel_rect().position.y + 644.0
+	return Rect2(_world_right_x() + _world_right_w() - 170.0 + float(which) * 92.0, base_y, 74.0, 26.0)
+
+
+func _world_sel_cells() -> Rect2i:
+	if world_sel_start.x < 0 or world_sel_end.x < 0:
+		return Rect2i()
+	var x0 := mini(world_sel_start.x, world_sel_end.x)
+	var z0 := mini(world_sel_start.y, world_sel_end.y)
+	var x1 := maxi(world_sel_start.x, world_sel_end.x)
+	var z1 := maxi(world_sel_start.y, world_sel_end.y)
+	return Rect2i(x0, z0, x1 - x0 + 1, z1 - z0 + 1)
+
+
+func _world_pending() -> Dictionary:
+	var rr := _world_sel_cells()
+	if rr.size.x <= 0 or rr.size.y <= 0 or world_ref == null:
+		return {}
+	if not world_ref.can_place(rr.position.x, rr.position.y, rr.size.x, rr.size.y):
+		return {}
+	return {
+		"biome": world_biome, "name": world_name if world_name.strip_edges() != "" else world_ref.auto_name(world_biome),
+		"cx": rr.position.x, "cz": rr.position.y, "cw": rr.size.x, "ch": rr.size.y,
+	}
+
+
+func _world_sel_valid() -> bool:
+	var rr := _world_sel_cells()
+	return rr.size.x > 0 and rr.size.y > 0 and world_ref != null and world_ref.can_place(rr.position.x, rr.position.y, rr.size.x, rr.size.y)
+
+
+func _world_show_msg(msg: String) -> void:
+	world_msg = msg
+	world_msg_t = 2.4
+
+
+func open_world() -> void:
+	if bag_open:
+		close_bag()
+	if attr_open:
+		attr_open = false
+	if station_open:
+		close_station()
+	if loot_open:
+		close_loot()
+	if build_open:
+		trigger_ui("toggle_build")
+	world_open = true
+	world_name_editing = false
+	world_dragging = false
+	world_msg = ""
+	world_msg_t = 0.0
+	if world_ref != null and world_sel_start.x >= 0:
+		pass
+	if world_name == "" and world_ref != null:
+		world_name = world_ref.auto_name(world_biome)
+	move_vec = Vector2.ZERO
+	fire_held = false
+	_joy_id = -99
+	_fire_id = -99
+	_knob_off = Vector2.ZERO
+	if canvas != null:
+		canvas.queue_redraw()
+
+
+func close_world() -> void:
+	world_open = false
+	world_dragging = false
+	world_name_editing = false
+	move_vec = Vector2.ZERO
+	fire_held = false
+	_joy_id = -99
+	_fire_id = -99
+	_knob_off = Vector2.ZERO
+	if canvas != null:
+		canvas.queue_redraw()
+
+
+func toggle_world() -> void:
+	if world_open:
+		close_world()
+	else:
+		open_world()
+
+
+func _world_pos_to_cell(pos: Vector2) -> Vector2i:
+	var mr := _world_map_rect()
+	var u := clampf((pos.x - mr.position.x) / mr.size.x, 0.0, 0.9999)
+	var v := clampf((pos.y - mr.position.y) / mr.size.y, 0.0, 0.9999)
+	return Vector2i(int(u * float(WorldRegionsConst.GRID)), int(v * float(WorldRegionsConst.GRID)))
+
+
+func _world_reset_sel(cell: Vector2i) -> void:
+	world_sel_start = cell
+	world_sel_end = cell
+	if not world_name_manual or world_name.strip_edges() == "":
+		world_name = world_ref.auto_name(world_biome) if world_ref != null else "新区域"
+		world_name_manual = false
+
+
+func _world_click(pos: Vector2) -> bool:
+	var pr := _world_panel_rect()
+	var mr := _world_map_rect()
+	if _world_close_rect().has_point(pos) or not pr.has_point(pos):
+		close_world()
+		return true
+	if _world_name_rect().has_point(pos):
+		world_name_editing = true
+		world_name_manual = true
+		return true
+	world_name_editing = false
+	# 地形类型
+	for i in WorldRegionsConst.BIOME_ORDER.size():
+		if _world_biome_rect(i).has_point(pos):
+			world_biome = String(WorldRegionsConst.BIOME_ORDER[i])
+			if not world_name_manual or world_name.strip_edges() == "":
+				world_name = world_ref.auto_name(world_biome) if world_ref != null else "新区域"
+			return true
+	if _world_clear_rect().has_point(pos):
+		world_sel_start = Vector2i(-1, -1)
+		world_sel_end = Vector2i(-1, -1)
+		world_name_manual = false
+		return true
+	if _world_create_rect().has_point(pos):
+		if _world_sel_valid():
+			trigger_ui("world_create")
+		else:
+			_world_show_msg("请先在地图上框选一块不与已有区域重叠的格子")
+		return true
+	# 已有区域列表
+	if world_ref != null:
+		var total: int = world_ref.regions.size()
+		var pages := maxi(1, int(ceil(float(total) / 4.0)))
+		world_page = clampi(world_page, 0, pages - 1)
+		if pages > 1:
+			if _world_pager_rect(0).has_point(pos) and world_page > 0:
+				world_page -= 1
+				return true
+			if _world_pager_rect(1).has_point(pos) and world_page < pages - 1:
+				world_page += 1
+				return true
+		for row in 6:
+			var idx := world_page * 4 + row
+			if idx >= total or row >= 4:
+				break
+			var r: Dictionary = world_ref.regions[idx]
+			var rid := int(r.get("id", -1))
+			if _world_row_enter_rect(row).has_point(pos):
+				trigger_ui("world_enter:%d" % rid)
+				return true
+			if rid != 0 and _world_row_del_rect(row).has_point(pos):
+				trigger_ui("world_delete:%d" % rid)
+				return true
+	if mr.has_point(pos):
+		var cell := _world_pos_to_cell(pos)
+		world_dragging = true
+		_world_reset_sel(cell)
+		return true
+	return true
+
+
+func _world_drag(pos: Vector2) -> void:
+	if not world_dragging:
+		return
+	var c := _world_pos_to_cell(pos)
+	if c != world_sel_end:
+		world_sel_end = c
+
+
+func _world_up(_pos: Vector2) -> void:
+	world_dragging = false
+
+
+func _world_key(event: InputEventKey) -> bool:
+	if world_name_editing:
+		if event.keycode == KEY_ESCAPE:
+			world_name_editing = false
+			return true
+		if event.keycode == KEY_ENTER or event.keycode == KEY_KP_ENTER or event.keycode == KEY_TAB:
+			world_name_editing = false
+			return true
+		if event.keycode == KEY_BACKSPACE:
+			if world_name.length() > 0:
+				world_name = world_name.substr(0, world_name.length() - 1)
+			return true
+		var ch := char(event.unicode)
+		if event.unicode >= 32 and event.unicode != 127 and world_name.length() < 12:
+			world_name += ch
+			world_name_manual = true
+		return true
+	if event.keycode == KEY_ESCAPE:
+		close_world()
+		return true
+	return false
+
+
+func _world_btn(c: Control, rect: Rect2, text: String, enabled: bool, active: bool, base_col: Color = Color(0.16, 0.18, 0.17)) -> void:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = base_col if enabled else Color(0.10, 0.11, 0.11, 0.85)
+	sb.border_color = Color(1.0, 0.80, 0.36, 0.95) if active else (Color(0.92, 0.88, 0.76, 0.38) if enabled else Color(0.55, 0.55, 0.52, 0.28))
+	sb.set_border_width_all(2 if (active or enabled) else 1)
+	sb.set_corner_radius_all(6)
+	c.draw_style_box(sb, rect)
+	var col := Color(0.98, 0.94, 0.84) if enabled else Color(0.60, 0.60, 0.56)
+	_draw_outlined(c, Vector2(rect.position.x, rect.position.y + rect.size.y * 0.5 + 6.0), text, 17 if rect.size.y < 40.0 else 19, col, HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 3)
+
+
+func _draw_world_panel(c: Control) -> void:
+	c.draw_rect(Rect2(0.0, 0.0, _w, _h), Color(0.015, 0.02, 0.02, 0.74))
+	var pr := _world_panel_rect()
+	c.draw_style_box(_sb_panel, pr)
+	var mr := _world_map_rect()
+	# 标题
+	_draw_outlined(c, pr.position + Vector2(30.0, 38.0), "世界地图", 27, Color(0.99, 0.93, 0.78), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+	_draw_outlined(c, Vector2(mr.position.x, mr.position.y - 8.0), "1024×1024m · 每格 32m · 点选或拖框圈地，再选地形生成局部地图", 13, Color(0.72, 0.76, 0.70), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	_world_btn(c, _world_close_rect(), "关闭", true, false)
+
+	# —— 地图底 ——
+	c.draw_rect(mr, Color(0.065, 0.080, 0.074, 1.0))
+	var side := _world_cell_side()
+	for i in WorldRegionsConst.GRID + 1:
+		var a := 0.16 if i % 4 == 0 else 0.075
+		var col := Color(0.62, 0.72, 0.66, a)
+		c.draw_line(Vector2(mr.position.x + float(i) * side, mr.position.y), Vector2(mr.position.x + float(i) * side, mr.end.y), col, 1.0)
+		c.draw_line(Vector2(mr.position.x, mr.position.y + float(i) * side), Vector2(mr.end.x, mr.position.y + float(i) * side), col, 1.0)
+
+	# —— 已有区域 ——
+	if world_ref != null:
+		for r in world_ref.regions:
+			var cx := int(r.get("cx", 0))
+			var cz := int(r.get("cz", 0))
+			var cw := int(r.get("cw", 1))
+			var ch := int(r.get("ch", 1))
+			var rr := _world_cell_px(cx, cz, cw, ch)
+			var biome := String(r.get("biome", "wasteland"))
+			var base: Color = world_ref.biome_color(biome)
+			var fill := base
+			fill.a = 0.82
+			c.draw_rect(rr.grow(-1.0), fill)
+			c.draw_rect(rr.grow(-1.0), Color(1.0, 0.94, 0.78, 0.72), false, 2.0 if int(r.get("id", 0)) == 0 else 1.5)
+			var nm := String(r.get("name", ""))
+			var sz: Vector2i = world_ref.region_size_m(r)
+			var tw := minf(rr.size.x - 6.0, 230.0)
+			var small := rr.size.x < 90.0
+			if rr.size.x >= 36.0:
+				_draw_outlined(c, Vector2(rr.position.x + 3.0, rr.position.y + (16.0 if small else 18.0)), nm, 11 if small else 14, Color(0.99, 0.97, 0.90), HORIZONTAL_ALIGNMENT_LEFT, tw, 3)
+				if rr.size.y >= 40.0:
+					_draw_outlined(c, Vector2(rr.position.x + 3.0, rr.position.y + (31.0 if small else 35.0)), "%d×%dm" % [sz.x, sz.y], 10 if small else 12, Color(0.90, 0.92, 0.86), HORIZONTAL_ALIGNMENT_LEFT, tw, 3)
+
+	# —— 当前框选 ——
+	var sel := _world_sel_cells()
+	if sel.size.x > 0 and sel.size.y > 0:
+		var sr := _world_cell_px(sel.position.x, sel.position.y, sel.size.x, sel.size.y)
+		var valid := _world_sel_valid()
+		var scol := Color(0.34, 0.92, 0.52) if valid else Color(0.98, 0.36, 0.28)
+		var sfill := scol
+		sfill.a = 0.28
+		c.draw_rect(sr, sfill)
+		c.draw_rect(sr.grow(-1.0), Color(scol.r, scol.g, scol.b, 0.98), false, 3.0)
+		# 四角标记
+		for corner in [sr.position, Vector2(sr.end.x, sr.position.y), sr.end, Vector2(sr.position.x, sr.end.y)]:
+			c.draw_circle(corner, 4.5, Color(1.0, 0.98, 0.90, 0.98))
+		if not valid:
+			_draw_outlined(c, Vector2(sr.position.x, maxf(mr.position.y + 22.0, sr.position.y - 4.0)), "与已有区域重叠", 14, Color(1.0, 0.55, 0.44), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+
+	# 地图左下角标注
+	var tag := "格 = 32m   世界 = 1024×1024m"
+	c.draw_rect(Rect2(mr.position.x + 8.0, mr.end.y - 32.0, 232.0, 24.0), Color(0.03, 0.04, 0.04, 0.78))
+	_draw_outlined(c, Vector2(mr.position.x + 16.0, mr.end.y - 14.0), tag, 13, Color(0.90, 0.90, 0.82), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+
+	# —— 右栏：① 划区 ——
+	var rx := _world_right_x()
+	var ry := pr.position.y
+	_draw_outlined(c, Vector2(rx, ry + 96.0), "① 划区", 22, Color(0.99, 0.92, 0.74), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+	var info := "未选区域 — 在左侧地图上点选或拖框"
+	if sel.size.x > 0 and sel.size.y > 0:
+		var msg := "选中 %d×%d 格 = %d×%dm" % [sel.size.x, sel.size.y, sel.size.x * 32, sel.size.y * 32]
+		if not _world_sel_valid():
+			msg += "（不可用）"
+		info = msg
+	_draw_outlined(c, Vector2(rx, ry + 126.0), info, 16, Color(0.86, 0.88, 0.82), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+
+	# 地形类型
+	for i in WorldRegionsConst.BIOME_ORDER.size():
+		var key := String(WorldRegionsConst.BIOME_ORDER[i])
+		var br := _world_biome_rect(i)
+		var bcol: Color = WorldRegionsConst.BIOME_COLORS[key]
+		_world_btn(c, br, String(WorldRegionsConst.BIOME_NAMES[key]), true, world_biome == key, bcol.darkened(0.42))
+		c.draw_rect(Rect2(br.position.x + 8.0, br.position.y + 12.0, 8.0, br.size.y - 24.0), bcol)
+	_draw_outlined(c, Vector2(rx, ry + 258.0), "地形说明：" + String(WorldRegionsConst.BIOME_DESCS.get(world_biome, "")), 14, Color(0.74, 0.80, 0.74), HORIZONTAL_ALIGNMENT_LEFT, 510.0, 3)
+
+	# 名称
+	_draw_outlined(c, Vector2(rx, ry + 294.0), "区域名称", 16, Color(0.86, 0.88, 0.82), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	var nr := _world_name_rect()
+	var nsb := StyleBoxFlat.new()
+	nsb.bg_color = Color(0.10, 0.12, 0.11, 0.95)
+	nsb.border_color = Color(1.0, 0.80, 0.36, 0.95) if world_name_editing else Color(0.85, 0.84, 0.76, 0.34)
+	nsb.set_border_width_all(2 if world_name_editing else 1)
+	nsb.set_corner_radius_all(6)
+	c.draw_style_box(nsb, nr)
+	var shown_name := world_name if world_name != "" else "（自动命名）"
+	if world_name_editing:
+		shown_name += "|"
+	_draw_outlined(c, nr.position + Vector2(12.0, 30.0), shown_name, 19, Color(0.98, 0.95, 0.86), HORIZONTAL_ALIGNMENT_LEFT, nr.size.x - 24.0, 3)
+
+	# 生成 / 清空
+	var cr := _world_create_rect()
+	_world_btn(c, cr, "生成局部地图", _world_sel_valid(), false, Color(0.18, 0.34, 0.22))
+	var clr := _world_clear_rect()
+	_world_btn(c, clr, "清空选择", sel.size.x > 0, false)
+
+	# 提示消息
+	if world_msg_t > 0.0 and world_msg != "":
+		_draw_outlined(c, Vector2(rx, ry + 426.0), world_msg, 13, Color(1.0, 0.80, 0.48), HORIZONTAL_ALIGNMENT_LEFT, 510.0, 3)
+
+	# —— 右栏：② 已有区域 ——
+	_draw_outlined(c, Vector2(rx, ry + 466.0), "② 已有区域", 21, Color(0.99, 0.92, 0.74), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+	if world_ref != null:
+		var total: int = world_ref.regions.size()
+		var pages := maxi(1, int(ceil(float(total) / 4.0)))
+		world_page = clampi(world_page, 0, pages - 1)
+		for row in 4:
+			var idx := world_page * 4 + row
+			if idx >= total:
+				break
+			var r: Dictionary = world_ref.regions[idx]
+			var rid := int(r.get("id", -1))
+			var rr2 := _world_row_rect(row)
+			var is_cur: bool = region_info.size() > 0 and int(region_info.get("id", -2)) == rid
+			var rsb := StyleBoxFlat.new()
+			rsb.bg_color = Color(0.13, 0.16, 0.14, 0.86) if not is_cur else Color(0.20, 0.24, 0.15, 0.92)
+			rsb.border_color = Color(1.0, 0.82, 0.42, 0.6) if is_cur else Color(0.82, 0.82, 0.74, 0.16)
+			rsb.set_border_width_all(1)
+			rsb.set_corner_radius_all(5)
+			c.draw_style_box(rsb, rr2)
+			var bc2: Color = world_ref.biome_color(String(r.get("biome", "wasteland")))
+			c.draw_rect(Rect2(rr2.position.x + 8.0, rr2.position.y + 8.0, 10.0, 24.0), bc2)
+			var sz2: Vector2i = world_ref.region_size_m(r)
+			var label := "%s  %d×%dm" % [String(r.get("name", "")), sz2.x, sz2.y]
+			if is_cur:
+				label += "  · 当前"
+			_draw_outlined(c, Vector2(rr2.position.x + 26.0, rr2.position.y + 25.0), label, 16, Color(0.96, 0.94, 0.86), HORIZONTAL_ALIGNMENT_LEFT, rr2.size.x - 220.0, 3)
+			_world_btn(c, _world_row_enter_rect(row), "进入", true, false, Color(0.16, 0.28, 0.20))
+			if rid != 0:
+				_world_btn(c, _world_row_del_rect(row), "删除", true, false, Color(0.30, 0.15, 0.13))
+		if pages > 1:
+			_world_btn(c, _world_pager_rect(0), "‹", world_page > 0, false)
+			_draw_outlined(c, Vector2(_world_pager_rect(0).position.x + 70.0, _world_pager_rect(0).position.y + 19.0), "%d/%d" % [world_page + 1, pages], 14, Color(0.86, 0.86, 0.80), HORIZONTAL_ALIGNMENT_LEFT, 60.0, 3)
+			_world_btn(c, _world_pager_rect(1), "›", world_page < pages - 1, false)
+	else:
+		_draw_outlined(c, Vector2(rx, ry + 486.0), "（世界地图数据尚未载入）", 15, Color(0.8, 0.6, 0.5))
+
+	# 底部小字
+	_draw_outlined(c, Vector2(rx, pr.end.y - 14.0), "M 键 / 底部「地图」圆钮 开关世界地图 · 右上小地图只做显示", 12, Color(0.66, 0.70, 0.66), HORIZONTAL_ALIGNMENT_LEFT, 520.0, 2)
+
+
+func _draw_map_icon(c: Control, p: Vector2) -> void:
+	# 折叠地图图标（三折页）
+	var col := Color(0.92, 0.88, 0.74)
+	var pts := [Vector2(-17, -10), Vector2(-6, -14), Vector2(6, -10), Vector2(17, -14), Vector2(17, 12), Vector2(6, 16), Vector2(-6, 12), Vector2(-17, 16)]
+	for i in pts.size():
+		pts[i] = p + (pts[i] as Vector2) * 0.86
+	var line := PackedVector2Array()
+	for q in pts:
+		line.append(q)
+	line.append(pts[0])
+	c.draw_polyline(line, col, 2.2, true)
+	c.draw_line(p + Vector2(-6, -12) * 0.86, p + Vector2(-6, 10) * 0.86, col, 2.0)
+	c.draw_line(p + Vector2(6, -9) * 0.86, p + Vector2(6, 13) * 0.86, col, 2.0)
+	c.draw_circle(p + Vector2(0.0, 1.0), 3.6, Color(0.96, 0.62, 0.28))
+
+
+func _draw_region_minimap(c: Control) -> void:
+	# 局部地图内：右上角小地图改画当前局部图（纯显示不可点）
+	var pr := _map_panel_rect()
+	var ir := _map_inner_rect()
+	c.draw_style_box(_bg, pr)
+	var biome := String(region_info.get("biome", "wasteland"))
+	var gc: Color = WorldRegionsConst.BIOME_GROUND.get(biome, Color(0.72, 0.68, 0.60))
+	c.draw_rect(ir, gc.darkened(0.38))
+	var ww := float(region_info.get("w", 64.0))
+	var hh := float(region_info.get("h", 64.0))
+	# 保持比例画在方框内
+	var sc := minf(ir.size.x / ww, ir.size.y / hh)
+	var mw := ww * sc
+	var mh := hh * sc
+	var mr := Rect2(ir.position.x + (ir.size.x - mw) * 0.5, ir.position.y + (ir.size.y - mh) * 0.5, mw, mh)
+	c.draw_rect(mr, gc.darkened(0.20))
+	# 地形标记（树/石头/建筑/集装箱/木箱等）
+	var marks: Array = region_info.get("marks", [])
+	for mk in marks:
+		var mp2: Vector2 = mk[0]
+		var mc: Color = mk[1]
+		var mr2 := clampf(float(mk[2]) * sc, 1.4, 7.0)
+		var mpp := Vector2(mr.position.x + (mp2.x + ww * 0.5) * sc, mr.position.y + (mp2.y + hh * 0.5) * sc)
+		c.draw_circle(mpp, mr2, Color(mc.r, mc.g, mc.b, 0.82))
+	c.draw_rect(mr, Color(0.94, 0.90, 0.78, 0.55), false, 2.0)
+	if biome == "river":
+		var wh := maxf(9.0, hh * 0.30)
+		var y_edge := mr.end.y - wh * sc
+		c.draw_rect(Rect2(mr.position.x, y_edge, mr.size.x, mr.end.y - y_edge), Color(0.12, 0.30, 0.42, 0.95))
+	# 出口门（南侧绿色三角）
+	var ex: Vector2 = region_info.get("exit", Vector2(0.0, hh * 0.5 - 2.0))
+	var ep := Vector2(mr.position.x + (ex.x + ww * 0.5) * sc, mr.position.y + (ex.y + hh * 0.5) * sc)
+	c.draw_colored_polygon(PackedVector2Array([ep + Vector2(0.0, -5.0), ep + Vector2(4.5, 3.5), ep + Vector2(-4.5, 3.5)]), Color(0.52, 1.0, 0.62, 0.95))
+	# 玩家点
+	if player != null and is_instance_valid(player):
+		var org: Vector2 = region_info.get("origin", Vector2(700.0, 700.0))
+		var lp := Vector2(player.global_position.x - org.x, player.global_position.z - org.y)
+		var pp := Vector2(mr.position.x + (lp.x + ww * 0.5) * sc, mr.position.y + (lp.y + hh * 0.5) * sc)
+		c.draw_circle(pp, 5.0, Color(1.0, 0.96, 0.78, 0.95))
+		c.draw_circle(pp, 2.6, Color(0.92, 0.34, 0.24, 1.0))
+	# 指北 N
+	_draw_outlined(c, Vector2(ir.end.x - 24.0, ir.position.y + 28.0), "N", 15, Color(0.92, 0.92, 0.86, 0.85), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	# 底部区域名
+	var nm := String(region_info.get("name", "局部地图"))
+	_draw_outlined(c, Vector2(pr.position.x + 4.0, pr.end.y - 8.0), nm, 15, Color(0.98, 0.95, 0.86), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, 3)

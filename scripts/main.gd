@@ -5,6 +5,8 @@ extends Node3D
 const WORLD_SIZE := 128.0   # v0.66 局部地图「营地 + 周边」：尺寸与布置定义见 WorldMap3D
 const CAM_OFFSET := Vector3(0.0, 9.8, 8.0)
 const CorpseScript := preload("res://scripts/corpse3d.gd")
+const WorldRegionsScript := preload("res://scripts/world_regions.gd")
+const LocalRegionMapScript := preload("res://scripts/local_region_map.gd")
 const BuildSysScript := preload("res://scripts/build_system3d.gd")
 const BuildPieceScript := preload("res://scripts/build_piece3d.gd")
 const CAM_LOOK_Y := 1.1
@@ -182,6 +184,16 @@ var _near_station = null
 var fogtest_mode := false            # --fogtest 无头测试
 var fogdemo_mode := false            # --fogdemo 俯视角演示
 var fog_campfire_lit := false        # 是否已有已点燃的篝火（家园从此无雾）
+# —— v0.89 世界地图 / 划区生成局部地图 ——
+var world_regions = null             # WorldRegionsScript 实例（划区数据，随存档保存）
+var region_map: Node3D = null        # 当前所在局部地图节点（在营地时为 null）
+var active_region_id := 0            # 0 = 营地·周边；其它 = 划区生成的局部地图
+var _region_zombies: Array = []
+var _region_return_pos := Vector3(0.0, 0.0, 14.0)
+var _region_exit_cd := 0.0
+var _m_key_was := false
+var worldtest_mode := false          # --worldtest 世界地图/划区/局部地图无头测试
+var worlddemo_mode := false          # --worlddemo 俯视角验收录屏演示
 var fog_level_now := 0               # 玩家当前所在区域的雾浓度：0 无雾 / 2 雾线 / 3 浓雾
 var fog_near_fire := false           # 玩家是否在已点燃篝火旁（3.4m 内）
 var fog_hint_stage := 0              # 0 正常 / 1 轻度提示 / 2 重度提示
@@ -385,6 +397,8 @@ func _ready() -> void:
 	lightdemo_mode = "--lightdemo" in OS.get_cmdline_user_args()
 	mapsweep_mode = "--mapsweep" in OS.get_cmdline_user_args()
 	mapoverview_mode = "--mapoverview" in OS.get_cmdline_user_args()
+	worldtest_mode = "--worldtest" in OS.get_cmdline_user_args()
+	worlddemo_mode = "--worlddemo" in OS.get_cmdline_user_args()
 	for _ma in OS.get_cmdline_user_args():
 		if String(_ma).begins_with("--msfrom="):
 			_ms_t = float(String(_ma).substr(9))
@@ -633,6 +647,10 @@ func _ready() -> void:
 		call_deferred("_run_fog_test")
 	if fogdemo_mode:
 		call_deferred("_setup_fogdemo")
+	if worldtest_mode:
+		call_deferred("_run_world_test")
+	if worlddemo_mode:
+		_setup_worlddemo()
 	if noisedemo_mode:
 		call_deferred("_setup_noisedemo")
 	if demo_mode:
@@ -1474,6 +1492,9 @@ func _build_hud() -> void:
 	hud = Hud3D.new()
 	hud.name = "Hud"
 	add_child(hud)
+	if world_regions == null:
+		world_regions = WorldRegionsScript.new()
+	hud.world_ref = world_regions
 	player.hp_changed.connect(_on_hp_changed)
 	player.inv_changed.connect(_on_inv_changed)
 	player.hurt.connect(_on_player_hurt)
@@ -2505,6 +2526,16 @@ func _run_topgun(delta: float) -> void:
 func _on_hud_action(action: String) -> void:
 	if player == null:
 		return
+	# v0.89 世界地图：划区建区域 / 进入区域 / 删除区域
+	if action == "world_create":
+		_world_create_from_panel()
+		return
+	if action.begins_with("world_enter:"):
+		_enter_region(int(action.substr(12)))
+		return
+	if action.begins_with("world_delete:"):
+		_world_delete_region(int(action.substr(13)))
+		return
 	# v0.86 拾取窗口：逐件拿取 / 全部拾取 / 关闭
 	if action == "loot_close":
 		_close_loot_window()
@@ -2918,6 +2949,8 @@ func _process(delta: float) -> void:
 		_run_noisedemo(delta)
 	if fogdemo_mode and cam != null and player != null:
 		_run_fogdemo(delta)
+	if worlddemo_mode and cam != null and player != null:
+		_run_worlddemo(delta)
 	if gatherbardemo_mode and cam != null and player != null:
 		_run_gatherbardemo(delta)
 	if attrdemo_mode and cam != null and player != null:
@@ -2929,15 +2962,24 @@ func _process(delta: float) -> void:
 	if hud != null and player != null:
 		_tick_fog(delta)
 		_update_fire_prompt()
+		if active_region_id != 0 and region_map != null and not hud.world_open and not worlddemo_mode and not player.demo_control:
+			_tick_region_exit(delta)
 	if stationdemo_mode and cam != null and player != null:
 		_run_stationdemo(delta)
 	if gearshot_mode and cam != null and player != null:
 		_run_gearshot(delta)
 	if hud != null and player != null and not showcase_mode:
-		hud.prompt = "" if hud.build_open else player.gather_prompt
+		if active_region_id != 0 and not hud.world_open:
+			hud.prompt = ""
+			if region_map != null and player != null:
+				var lp2 := Vector2(player.global_position.x - region_map.position.x, player.global_position.z - region_map.position.z)
+				if lp2.distance_to(region_map.exit_local) <= 7.5:
+					hud.prompt = "南侧绿牌出口 → 返回营地（或按 M 打开世界地图）"
+		else:
+			hud.prompt = "" if hud.build_open else player.gather_prompt
 	if hud != null and player != null and not player.demo_control:
 		player.touch_move = hud.move_vec
-		player.touch_fire = hud.fire_held and not hud.build_open
+		player.touch_fire = hud.fire_held and not hud.build_open and not hud.world_open
 		player.ui_block_mouse = hud._mouse_ui or hud._joy_id == -2 or hud._fire_id == -2 or hud.build_open
 	if _survival_core_on and cam != null and player != null:
 		_update_survival(delta)
@@ -3455,7 +3497,7 @@ func _update_ground_interact() -> void:
 					hud.show_toast("尸体快消失了 — 剩下的东西已经摊到地上，按主键拾取")
 	if player == null or hud == null:
 		return
-	if player.dead or player.hp <= 0.0 or hud.loot_open or hud.bag_open or hud.attr_open or hud.station_open or hud.build_open or player.is_healing() or (player._swing_t > 0.0 and player._swing_mode == "kick"):
+	if player.dead or player.hp <= 0.0 or hud.world_open or hud.loot_open or hud.bag_open or hud.attr_open or hud.station_open or hud.build_open or player.is_healing() or (player._swing_t > 0.0 and player._swing_mode == "kick"):
 		_set_interact_target(null, "")
 		return
 	# LDoE 战斗优先：近身有活丧尸 → 主键先打怪
@@ -3753,7 +3795,7 @@ func _open_loot_crate(c: Node3D) -> void:
 
 
 func _update_survival(delta: float) -> void:
-	player.ui_menu_open = hud.bag_open or hud.attr_open or hud.station_open or hud.loot_open
+	player.ui_menu_open = hud.bag_open or hud.attr_open or hud.station_open or hud.loot_open or hud.world_open
 	_update_death(delta)
 	if _normal_play:
 		_update_normal_save(delta)
@@ -3780,7 +3822,7 @@ func _update_survival(delta: float) -> void:
 						_on_hud_action("build_piece:" + String(BuildSysScript.PIECE_ORDER[bki]))
 			if _bkey_just(KEY_SPACE, "space") or _bkey_just(KEY_ENTER, "enter"):
 				_on_hud_action("build_confirm")
-	if hud.bag_open or hud.attr_open or hud.loot_open:
+	if hud.bag_open or hud.attr_open or hud.loot_open or hud.world_open:
 		player.touch_fire = false
 		player.touch_move = Vector2.ZERO
 
@@ -3789,6 +3831,10 @@ func _update_survival(delta: float) -> void:
 	if b_now and not _b_key_was and not player.demo_control:
 		hud.toggle_bag()
 	_b_key_was = b_now
+	var m_now := Input.is_key_pressed(KEY_M)
+	if m_now and not _m_key_was and not player.demo_control:
+		hud.toggle_world()
+	_m_key_was = m_now
 	var g_now := Input.is_key_pressed(KEY_G)
 	# v0.76 键盘 V 开关人物属性面板
 	var v_now := Input.is_key_pressed(KEY_V)
@@ -8258,17 +8304,22 @@ func _collect_save() -> Dictionary:
 				"pos": [bg.global_position.x, bg.global_position.z],
 				"items": (bg.get("items") as Dictionary).duplicate(),
 			})
+	var psave: Dictionary = player.get_save_data()
+	if active_region_id != 0:
+		# 在局部地图里存档：玩家位置记回营地入口点，避免下次读档掉进虚空
+		psave["pos"] = [_region_return_pos.x, 0.0, _region_return_pos.z]
 	var d := {
 		"version": 1,
 		"saved_at": Time.get_datetime_string_from_system(),
 		"playtime": _play_secs,
 		"kills": kills,
-		"player": player.get_save_data(),
+		"player": psave,
 		"crates": crates_state,
 		"stations": st_state,
 		"buildings": b_state,
 		"bags": bags,
 		"campfire_lit": fog_campfire_lit,
+		"world_regions": world_regions.to_save() if world_regions != null else {},
 	}
 	return d
 
@@ -8305,6 +8356,13 @@ func _apply_save(d: Dictionary) -> bool:
 	if build_sys != null:
 		build_sys.apply_save_data(d.get("buildings", []))
 	fog_campfire_lit = bool(d.get("campfire_lit", false))
+	# v0.89 世界地图划区数据（区域列表随存档保存；读档总是回到营地大地图，局部地图按区域按需重建）
+	if world_regions != null and d.has("world_regions"):
+		world_regions.from_save(d.get("world_regions", {}))
+		if hud != null:
+			hud.world_ref = world_regions
+	if active_region_id != 0:
+		_enter_region(0)
 	_near_unlit_fire = null
 	fog_hint_stage = 0
 	# 死亡掉落背包
@@ -9114,6 +9172,17 @@ func _tick_fog(delta: float) -> void:
 	if player == null or hud == null:
 		return
 	_fog_hint_cd = maxf(_fog_hint_cd - delta, 0.0)
+	# v0.89 生成出来的局部地图离营地很远：当前版本雾只作用于营地所在大地图，局部图内不结算雾症/不铺雾
+	if active_region_id != 0:
+		fog_campfire_lit = false
+		_lit_fire_positions = []
+		fog_level_now = 0
+		fog_near_fire = false
+		if hud != null:
+			hud.fog_level_v = 0
+		if not player.dead and delta > 0.0 and player.fog_sick > 0.0:
+			player.fog_sick = maxf(0.0, player.fog_sick - 1.4 * delta)
+		return
 	var scan := _campfire_scan(player.global_position)
 	fog_campfire_lit = bool(scan["lit"])
 	_lit_fire_positions = scan["lit_pos"]
@@ -9187,7 +9256,7 @@ func _apply_fog_env(delta: float) -> void:
 	if fog_fx != null:
 		fog_fx.mapoverview_active = mapoverview_mode
 		var ffocus: Vector3 = player.global_position if player != null else _cam_pos
-		fog_fx.set_state(fog_level_now, _lit_fire_positions, ffocus, delta, not mapoverview_mode)
+		fog_fx.set_state(fog_level_now, _lit_fire_positions, ffocus, delta, not mapoverview_mode and active_region_id == 0)
 	if mapoverview_mode:
 		return
 	# v0.88.2 雾的可见部分交给世界空间雾场平面（一片片有边缘的雾团，见 fog_field.gdshader）；
@@ -9249,6 +9318,159 @@ func _light_campfire_near() -> bool:
 		save_now("", true)
 	return true
 
+
+
+# ———————————————— v0.89 世界地图 / 划区生成局部地图 ————————————————
+func _world_persist() -> void:
+	if _normal_play and not worldtest_mode and player != null and not player.dead:
+		save_now("", true)
+
+
+func _world_create_from_panel() -> void:
+	if hud == null or world_regions == null:
+		return
+	var p: Dictionary = hud._world_pending()
+	if p.is_empty():
+		hud._world_show_msg("请先在地图上框选一块不与已有区域重叠的格子")
+		hud.show_toast("请先在地图上框选一块不与已有区域重叠的格子")
+		return
+	var r: Dictionary = world_regions.add_region(String(p["name"]), String(p["biome"]), int(p["cx"]), int(p["cz"]), int(p["cw"]), int(p["ch"]))
+	if r.is_empty():
+		hud._world_show_msg("这块地和已有区域重叠了，换个位置再框")
+		return
+	var sz: Vector2i = world_regions.region_size_m(r)
+	hud.world_sel_start = Vector2i(-1, -1)
+	hud.world_sel_end = Vector2i(-1, -1)
+	hud.world_name_manual = false
+	hud.world_name = world_regions.auto_name(String(hud.world_biome))
+	hud.world_page = clampi((world_regions.regions.size() - 1) / 4, 0, 99)
+	hud._world_show_msg("已创建区域「%s」%d×%dm" % [String(r["name"]), sz.x, sz.y])
+	hud.show_toast("已划出区域「%s」%d×%dm — 点「进入」生成局部地图" % [String(r["name"]), sz.x, sz.y])
+	_world_persist()
+
+
+func _world_delete_region(id: int) -> void:
+	if hud == null or world_regions == null:
+		return
+	if id == 0:
+		hud._world_show_msg("营地·周边是初始区域，不能删除")
+		return
+	if active_region_id == id:
+		_enter_region(0)
+	if world_regions.remove_region(id):
+		hud._world_show_msg("已删除该区域")
+		hud.show_toast("区域已删除")
+		_world_persist()
+
+
+func _free_region_world_only() -> void:
+	for z in _region_zombies:
+		if z != null and is_instance_valid(z):
+			z.queue_free()
+	_region_zombies.clear()
+	# 清掉局部图内可能留下的丧尸/尸体
+	var origin: Vector3 = LocalRegionMapScript.REGION_ORIGIN
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if z != null and is_instance_valid(z) and (z as Node3D).global_position.distance_to(origin) < 400.0:
+			z.queue_free()
+	if region_map != null and is_instance_valid(region_map):
+		region_map.queue_free()
+	region_map = null
+
+
+func _enter_region(id: int) -> void:
+	if world_regions == null or player == null:
+		return
+	var r: Dictionary = world_regions.region_by_id(id)
+	if r.is_empty():
+		return
+	if hud != null and hud.world_open:
+		hud.close_world()
+	if id == 0:
+		# 回到营地大地图
+		if active_region_id != 0:
+			_free_region_world_only()
+			active_region_id = 0
+			player.bound_min = WorldMap3D.BOUNDS_MIN
+			player.bound_max = WorldMap3D.BOUNDS_MAX
+			player.global_position = Vector3(_region_return_pos.x, 0.0, _region_return_pos.z)
+			player.velocity = Vector3.ZERO
+			_cam_pos = player.global_position + CAM_OFFSET
+			_region_exit_cd = 1.2
+			if hud != null:
+				hud.region_info = {}
+				hud.show_toast("回到营地·周边")
+		return
+	if active_region_id == id and region_map != null:
+		return
+	if active_region_id == 0:
+		_region_return_pos = player.global_position
+	_free_region_world_only()
+	active_region_id = 0
+	region_map = LocalRegionMapScript.new()
+	add_child(region_map)
+	region_map.build(r, player)
+	active_region_id = id
+	var origin: Vector3 = LocalRegionMapScript.REGION_ORIGIN
+	var lr: Rect2 = region_map.walk_rect
+	player.bound_min = Vector2(origin.x + lr.position.x, origin.z + lr.position.y)
+	player.bound_max = Vector2(origin.x + lr.end.x, origin.z + lr.end.y)
+	var spawn_local := Vector2(0.0, region_map.exit_local.y - 5.0)
+	player.global_position = Vector3(origin.x + spawn_local.x, 0.05, origin.z + spawn_local.y)
+	player.velocity = Vector3.ZERO
+	player.yaw = PI          # 面向北（朝图内）
+	player.rotation.y = PI
+	_cam_pos = player.global_position + CAM_OFFSET
+	_region_exit_cd = 1.2
+	var sz: Vector2i = world_regions.region_size_m(r)
+	var biome := String(r.get("biome", "wasteland"))
+	if hud != null:
+		hud.region_info = {
+			"id": id, "name": String(r.get("name", "局部地图")), "biome": biome,
+			"w": float(sz.x), "h": float(sz.y),
+			"origin": Vector2(origin.x, origin.z), "exit": region_map.exit_local,
+			"marks": region_map.map_marks,
+		}
+	# 按地形撒 2–4 只丧尸（避开出生点）
+	var zrng := RandomNumberGenerator.new()
+	zrng.seed = int(r.get("seed", 7)) + 991
+	var kinds: Array = ["walker", "walker"]
+	match biome:
+		"woods":
+			kinds = ["walker", "walker", "runner"]
+		"town":
+			kinds = ["walker", "walker", "runner", "brute"]
+		"industrial":
+			kinds = ["runner", "walker", "brute"]
+		"river":
+			kinds = ["walker", "walker"]
+		_:
+			kinds = ["walker", "walker", "runner"]
+	var sp: Array = region_map.spawn_points.duplicate()
+	var zi := 0
+	for p in sp:
+		if zi >= 4:
+			break
+		var lp: Vector2 = p
+		if lp.distance_to(spawn_local) < 7.0:
+			continue
+		var kind := String(kinds[zi % kinds.size()])
+		var z = spawn_zombie(kind, Vector3(origin.x + lp.x, 0.0, origin.z + lp.y), false)
+		if z != null:
+			_region_zombies.append(z)
+		zi += 1
+	if hud != null:
+		hud.show_toast("进入「%s」局部地图 %d×%dm — 走到南侧绿牌出口可返回营地" % [String(r.get("name", "局部地图")), sz.x, sz.y])
+	_world_persist()
+
+
+func _tick_region_exit(delta: float) -> void:
+	_region_exit_cd = maxf(0.0, _region_exit_cd - delta)
+	if _region_exit_cd > 0.0 or region_map == null or player == null or player.dead:
+		return
+	var lp := Vector2(player.global_position.x - region_map.position.x, player.global_position.z - region_map.position.z)
+	if lp.distance_to(region_map.exit_local) <= 1.8:
+		_enter_region(0)
 
 # —— v0.88 迷雾系统无头测试（--fogtest） ——
 func _run_fog_test() -> void:
@@ -9512,3 +9734,264 @@ func _run_fogdemo(delta: float) -> void:
 			if _fogd_t >= 5.0 and not _fogd_done:
 				_fogd_done = true
 				print("FOGDEMO_DONE t=%.2f fog_sick=%.1f level=%d lit=%s hp=%.1f" % [_play_secs, player.fog_sick, fog_level_now, str(fog_campfire_lit), player.hp])
+
+
+# —— v0.89 世界地图 / 划区生成局部地图 无头测试（--worldtest） ——
+func _run_world_test() -> void:
+	for i in 8:
+		await get_tree().physics_frame
+	var results: Array = []
+	var cnts := {"pass": 0, "fail": 0}
+	var check := func(name_s: String, ok: bool) -> void:
+		results.append("%s:%s" % [name_s, "OK" if ok else "FAIL"])
+		cnts["pass"] = int(cnts["pass"]) + (1 if ok else 0)
+		cnts["fail"] = int(cnts["fail"]) + (0 if ok else 1)
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if is_instance_valid(z):
+			z.queue_free()
+	world_regions = WorldRegionsScript.new()
+	hud.world_ref = world_regions
+	hud.close_bag()
+	hud.close_world()
+	player.global_position = Vector3(0.0, 0.0, 10.0)
+	player.hp = 100.0
+	player.fog_sick = 0.0
+	_tick_fog(0.0)
+
+	# 1) 数据：默认世界 1024×1024m / 32 格 / 每格 32m，营地 128×128 居中
+	check.call("world_grid_1024_cell32", is_equal_approx(WorldRegionsScript.WORLD_W, 1024.0) and is_equal_approx(WorldRegionsScript.CELL, 32.0) and WorldRegionsScript.GRID == 32)
+	check.call("default_camp_region", world_regions.regions.size() == 1 and int(world_regions.regions[0]["id"]) == 0 and String(world_regions.regions[0]["biome"]) == "camp" and String(world_regions.regions[0]["name"]) == "营地·周边" and world_regions.region_size_m(world_regions.regions[0]) == Vector2i(128, 128))
+
+	# 2) 入口：右上角小地图不可点开世界地图；底部「地图」圆钮可开；键盘 M 走同一 toggle
+	var mm_hit: bool = hud._touch_down(0, hud._map_inner_rect().get_center())
+	check.call("minimap_not_world_entry", not mm_hit and not hud.world_open)
+	var btn_hit: bool = hud._touch_down(1, hud._map_btn_c())
+	check.call("map_button_opens_world", btn_hit and hud.world_open and hud._world_click(hud._world_close_rect().get_center()) and not hud.world_open)
+	hud.open_world()
+	check.call("world_panel_open", hud.world_open and hud._world_close_rect().has_point(hud._world_panel_rect().position + Vector2(hud._world_panel_rect().size.x - 66.0, 36.0)))
+
+	# 3) 拖框划区：4..6,4..6 → 3×3 格 = 96×96m；选林地并生成
+	var c0: Vector2 = hud._world_cell_px(4, 4).get_center()
+	var c1: Vector2 = hud._world_cell_px(6, 6).get_center()
+	hud._world_click(c0)
+	hud._world_drag(c1)
+	hud._world_up(c1)
+	check.call("drag_select_3x3", hud._world_sel_cells() == Rect2i(4, 4, 3, 3) and hud._world_sel_valid())
+	hud._world_click(hud._world_biome_rect(1).get_center())   # 林地
+	check.call("biome_pick_woods_auto_name", hud.world_biome == "woods" and hud.world_name == "林地-01")
+	hud._world_click(hud._world_create_rect().get_center())
+	var r1: Dictionary = world_regions.regions[1] if world_regions.regions.size() > 1 else {}
+	check.call("create_region_96x96_woods", world_regions.regions.size() == 2 and not r1.is_empty() and String(r1["biome"]) == "woods" and String(r1["name"]) == "林地-01" and world_regions.region_size_m(r1) == Vector2i(96, 96) and hud._world_sel_cells().size.x == 0)
+
+	# 4) 重叠不可创建
+	hud._world_click(hud._world_cell_px(5, 5).get_center())
+	hud._world_drag(hud._world_cell_px(7, 6).get_center())
+	hud._world_up(hud._world_cell_px(7, 6).get_center())
+	var overlap_valid: bool = hud._world_sel_valid()
+	hud._world_click(hud._world_create_rect().get_center())
+	check.call("overlap_rejected", not overlap_valid and world_regions.regions.size() == 2)
+
+	# 5) 自定义尺寸 2×2 城镇 + 键盘改名「旧城」
+	hud._world_click(hud._world_cell_px(10, 4).get_center())
+	hud._world_drag(hud._world_cell_px(11, 5).get_center())
+	hud._world_up(hud._world_cell_px(11, 5).get_center())
+	hud._world_click(hud._world_biome_rect(2).get_center())   # 城镇
+	hud._world_click(hud._world_name_rect().get_center())
+	hud.world_name = ""
+	hud.world_name_manual = true
+	for cp in [0x65E7, 0x57CE]:
+		var ev := InputEventKey.new()
+		ev.pressed = true
+		ev.unicode = int(cp)
+		hud._world_key(ev)
+	var name_ok: bool = hud._world_pending().get("name", "") == "旧城"
+	hud._world_click(hud._world_create_rect().get_center())
+	var r2: Dictionary = world_regions.regions[2] if world_regions.regions.size() > 2 else {}
+	check.call("custom_2x2_name_kb", name_ok and world_regions.regions.size() == 3 and not r2.is_empty() and String(r2["name"]) == "旧城" and world_regions.region_size_m(r2) == Vector2i(64, 64))
+
+	# 6) 进入林地局部地图：真实可走场景 + 记录尺寸/小地图 + 不结算雾
+	var camp_pos_before := player.global_position
+	_enter_region(int(r1["id"]))
+	var ok_fog: bool = false
+	if active_region_id == int(r1["id"]) and region_map != null:
+		_tick_fog(0.016)
+		ok_fog = fog_level_now == 0 and hud.fog_level_v == 0
+	var origin: Vector3 = LocalRegionMapScript.REGION_ORIGIN
+	check.call("enter_region_builds_map", active_region_id == int(r1["id"]) and region_map != null and region_map.get_child_count() > 20 and is_equal_approx(region_map.half.x, 48.0) and is_equal_approx(region_map.half.y, 48.0))
+	check.call("player_in_region_bounds", absf(player.global_position.x - origin.x) < 5.0 and player.global_position.z > origin.z + 20.0 and player.global_position.z < origin.z + 48.0 and is_equal_approx(player.bound_max.x, origin.x + 48.0 - 1.4))
+	check.call("region_hud_and_zombies", String(hud.region_info.get("name", "")) == "林地-01" and _region_zombies.size() >= 1)
+	check.call("region_no_camp_fog", ok_fog)
+
+	# 7) 在局部图里存档：区域列表写入存档；读档回营地且区域保留
+	var sv: Dictionary = _collect_save()
+	var sv_reg: Array = (sv.get("world_regions", {}) as Dictionary).get("regions", [])
+	var save_pos: Array = (sv.get("player", {}) as Dictionary).get("pos", [0, 0, 0])
+	check.call("save_world_regions", sv_reg.size() == 3 and (sv.get("world_regions", {}) as Dictionary).get("next_id", 0) == 3)
+	check.call("save_in_region_uses_camp_pos", absf(float(save_pos[0]) - camp_pos_before.x) < 0.5 and absf(float(save_pos[2]) - camp_pos_before.z) < 0.5)
+	var ok_load: bool = _apply_save(sv)
+	check.call("load_back_to_camp_keeps_regions", ok_load and active_region_id == 0 and region_map == null and world_regions.regions.size() == 3 and hud.region_info.is_empty())
+
+	# 8) 进入城镇 64×64 局部图，再走到南侧出口门 → 自动回营地
+	_enter_region(int(r2["id"]))
+	var town_ok: bool = active_region_id == int(r2["id"]) and region_map != null and is_equal_approx(region_map.half.x, 32.0) and String(hud.region_info.get("name", "")) == "旧城"
+	if town_ok:
+		player.global_position = region_map.position + Vector3(region_map.exit_local.x, 0.05, region_map.exit_local.y)
+		_region_exit_cd = 0.0
+		_tick_region_exit(0.0)
+	check.call("gate_exit_returns_camp", town_ok and active_region_id == 0 and region_map == null and hud.region_info.is_empty() and Vector2(player.global_position.x, player.global_position.z).distance_to(Vector2(camp_pos_before.x, camp_pos_before.z)) < 1.0)
+
+	# 9) 河岸地形：南侧是水，可走范围与出口自动退到水岸北侧
+	var rr: Dictionary = world_regions.add_region("河湾", "river", 22, 6, 2, 4)
+	_enter_region(int(rr.get("id", -1)))
+	var riv_ok: bool = active_region_id == int(rr.get("id", -1)) and region_map != null and region_map.walk_rect.end.y < region_map.half.y - 8.0 and region_map.exit_local.y <= region_map.walk_rect.end.y
+	check.call("river_map_water_and_bank_exit", riv_ok)
+	_enter_region(0)
+
+	# 10) 地图面板：删除区域、营地不可删、关闭按钮、清空选择
+	var rid_riv := int(rr.get("id", -1))
+	hud.open_world()
+	_world_delete_region(rid_riv)
+	var n_after: int = world_regions.regions.size()
+	_world_delete_region(0)
+	check.call("delete_region_but_not_camp", n_after == 3 and world_regions.region_by_id(0).is_empty() == false and world_regions.regions.size() == 3)
+	hud._world_click(hud._world_cell_px(2, 2).get_center())
+	hud._world_click(hud._world_clear_rect().get_center())
+	var cleared: bool = hud._world_sel_cells().size.x == 0
+	hud._world_click(hud._world_close_rect().get_center())
+	check.call("panel_clear_and_close", cleared and not hud.world_open)
+
+	print("WORLDTEST_RESULT pass=%d fail=%d items=%s" % [int(cnts["pass"]), int(cnts["fail"]), ",".join(results)])
+
+
+# —— v0.89 世界地图 + 划区生成局部地图 正式俯视角演示（--worlddemo） ——
+func _setup_worlddemo() -> void:
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if is_instance_valid(z):
+			z.queue_free()
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.demo_crouch = false
+	player.global_position = Vector3(0.0, 0.0, 8.0)
+	player.velocity = Vector3.ZERO
+	player.reset_motion()
+	player.yaw = PI
+	player.rotation.y = PI
+	player.facing = Vector3(0.0, 0.0, -1.0)
+	player.model.equip_weapon("machete")
+	player.model.set_gun_aim(false)
+	player.hp = 100.0
+	player.health_val = 100.0
+	player.fog_sick = 0.0
+	# 先点亮一座篝火：营地无雾，画面干净
+	if build_sys != null:
+		build_sys.apply_save_data([])
+		build_sys.do_build("campfire", Vector3(-3.0, 0.0, 2.0), true)
+		for pc in build_sys.pieces.values():
+			if pc != null and String(pc.get("piece_kind")) == "campfire":
+				pc.set_campfire_lit(true)
+	_tick_fog(0.0)
+	_cam_pos = player.global_position + CAM_OFFSET
+	world_regions = WorldRegionsScript.new()
+	hud.world_ref = world_regions
+	hud.close_world()
+	_wd_t = 0.0
+	_wd_step = 0
+	_wd_done = false
+	active_region_id = 0
+
+
+var _wd_t := 0.0
+var _wd_step := 0
+var _wd_done := false
+var _wd_region_id := -1
+
+
+func _wd_cell_canvas(cx: int, cz: int, cw: int = 1, ch: int = 1) -> Vector2:
+	var mr: Rect2 = hud._world_map_rect()
+	var side: float = mr.size.x / float(WorldRegionsScript.GRID)
+	return Vector2(mr.position.x + (float(cx) + float(cw) * 0.5) * side, mr.position.y + (float(cz) + float(ch) * 0.5) * side)
+
+
+func _run_worlddemo(delta: float) -> void:
+	if _wd_done:
+		return
+	_wd_t += delta
+	match _wd_step:
+		0:
+			if _wd_t >= 1.0:
+				_wd_t = 0.0
+				_wd_step = 1
+				# ① 点底部「地图」圆钮打开世界地图
+				hud._touch_down(1, hud._map_btn_c())
+				hud._touch_up(1)
+				hud.show_toast("① 点底部「地图」圆钮打开世界地图（右上角小地图只做显示，不可点）")
+		1:
+			if _wd_t >= 1.8:
+				_wd_t = 0.0
+				_wd_step = 2
+				# ② 拖框划 3×3 格（96×96m）
+				var a := _wd_cell_canvas(19, 10)
+				var b := _wd_cell_canvas(21, 12)
+				hud._world_click(a)
+				hud._world_drag(b)
+				hud._world_up(b)
+				hud.show_toast("② 在世界地图上拖框圈地：3×3 格 = 96×96m（尺寸按需，不固定 128×128）")
+		2:
+			if _wd_t >= 1.6:
+				_wd_t = 0.0
+				_wd_step = 3
+				# ③ 选地形「林地」
+				hud._world_click(hud._world_biome_rect(1).get_center())
+				hud.show_toast("③ 选地形类型「林地」→ 自动命名「林地-01」")
+		3:
+			if _wd_t >= 1.5:
+				_wd_t = 0.0
+				_wd_step = 4
+				# ④ 点「生成局部地图」
+				hud._world_click(hud._world_create_rect().get_center())
+				if world_regions.regions.size() > 1:
+					_wd_region_id = int(world_regions.regions[1]["id"])
+				hud.show_toast("④ 点「生成局部地图」—— 区域写入世界地图并随存档保存")
+		4:
+			if _wd_t >= 1.7:
+				_wd_t = 0.0
+				_wd_step = 5
+				# ⑤ 点区域行「进入」→ 进入生成的林地局部地图
+				if _wd_region_id >= 0:
+					hud._world_click(hud._world_row_enter_rect(1).get_center())
+				hud.show_toast("⑤ 进入「林地-01」局部地图 —— 96×96m，可实际走动探索")
+		5:
+			if _wd_t >= 1.4:
+				_wd_t = 0.0
+				_wd_step = 6
+				player.demo_move = Vector3(0.0, 0.0, -1.0)
+				player.demo_run = false
+		6:
+			if _wd_t >= 2.6:
+				_wd_t = 0.0
+				_wd_step = 7
+				player.demo_move = Vector3.ZERO
+				hud.show_toast("⑥ 局部地图里有林地、石头与丧尸；右上角小地图切成当前局部图")
+		7:
+			if _wd_t >= 1.5:
+				_wd_t = 0.0
+				_wd_step = 8
+				# ⑦ 再开世界地图：列表标出「当前」，可一键切回营地
+				hud.open_world()
+				hud.show_toast("⑦ 再打开世界地图：当前所在区域高亮，可点「进入」切回营地或去别的区域")
+		8:
+			if _wd_t >= 2.2:
+				_wd_t = 0.0
+				_wd_step = 9
+				hud._world_click(hud._world_row_enter_rect(0).get_center())
+				hud.show_toast("⑧ 点营地「进入」→ 回到营地·周边")
+		9:
+			if _wd_t >= 2.0:
+				_wd_t = 0.0
+				_wd_step = 10
+				_wd_done = true
+				print("WORLDDEMO_DONE active=%d regions=%d" % [active_region_id, world_regions.regions.size()])
