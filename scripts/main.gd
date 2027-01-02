@@ -1537,7 +1537,11 @@ func _on_zombie_died(z: Zombie3D) -> void:
 	if _survival_loot_on:
 		_fill_corpse_loot(z)
 		if hud != null:
-			hud.show_toast("击倒%s — 走近尸体按主键搜尸" % (z.corpse_kind_title() if z != null and is_instance_valid(z) else "丧尸"))
+			var ztitle: String = z.corpse_kind_title() if z != null and is_instance_valid(z) else "丧尸"
+			if z != null and is_instance_valid(z) and z.corpse_loot.size() > 0:
+				hud.show_toast("击倒%s — 走近尸体按主键搜尸" % ztitle)
+			else:
+				hud.show_toast("击倒%s — 这具尸体身上没搜到东西" % ztitle)
 
 
 func _update_occlusion() -> void:
@@ -3629,6 +3633,11 @@ func _fill_corpse_loot(z: Zombie3D) -> void:
 	if player == null or z == null or not is_instance_valid(z):
 		return
 	var is_brute: bool = z.get("kind") == "brute"
+	# v0.86.1：不是每具尸体都有东西可搜 —— 普通丧尸 55% 有战利品（45% 空尸，走近不亮金圈、主键不变「搜尸」），大块头 100%
+	if not is_brute and not survival_mode and rng.randf() >= 0.55:
+		z.corpse_loot = []
+		z.corpse_spilled = false
+		return
 	var drops: Array = []
 	drops.append({"id": "cloth", "n": 2 if rng.randf() < 0.30 else 1})
 	if rng.randf() < (0.90 if is_brute else 0.55):
