@@ -149,6 +149,10 @@ var bagdemo_mode := false         # v0.82 背包验收演示（--bagdemo）
 var bagshot_mode := false         # v0.83 背包静态抽帧核对（--bagshot）
 var _bagshot_t := 0.0
 var _bagshot_step := 0
+var hudshot_mode := false         # v0.83.2 主界面 HUD 静态抽帧核对（--hudshot）
+var _hudshot_t := 0.0
+var _hudshot_step := 0
+var _hudshot_done := false
 var _bagdemo_t := 0.0
 var _bagdemo_step := 0
 var _bagdemo_done := false
@@ -302,6 +306,7 @@ func _ready() -> void:
 	bagtest_mode = "--bag" in OS.get_cmdline_user_args()
 	bagdemo_mode = "--bagdemo" in OS.get_cmdline_user_args()
 	bagshot_mode = "--bagshot" in OS.get_cmdline_user_args()
+	hudshot_mode = "--hudshot" in OS.get_cmdline_user_args()
 	gearshot_mode = "--gearshot" in OS.get_cmdline_user_args()
 	gatherbar_mode = "--gatherbar" in OS.get_cmdline_user_args()
 	gatherbardemo_mode = "--gatherbardemo" in OS.get_cmdline_user_args()
@@ -534,6 +539,8 @@ func _ready() -> void:
 		_setup_bagdemo()
 	if bagshot_mode:
 		_setup_bagshot()
+	if hudshot_mode:
+		_setup_hudshot()
 	if gatherbardemo_mode:
 		_setup_gatherbardemo()
 	if attrdemo_mode:
@@ -2802,6 +2809,8 @@ func _process(delta: float) -> void:
 		_run_bagdemo(delta)
 	if bagshot_mode and cam != null and player != null:
 		_run_bagshot(delta)
+	if hudshot_mode and cam != null and player != null:
+		_run_hudshot(delta)
 	if gatherbardemo_mode and cam != null and player != null:
 		_run_gatherbardemo(delta)
 	if attrdemo_mode and cam != null and player != null:
@@ -3222,7 +3231,7 @@ func _setup_survival() -> void:
 	_survival_core_on = survival_mode or not (
 		demo_mode or lootclose_mode or slashrange_mode or mlock_mode or mobgun_mode or sgdemo_mode
 		or mapdemo_mode or zomdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode
-		or gunpose_mode or topgun_mode or topwalk_mode or topdown_mode or toolclose_mode or geardemo_mode or geartest_mode or gearshot_mode or bagtest_mode or bagdemo_mode or bagshot_mode or gatherbar_mode or gatherbardemo_mode
+		or gunpose_mode or topgun_mode or topwalk_mode or topdown_mode or toolclose_mode or geardemo_mode or geartest_mode or gearshot_mode or bagtest_mode or bagdemo_mode or bagshot_mode or hudshot_mode or gatherbar_mode or gatherbardemo_mode
 		or builddemo_mode or buildtest_mode or goredemo_mode or goretest_mode or atmoshot_mode or cratedemo_mode or cardemo_mode or lightdemo_mode
 		or stationtest_mode or stationdemo_mode or floordemo_mode or floortest_mode
 	)
@@ -3698,7 +3707,7 @@ func _tb_tap_slot(i: int) -> void:
 	if hud == null:
 		return
 	var k: String = String(Player3D.TOOLBAR_KINDS[clampi(i, 0, Player3D.TOOLBAR_KINDS.size() - 1)])
-	# v0.67：底部只有主/副两格——若该武器已在某格就真实点那一格；否则经同一 UI 动作入口装上当前槽
+	# v0.83.2：底部主/副武器两格已去掉——目标武器在另一槽时真实点右侧「切换」圆键；就在当前槽但手里不是它时经 UI 动作重新掏出
 	var si := -1
 	if player != null:
 		if String(player.wep_slots[0]) == k:
@@ -3706,9 +3715,12 @@ func _tb_tap_slot(i: int) -> void:
 		elif String(player.wep_slots[1]) == k:
 			si = 1
 	if si >= 0:
-		var c := hud._slot_rect(si).get_center()
-		hud._touch_down(60 + i, c)
-		hud._touch_up(60 + i)
+		if player != null and player.wep_slot != si:
+			var c := hud._switch_btn_c()
+			hud._touch_down(60 + i, c)
+			hud._touch_up(60 + i)
+		elif player == null or player.model == null or String(player.model.weapon_kind) != k:
+			hud.trigger_ui("equip_slot:%d" % si)
 	else:
 		hud.trigger_ui("slot_" + k)
 
@@ -5426,7 +5438,7 @@ func _setup_uidemo() -> void:
 		hud.touch_ui = true
 		hud.visible = true
 		hud.title_alpha = 0.0
-		hud.show_toast("① 底部只剩「主武器 / 副武器」两格：柴刀 · 步枪")
+		hud.show_toast("① 主界面：右下主键=当前武器 UI（柴刀）；右侧圆键=切换武器（显示待切的步枪）")
 	_cam_pos = player.global_position + CAM_OFFSET
 	# 清理演示区（营地东南侧空地）原有树石/麻丛/丧尸，摆一棵树 + 一块矿
 	for r in get_tree().get_nodes_in_group("resources"):
@@ -5440,9 +5452,12 @@ func _setup_uidemo() -> void:
 
 
 func _ud_tap_slot(i: int) -> void:
+	# v0.83.2：底部武器两格已去掉，切到另一槽 = 真实点右侧「切换」圆键（player.toggle_weapon）
 	if hud == null:
 		return
-	var c := hud._slot_rect(i).get_center()
+	if player != null and player.wep_slot == i:
+		return
+	var c := hud._switch_btn_c()
 	hud._touch_down(70 + i, c)
 	hud._touch_up(70 + i)
 
@@ -5472,13 +5487,13 @@ func _run_uidemo(delta: float) -> void:
 				_ud_step = 1
 				_ud_t = 0.0
 				_ud_tap_slot(1)
-				hud.show_toast("② 点「副」格（或按 2）→ 掏出步枪")
+				hud.show_toast("② 点右侧「切换」圆键 → 切到副武器：主键变步枪 × 弹药，切换键显示柴刀")
 		1:
 			if _ud_t >= 1.1:
 				_ud_step = 2
 				_ud_t = 0.0
 				_ud_tap_slot(0)
-				hud.show_toast("点「主」格（或按 1）→ 换回柴刀")
+				hud.show_toast("再点「切换」圆键 → 换回柴刀")
 		2:
 			if _ud_t >= 0.9:
 				_ud_step = 3
@@ -5993,6 +6008,63 @@ func _setup_bagshot() -> void:
 	hud.bag_detail_open = true
 	_bagshot_step = 0
 	_bagshot_t = 0.0
+
+
+func _setup_hudshot() -> void:
+	# v0.83.2 主界面 HUD 静态抽帧：默认柴刀 → 点右侧切换键到副武器步枪 → 再切回柴刀；另抽靠近树时主键自动变石斧/砍伐
+	player.demo_control = false
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	player.global_position = Vector3(0.0, 0.0, 3.0)
+	player.velocity = Vector3.ZERO
+	player.reset_motion()
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.facing = Vector3(0.0, 0.0, -1.0)
+	player.hp = player.MAX_HP
+	player.hp_changed.emit(player.hp, player.MAX_HP)
+	player.wep_slots = ["machete", "uzi"]
+	player.wep_slot = 0
+	player._auto_tool = ""
+	for wk in player.weapon_dur.keys():
+		player.weapon_dur[wk] = player.weapon_max_dur(String(wk))
+	player.weapon_broken.clear()
+	player.model.reserve_ammo["ammo"] = 48
+	player.model.set_gun_aim(false)
+	player.model.equip_weapon("machete")
+	_hudshot_step = 0
+	_hudshot_t = 0.0
+	_hudshot_done = false
+	if hud != null:
+		hud.touch_ui = true
+		hud.visible = true
+		hud.title_alpha = 0.0
+		hud.show_toast("① 主界面：右下主键 = 当前武器 UI（柴刀）· 右侧「切换」圆键 = 换主/副武器（待切 UZI）")
+	_cam_pos = player.global_position + CAM_OFFSET
+	for z in get_tree().get_nodes_in_group("zombies"):
+		if is_instance_valid(z) and (z as Node3D).global_position.distance_to(Vector3(0.5, 0.0, 0.5)) < 30.0:
+			z.queue_free()
+
+
+func _run_hudshot(delta: float) -> void:
+	_hudshot_t += delta
+	match _hudshot_step:
+		0:
+			if _hudshot_t >= 1.6:
+				_hudshot_t = 0.0
+				_hudshot_step = 1
+				_ud_tap(hud._switch_btn_c(), 431)
+				hud.show_toast("② 点右侧「切换」圆键 → 主键变当前枪械 UI（UZI · 开火 · 弹匣/备弹），切换键显示柴刀")
+		1:
+			if _hudshot_t >= 1.6:
+				_hudshot_t = 0.0
+				_hudshot_step = 2
+				_ud_tap(hud._switch_btn_c(), 432)
+				hud.show_toast("③ 再点「切换」圆键 → 切回柴刀；底部不再有主/副武器两格与「换」键，主界面无「属性」圆钮")
+		2:
+			if _hudshot_t >= 1.6 and not _hudshot_done:
+				_hudshot_done = true
+				print("HUD_SHOT_DONE")
 
 
 func _run_bagshot(delta: float) -> void:
@@ -6607,12 +6679,13 @@ func _run_attr_test() -> void:
 	var r_atk: Dictionary = rows_combat[0]
 	var r_crit: Dictionary = rows_combat[2]
 	check.call("off_rows_dash", String(ATTRS.value_text(player, r_atk)) != "—" and String(ATTRS.value_text(player, r_crit)) == "—")
-	# 6) 面板开关与 HUD 触控：点「属性」按钮开面板 → 切到「采集」大类 → 翻页 → 点关闭
+	# 6) 面板开关与 HUD 触控：主界面已去掉「属性」圆钮（v0.83.2），改为开背包点右下「属性」开面板 → 切到「采集」大类 → 翻页 → 点关闭
 	if hud.bag_open:
 		hud.close_bag()
-	hud._touch_down(81, hud._attr_btn_c())
+	hud.open_bag()
+	hud._touch_down(81, hud._bag_attr_rect().get_center())
 	hud._touch_up(81)
-	var opened: bool = hud.attr_open
+	var opened: bool = hud.attr_open and not hud.bag_open and not hud.has_method("_attr_btn_c")
 	var cat_rect: Rect2 = hud._attr_cat_rect(4)
 	hud._touch_down(82, cat_rect.get_center())
 	hud._touch_up(82)
@@ -6684,8 +6757,9 @@ func _run_attrdemo(delta: float) -> void:
 			if _at_t >= 0.9:
 				_at_step = 1
 				_at_t = 0.0
-				_ud_tap(hud._attr_btn_c(), 401)
-				hud.show_toast("① 点「属性」→ 人物属性总表：8 大类（生存 / 战斗 / 射击 / 近战 / 采集 / 机动 / 隐蔽 / 环境）")
+				_ud_tap(hud._bag_c(), 400)
+				_ud_tap(hud._bag_attr_rect().get_center(), 401)
+				hud.show_toast("① 主界面已去掉「属性」圆钮 → 打开背包点右下「属性」进人物属性总表：8 大类")
 		1:
 			if _at_t >= 1.7:
 				_at_step = 2

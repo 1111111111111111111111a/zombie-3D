@@ -234,17 +234,9 @@ func _reload_c() -> Vector2:
 func _crouch_c() -> Vector2:
 	return Vector2(262.0, _h - 138.0)
 
-func _slot_rect(i: int) -> Rect2:
-	# v0.67：底部只有「主武器 / 副武器」两格（采集工具不占栏位，靠近资源时右下攻击键自动换成石斧/石镐/徒手）
-	var sw := 126.0
-	var sh := 70.0
-	var gap := 10.0
-	var x0 := _w * 0.5 - (2.0 * sw + gap) * 0.5
-	return Rect2(x0 + float(clampi(i, 0, 1)) * (sw + gap), _h - 14.0 - sh, sw, sh)
-
-func _swap_btn_c() -> Vector2:
-	var r1 := _slot_rect(1)
-	return Vector2(r1.position.x + r1.size.x + 26.0, r1.position.y + r1.size.y * 0.5)
+func _switch_btn_c() -> Vector2:
+	# v0.83.2：主界面去掉底部「主/副武器」两格与「换」键；右侧放一个「切换武器」圆键（显示另一把武器的 UI）
+	return Vector2(_w - 434.0, _h - 168.0)
 
 func _to_canvas_pos(screen_pos: Vector2) -> Vector2:
 	return canvas.get_global_transform_with_canvas().affine_inverse() * screen_pos
@@ -298,18 +290,12 @@ func _touch_down(idx: int, pos: Vector2) -> bool:
 		flash_button("backpack", 0.22)
 		open_bag()
 		return true
-	if pos.distance_to(_attr_btn_c()) <= 40.0:
-		flash_button("attr", 0.22)
-		toggle_attr()
-		return true
-		# v0.67：主/副武器两格 + 「换」交换键
-	for i in 2:
-		var r := _slot_rect(i).grow(4.0)
-		if r.has_point(pos):
-			trigger_ui("equip_slot:%d" % i)
-			return true
-	if pos.distance_to(_swap_btn_c()) <= 26.0:
-		trigger_ui("swap_slots")
+	# v0.83.2 按用户口径：主界面去掉「属性」圆钮、去掉底部主/副武器两格与「换」键；
+	# 右侧只留一个「切换武器」圆键（显示待切换的那把武器 UI），点一下在主/副武器之间切换
+	if pos.distance_to(_switch_btn_c()) <= 36.0:
+		flash_button("switch_weapon", 0.22)
+		if player != null:
+			player.toggle_weapon()
 		return true
 	if pos.distance_to(_reload_c()) <= 48.0 and (player == null or player.model == null or player.model.is_gun_equipped()):
 		trigger_ui("reload")
@@ -522,7 +508,7 @@ func _on_draw() -> void:
 		_draw_station_panel(c)
 	if build_open:
 		_draw_build_bar(c)
-	c.draw_string(font, Vector2(338.0, _h - 2.0), "键盘：WASD 移动  1 主武器  2 副武器  Q 切换  R 换弹  U 建造  F 开关门  空格 攻击/建造确认  C 蹲  B 背包  V 属性  G 绷带", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.94, 0.93, 0.88, 0.46))
+	c.draw_string(font, Vector2(338.0, _h - 2.0), "键盘：WASD 移动  1 主武器  2 副武器  R 换弹  U 建造  F 开关门  空格 攻击/建造确认  C 蹲  B 背包  V 属性  G 绷带", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.94, 0.93, 0.88, 0.46))
 
 	# —— 开场标题 ——
 	if title_alpha > 0.002:
@@ -589,52 +575,8 @@ func _draw_touch_ui(c: Control) -> void:
 	# 蹲伏小圆键（摇杆右侧）
 	_draw_round_btn(c, _crouch_c(), 30.0, "蹲", "", _crouch_c(), crouched_now, false, false)
 
-	# 2) v0.67 底部主/副武器两格（点格子切枪；点旁边「换」交换主副；采集工具不占栏位）
-	var wslots: Array = ["machete", "rifle"]
-	var wslot := 0
-	if player != null:
-		wslots = player.wep_slots
-		wslot = player.wep_slot
-	for i in 2:
-		var k: String = String(wslots[i]) if i < wslots.size() else ""
-		var r := _slot_rect(i)
-		var act: bool = (wslot == i)
-		var broken: bool = Player3D.MELEE_DEFS.has(k) and player != null and player.is_weapon_broken(k)
-		c.draw_style_box(_sb_slot_act if act else _sb_slot_idle, r)
-		if broken:
-			c.draw_rect(Rect2(r.position + Vector2(3, 3), r.size - Vector2(6, 6)), Color(0.24, 0.05, 0.04, 0.52))
-		# 左上角「主 / 副」角标（当前手持槽位为金色底）
-		var tcol := Color(0.12, 0.10, 0.06) if act else Color(0.95, 0.92, 0.84, 0.86)
-		c.draw_rect(Rect2(r.position.x, r.position.y, 28.0, 21.0), Color(0.96, 0.76, 0.34, 0.94) if act else Color(0.0, 0.0, 0.0, 0.42))
-		_draw_outlined(c, Vector2(r.position.x, r.position.y + 16.0), "主" if i == 0 else "副", 14, tcol, HORIZONTAL_ALIGNMENT_CENTER, 28.0, 2)
-		c.draw_string(font, Vector2(r.position.x + r.size.x - 14.0, r.position.y + 15.0), str(i + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 1.0, 1.0, 0.42))
-		_draw_weapon_icon(c, k, Vector2(r.position.x + 36.0, r.position.y + 40.0), 0.74, Color(0.90, 0.88, 0.80) if not broken else Color(0.46, 0.44, 0.42))
-		var lcol := Color(0.99, 0.90, 0.64) if act else Color(0.92, 0.89, 0.82)
-		_draw_outlined(c, Vector2(r.position.x + 62.0, r.position.y + 31.0), String(WEP_NAMES.get(k, k)), 18, lcol, HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-		var sub := ""
-		var sub_col := Color(0.78, 0.82, 0.74)
-		var ratio := 1.0
-		if model != null and Humanoid.is_gun_kind(k):
-			var mg := model.get_mag_ammo(k)
-			sub = "%d/%d" % [mg, model.get_reserve_ammo(k)]
-			if mg == 0:
-				sub_col = Color(1.0, 0.55, 0.38)
-			ratio = clampf(float(mg) / float(max(1, model.get_mag_capacity(k))), 0.0, 1.0)
-		elif model != null:
-			sub = "损坏" if broken else "耐久%d" % int(round(player.weapon_cur_dur(k)))
-			sub_col = Color(1.0, 0.46, 0.36) if broken else Color(0.72, 0.94, 0.68)
-			ratio = player.weapon_dur_ratio(k) if player != null else 1.0
-		_draw_outlined(c, Vector2(r.position.x + 62.0, r.position.y + 53.0), sub, 14, sub_col, HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-		# 槽底细条：枪械弹匣比 / 近战耐久条
-		var bbg := Rect2(r.position.x + 7.0, r.position.y + r.size.y - 8.0, r.size.x - 14.0, 4.0)
-		c.draw_rect(bbg, Color(0.0, 0.0, 0.0, 0.45))
-		var bcol := Color(0.55, 0.80, 0.98, 0.88) if Humanoid.is_gun_kind(k) else (Color(0.42, 0.88, 0.40) if ratio > 0.5 else (Color(0.96, 0.76, 0.22) if ratio > 0.2 else Color(0.96, 0.30, 0.24)))
-		c.draw_rect(Rect2(bbg.position, Vector2(bbg.size.x * ratio, bbg.size.y)), bcol if not broken else Color(0.55, 0.2, 0.16, 0.7))
-	# 两格之间的「换」小圆键：交换主副位置
-	var swc := _swap_btn_c()
-	c.draw_circle(swc, 22.0, Color(0.08, 0.09, 0.08, 0.58))
-	c.draw_arc(swc, 22.0, 0.0, TAU, 32, Color(0.96, 0.76, 0.34, 0.70 if _flash.has("swap_slots") else 0.42), 2.0, true)
-	_draw_outlined(c, Vector2(swc.x - 22.0, swc.y + 6.0), "换", 17, Color(0.96, 0.92, 0.82), HORIZONTAL_ALIGNMENT_CENTER, 44.0, 3)
+	# 2) v0.83.2 按用户口径：底部不再摆「主/副武器」两格，也不再有「换」键；
+	#    当前武器直接显示在右下主键上（下面第 3 段），切换武器用右侧圆键（见「切换」按钮绘制）
 
 	# 3) 右下主键：LDoE 口径（建造模式下变绿底「放置/确认」，靠近可采目标换工具图标，走开变回普通攻击）
 	var fc := _fire_c()
@@ -656,9 +598,13 @@ func _draw_touch_ui(c: Control) -> void:
 			c.draw_arc(fc, 72.0, -PI * 0.5, -PI * 0.5 + TAU * clampf(float(tgt.progress_display()) / maxf(1.0, float(tgt.max_hp)), 0.0, 1.0), 48, Color(0.75, 1.0, 0.45, 0.95), 4.0, true)
 		if gather_active:
 			_draw_weapon_icon(c, String(gi.get("kind", kind)), fc + Vector2(0.0, -21.0), 1.08, Color(0.96, 0.93, 0.80))
-		else:
+		elif kind == "unarmed":
 			_draw_blade_or_fist(c, fc + Vector2(0.0, -21.0), kind)
-		var albl := String(gi.get("action", "挥砍")) if gather_active else ("挥拳" if kind == "unarmed" else "挥砍")
+		else:
+			# v0.83.2 主键平时就是当前武器的 UI：画这把武器的图标（柴刀/撬棍/工兵铲/火把），不再是固定挥砍图标
+			var brk0: bool = player != null and player.is_weapon_broken(kind)
+			_draw_weapon_icon(c, kind, fc + Vector2(0.0, -19.0), 0.94, Color(0.96, 0.92, 0.80) if not brk0 else Color(0.55, 0.50, 0.46))
+		var albl := String(gi.get("action", "挥砍")) if gather_active else ("徒手" if kind == "unarmed" else String(WEP_NAMES.get(kind, kind)))
 		_draw_outlined(c, Vector2(fc.x - 45.0, fc.y + 28.0), albl, 23, Color(0.72, 1.0, 0.54) if gather_active else Color(0.98, 0.94, 0.82), HORIZONTAL_ALIGNMENT_CENTER, 90.0, 5)
 		# 键下一条耐久条（LDoE 醒目标识）
 		var bw := 112.0 if gather_active else 88.0
@@ -682,23 +628,25 @@ func _draw_touch_ui(c: Control) -> void:
 		var rp := float(info.get("reload_p", 0.0))
 		var bolting := bool(info.get("bolting", false))
 		var bp := float(info.get("bolt_p", 0.0))
+		# v0.83.2 主键平时也是当前枪的 UI：顶部画当前枪图标
+		_draw_weapon_icon(c, kind, fc + Vector2(0.0, -51.0), 0.43, Color(0.94, 0.90, 0.80))
 		if bolting:
-			_draw_outlined(c, Vector2(fc.x - 50.0, fc.y - 12.0), "拉栓", 24, Color(1.0, 0.84, 0.40), HORIZONTAL_ALIGNMENT_CENTER, 100.0, 5)
+			_draw_outlined(c, Vector2(fc.x - 50.0, fc.y - 18.0), "拉栓", 22, Color(1.0, 0.84, 0.40), HORIZONTAL_ALIGNMENT_CENTER, 100.0, 5)
 			_draw_outlined(c, Vector2(fc.x - 50.0, fc.y + 22.0), "%d%%" % int(bp * 100.0), 24, Color(0.99, 0.95, 0.85), HORIZONTAL_ALIGNMENT_CENTER, 100.0, 5)
 			c.draw_arc(fc, 70.5, -PI * 0.5, -PI * 0.5 + TAU * bp, 40, Color(1.0, 0.82, 0.34, 0.95), 4.0, true)
 		elif reloading:
-			_draw_outlined(c, Vector2(fc.x - 50.0, fc.y - 12.0), "换弹中", 21, Color(1.0, 0.84, 0.40), HORIZONTAL_ALIGNMENT_CENTER, 100.0, 5)
+			_draw_outlined(c, Vector2(fc.x - 50.0, fc.y - 18.0), "换弹中", 20, Color(1.0, 0.84, 0.40), HORIZONTAL_ALIGNMENT_CENTER, 100.0, 5)
 			_draw_outlined(c, Vector2(fc.x - 50.0, fc.y + 22.0), "%d%%" % int(rp * 100.0), 25, Color(0.99, 0.95, 0.85), HORIZONTAL_ALIGNMENT_CENTER, 100.0, 5)
 		else:
-			_draw_outlined(c, Vector2(fc.x - 50.0, fc.y - 16.0), "开火", 20, Color(0.96, 0.86, 0.70), HORIZONTAL_ALIGNMENT_CENTER, 100.0, 4)
+			_draw_outlined(c, Vector2(fc.x - 50.0, fc.y - 19.0), "开火", 18, Color(0.96, 0.86, 0.70), HORIZONTAL_ALIGNMENT_CENTER, 100.0, 4)
 			var ncol := Color(1.0, 0.48, 0.34) if mag == 0 else Color(1.0, 0.96, 0.88)
-			_draw_outlined(c, Vector2(fc.x - 50.0, fc.y + 20.0), str(mag), 34, ncol, HORIZONTAL_ALIGNMENT_CENTER, 100.0, 6)
-		c.draw_string(font, Vector2(fc.x - 50.0, fc.y + 39.0), "备弹 %d" % res, HORIZONTAL_ALIGNMENT_CENTER, 100.0, 14, Color(0.88, 0.84, 0.74, 0.88))
+			_draw_outlined(c, Vector2(fc.x - 50.0, fc.y + 16.0), str(mag), 30, ncol, HORIZONTAL_ALIGNMENT_CENTER, 100.0, 6)
+		c.draw_string(font, Vector2(fc.x - 50.0, fc.y + 35.0), "备弹 %d" % res, HORIZONTAL_ALIGNMENT_CENTER, 100.0, 14, Color(0.88, 0.84, 0.74, 0.88))
 		var bw := 88.0
-		c.draw_style_box(_bar_bg, Rect2(fc.x - bw * 0.5, fc.y + 48.0, bw, 6.0))
+		c.draw_style_box(_bar_bg, Rect2(fc.x - bw * 0.5, fc.y + 44.0, bw, 6.0))
 		var ratio := (float(mag) / maxf(float(info.get("mag_max", 30)), 1.0)) if not (reloading or bolting) else (rp if reloading else bp)
 		if ratio > 0.01:
-			c.draw_rect(Rect2(fc.x - bw * 0.5, fc.y + 48.0, bw * clampf(ratio, 0.0, 1.0), 6.0), Color(1.0, 0.78, 0.32) if (reloading or bolting) else Color(0.92, 0.70, 0.30))
+			c.draw_rect(Rect2(fc.x - bw * 0.5, fc.y + 44.0, bw * clampf(ratio, 0.0, 1.0), 6.0), Color(1.0, 0.78, 0.32) if (reloading or bolting) else Color(0.92, 0.70, 0.30))
 
 	# 4) 换弹圆键（仅枪械；建造模式下隐藏不挡面板）
 	if is_gun and not build_open:
@@ -1072,9 +1020,6 @@ func toggle_bag() -> void:
 
 
 # ———————————————— v0.76 人物属性面板 ————————————————
-func _attr_btn_c() -> Vector2:
-	return Vector2(_w - 434.0, _h - 168.0)
-
 func _attr_panel_rect() -> Rect2:
 	return Rect2(_w * 0.5 - 360.0, _h * 0.5 - 252.0, 720.0, 504.0)
 
@@ -1359,12 +1304,25 @@ func _draw_survival_buttons(c: Control) -> void:
 	if player != null and (player.can_craft("bandage") or player.can_craft("ammo_box")) and not bag_open:
 		c.draw_circle(bag_c + Vector2(25.0, -25.0), 6.0, Color(0.42, 1.0, 0.50))
 
-	# v0.76 人物属性按钮（建造 / 绷带 / 背包那一列，点开 8 大类属性总表）
-	var ac := _attr_btn_c()
-	_draw_round_btn(c, ac, 34.0, "属", "", ac, attr_open, false, false)
-	_draw_outlined(c, Vector2(ac.x - 40.0, ac.y + 28.0), "属性", 14, Color(1.0, 0.90, 0.56) if attr_open else Color(0.95, 0.92, 0.84), HORIZONTAL_ALIGNMENT_CENTER, 80.0, 4)
-	if _flash.has("attr"):
-		c.draw_arc(ac, 39.5, 0.0, TAU, 40, Color(1.0, 0.86, 0.48, 0.85), 3.5, true)
+	# v0.83.2 右侧「切换武器」圆键：显示待切换（另一槽）那把武器的 UI（武器图标 + 主/副角标 + 武器名），点一下换枪
+	var swc := _switch_btn_c()
+	var other_i := 1
+	var wslots2: Array = ["machete", "rifle"]
+	if player != null:
+		wslots2 = player.wep_slots
+		other_i = 1 - player.wep_slot
+	var okind: String = String(wslots2[other_i]) if other_i < wslots2.size() else ""
+	var obroken: bool = Player3D.MELEE_DEFS.has(okind) and player != null and player.is_weapon_broken(okind)
+	_draw_round_btn(c, swc, 34.0, "", "", swc, false, false, false)
+	if okind != "":
+		_draw_weapon_icon(c, okind, swc + Vector2(0.0, -8.0), 0.58, Color(0.94, 0.90, 0.80) if not obroken else Color(0.50, 0.46, 0.42))
+	_draw_outlined(c, Vector2(swc.x - 40.0, swc.y + 29.0), "切换", 15, Color(0.95, 0.92, 0.84), HORIZONTAL_ALIGNMENT_CENTER, 80.0, 4)
+	c.draw_rect(Rect2(swc.x - 35.0, swc.y - 33.0, 24.0, 18.0), Color(0.96, 0.76, 0.34, 0.92))
+	_draw_outlined(c, Vector2(swc.x - 35.0, swc.y - 19.0), "主" if other_i == 0 else "副", 12, Color(0.12, 0.10, 0.06), HORIZONTAL_ALIGNMENT_CENTER, 24.0, 2)
+	_draw_outlined(c, Vector2(swc.x - 50.0, swc.y + 44.0), String(WEP_NAMES.get(okind, okind)) if okind != "" else "空", 12, Color(0.30, 1.0, 0.45), HORIZONTAL_ALIGNMENT_CENTER, 100.0, 3)
+	if _flash.has("switch_weapon"):
+		c.draw_arc(swc, 39.5, 0.0, TAU, 40, Color(1.0, 0.86, 0.48, 0.85), 3.5, true)
+
 
 
 func _draw_bag_icon(c: Control, p: Vector2) -> void:
