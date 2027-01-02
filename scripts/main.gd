@@ -6072,15 +6072,8 @@ func _run_hudshot(delta: float) -> void:
 			if _hudshot_t >= 1.6:
 				_hudshot_t = 0.0
 				_hudshot_step = 3
-				_ud_tap(hud._avatar_rect().get_center(), 501)
-				hud.show_toast("④ 左上角血条参考《地球末日生存》：单血条 + 右侧罐头图标/数字 = 饱食度、十字图标/数字 = 健康值；点人物头像打开角色面板")
+				hud.show_toast("④ 左上角照《地球末日生存》：无头像、只一条血条 + 右侧罐头/数字（饱食度）· 十字/数字（健康值）；小地图去掉营地圆圈")
 		3:
-			if _hudshot_t >= 1.6:
-				_hudshot_t = 0.0
-				_hudshot_step = 4
-				_ud_tap(hud._attr_close_rect().get_center(), 502)
-				hud.show_toast("⑤ 角色面板 · 三围页：战斗 / 制作 / 采集 等级与熟练度经验条（照 2D 版《废土孤影》），点「关闭」回到主界面")
-		4:
 			if _hudshot_t >= 1.4 and not _hudshot_done:
 				_hudshot_done = true
 				print("HUD_SHOT_DONE")

@@ -55,7 +55,6 @@ var attr_open := false      # v0.76 人物属性面板（从 2D 版搬来的 8 �
 var attr_cat := 0           # 当前大类 0..7
 var attr_page := 0          # 当前页
 var attr_tab := 1           # v0.83.6 角色面板页签：0 = 三围（战斗/制作/采集），1 = 属性（8 大类总表）
-var _avatar_tex: Texture2D = null   # v0.83.6 左上人物头像贴图（assets/ui/portrait_player.png）
 const SLOT_KINDS := ["machete", "rifle", "pistol", "shotgun", "uzi", "stone_axe", "stone_pickaxe", "crowbar", "shovel", "torch"]
 const WEP_NAMES := {"machete":"柴刀", "rifle":"步枪", "pistol":"手枪", "shotgun":"猎枪", "uzi":"UZI", "stone_axe":"石斧", "stone_pickaxe":"石镐", "crowbar":"撬棍", "shovel":"工兵铲", "torch":"火把", "unarmed":"徒手"}
 # 背包「主副武器」页的列表顺序（近战工具在前、枪械在后）
@@ -112,8 +111,6 @@ var _h := 720.0
 func _ready() -> void:
 	layer = 10
 	font = load("res://assets/fonts/game_sans.ttf")
-	if ResourceLoader.exists("res://assets/ui/portrait_player.png"):
-		_avatar_tex = load("res://assets/ui/portrait_player.png")
 	_bg = StyleBoxFlat.new()
 	_bg.bg_color = Color(0.05, 0.06, 0.055, 0.72)
 	_bg.border_color = Color(1.0, 1.0, 0.95, 0.10)
@@ -275,11 +272,6 @@ func _touch_down(idx: int, pos: Vector2) -> bool:
 		return _attr_click(pos)
 	if bag_open:
 		return _bag_click(pos)
-	# v0.83.6 左上人物头像：点一下打开角色面板的「三围」页（战斗/制作/采集 等级 + 经验条，参考 2D 版）
-	if _avatar_rect().has_point(pos):
-		flash_button("avatar", 0.22)
-		open_attr(0)
-		return true
 	# 开关门 / 工作台圆钮在面板上方（不重叠），先判定
 	if door_prompt != "" and pos.distance_to(_door_btn_c()) <= 40.0:
 		trigger_ui("door_toggle")
@@ -1435,22 +1427,15 @@ func _draw_surv_icon(c: Control, kind: String, p: Vector2, sc: float = 1.0) -> v
 
 
 func _vitals_panel_rect() -> Rect2:
-	# v0.83.6 照《地球末日生存》左上角口径：只有一条血条，饱食度/健康值只作为小图标+数字贴在血条右边（不再各占一条）
-	return Rect2(28.0, 24.0, 472.0, 98.0)
-
-
-func _avatar_rect() -> Rect2:
-	# 左上人物头像（参考 2D 版《废土孤影》HUD：头像在左，点头像开「角色 · 三围」面板）
-	var pr := _vitals_panel_rect()
-	return Rect2(pr.position.x + 12.0, pr.position.y + 12.0, 74.0, 74.0)
+	# v0.83.7 照《地球末日生存》左上角口径：无头像，只有一条血条，饱食度/健康值作为小图标+数字贴在血条右边
+	return Rect2(28.0, 24.0, 402.0, 68.0)
 
 
 func _draw_vitals(c: Control) -> void:
-	# v0.83.6 左上状态区（LDoE 口径）：人物头像（可点开角色三围面板）+ 一条血量条 + 血条右侧小图标数字（饱食度 / 健康值）
+	# v0.83.7 左上状态区（LDoE 口径）：一条血量条 + 血条右侧小图标数字（饱食度 / 健康值），不再有头像
 	var pr := _vitals_panel_rect()
 	var px := pr.position.x
 	var py := pr.position.y
-	var pw := pr.size.x
 	var ph := pr.size.y
 	var cy := py + ph * 0.5
 	c.draw_style_box(_bg, pr)
@@ -1462,29 +1447,13 @@ func _draw_vitals(c: Control) -> void:
 		sat_v = float(player.satiety)
 		hlt_v = float(player.health_val)
 
-	# —— 人物头像（金框 + 右下「可点」小三角）——
-	var ar := _avatar_rect()
-	c.draw_rect(Rect2(ar.position - Vector2(3.0, 3.0), ar.size + Vector2(6.0, 6.0)), Color(0.04, 0.04, 0.03, 0.92))
-	if _avatar_tex != null:
-		c.draw_texture_rect(_avatar_tex, ar, false)
-	else:
-		c.draw_rect(ar, Color(0.17, 0.15, 0.12, 1.0))
-		c.draw_circle(ar.position + Vector2(37.0, 28.0), 15.0, Color(0.72, 0.55, 0.43))
-		c.draw_rect(Rect2(ar.position.x + 15.0, ar.position.y + 46.0, 44.0, 28.0), Color(0.72, 0.55, 0.43))
-	c.draw_rect(ar, Color(0.76, 0.66, 0.40, 0.95), false, 2.0)
-	var asz: float = ar.size.x
-	c.draw_colored_polygon(PackedVector2Array([ar.position + Vector2(asz - 18.0, asz), ar.position + Vector2(asz, asz), ar.position + Vector2(asz, asz - 18.0)]), Color(0.10, 0.09, 0.06, 0.92))
-	c.draw_colored_polygon(PackedVector2Array([ar.position + Vector2(asz - 12.0, asz - 2.0), ar.position + Vector2(asz - 2.0, asz - 2.0), ar.position + Vector2(asz - 2.0, asz - 12.0)]), Color(0.95, 0.86, 0.56, 0.95))
-	if _flash.has("avatar"):
-		c.draw_rect(ar.grow(5.0), Color(1.0, 0.86, 0.48, 0.9), false, 3.0)
-
 	# —— 唯一一条血条（心形图标 + 粗红条 + 当前/上限数值）——
-	var hc := Vector2(px + 105.0, cy + 1.0)
+	var hc := Vector2(px + 28.0, cy + 1.0)
 	var hcol := Color(0.92, 0.26, 0.22)
 	c.draw_circle(hc + Vector2(-5.0, -3.0), 5.6, hcol)
 	c.draw_circle(hc + Vector2(5.0, -3.0), 5.6, hcol)
 	c.draw_colored_polygon(PackedVector2Array([hc + Vector2(-10.0, 0.4), hc + Vector2(10.0, 0.4), hc + Vector2(0.0, 11.5)]), hcol)
-	var bar_h := Rect2(px + 122.0, cy - 13.0, 216.0, 26.0)
+	var bar_h := Rect2(px + 46.0, cy - 13.0, 216.0, 26.0)
 	c.draw_style_box(_bar_bg, bar_h)
 	var r_h := clampf(hp_v / hp_m, 0.0, 1.0)
 	if r_h > 0.001:
@@ -1495,12 +1464,12 @@ func _draw_vitals(c: Control) -> void:
 	_draw_outlined(c, Vector2(bar_h.position.x, bar_h.position.y + 19.0), "%d / %d" % [int(ceil(hp_v)), int(hp_m)], 14, Color(1.0, 0.97, 0.92), HORIZONTAL_ALIGNMENT_RIGHT, bar_h.size.x - 8.0, 3)
 
 	# —— 血条右侧：饱食度（罐头小图标 + 数字）——
-	var fx := px + 352.0
+	var fx := px + 274.0
 	_draw_surv_icon(c, "food", Vector2(fx + 7.0, cy + 1.0), 0.50)
 	var sat_col := Color(0.98, 0.80, 0.44) if sat_v >= 25.0 else Color(1.0, 0.45, 0.32)
 	_draw_outlined(c, Vector2(fx + 20.0, cy + 7.0), "%d" % int(round(sat_v)), 17, sat_col, HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
 	# —— 血条右侧：健康值（医疗十字小图标 + 数字）——
-	var gx := px + 416.0
+	var gx := px + 338.0
 	var gc := Vector2(gx + 8.0, cy + 1.0)
 	var gcol := Color(0.42, 0.82, 0.52) if hlt_v >= 35.0 else Color(1.0, 0.50, 0.36)
 	c.draw_rect(Rect2(gc.x - 3.2, gc.y - 8.0, 6.4, 16.0), gcol)
@@ -1558,10 +1527,6 @@ func _draw_minimap(c: Control) -> void:
 	if rp.size() >= 2:
 		c.draw_polyline(rp, Color(0.11, 0.105, 0.095, 0.95), maxf(4.0, WorldMap3D.ROAD_HALF_W * 2.0 * sc + 2.0), true)
 		c.draw_polyline(rp, Color(0.42, 0.40, 0.35, 0.95), maxf(3.0, WorldMap3D.ROAD_HALF_W * 2.0 * sc), true)
-	# 营地范围圈（不写文字）
-	var pc := _map_pt(WorldMap3D.CAMP_C.x, WorldMap3D.CAMP_C.y, ir)
-	c.draw_circle(pc, WorldMap3D.CAMP_R * sc, Color(0.95, 0.78, 0.40, 0.07))
-	c.draw_arc(pc, WorldMap3D.CAMP_R * sc, 0.0, TAU, 40, Color(0.95, 0.78, 0.40, 0.72), 1.6, true)
 	# 工作台（青点）与未搜刮补给箱（琥珀小方块）
 	for k in stations_ref.keys():
 		var st = stations_ref[k]
