@@ -2,7 +2,8 @@ class_name BuildPiece3D
 extends Node3D
 
 # 《废土孤影》建造单件（LDoE × 明日之后 口径）
-# kind: floor(木地板) / wall(木墙→石墙→铁墙) / door(木门墙→加固铁门) / window(窗墙) / spike(地刺陷阱)
+# kind: floor(木地板) / wall(木墙→石墙→铁墙) / halfwall(半身墙) / lowwall(矮墙) / door(木门墙→加固铁门) / window(窗墙) / stair(木楼梯) / slab(木楼板) / spike(地刺陷阱)
+# v0.81 楼层：piece 有 level（0=1F），节点 y = level * 2.4；碰撞层 = 1<<level（玩家按所在层换 mask，丧尸只撞 1 层）
 # 碰撞层：墙/门/窗 = StaticBody3D layer 1（玩家 layer 2 mask 1 与丧尸 layer 4 mask 1 都会被挡住）；
 # 木地板、地刺不加挡路碰撞体（角色 y=0 贴地移动直接踩上去，地刺靠脚本区域判定只扎丧尸不伤自己人）。
 
@@ -10,6 +11,11 @@ signal destroyed_piece(piece: Node)
 signal piece_damaged(piece: Node, amount: float)
 
 const FX3D = preload("res://scripts/fx3d.gd")
+
+const WALL_H := 2.2
+const HALF_H := 1.1
+const LOW_H := 0.55
+const FLOOR_H := 2.40
 
 static var _mat_cache: Dictionary = {}
 static var _ghost_mats: Array = []
@@ -39,10 +45,40 @@ const STATS := {
 			{"name": "加固铁门", "hp": 700.0, "up_cost": {}},
 		],
 	},
+	"halfwall": {
+		"name": "半身墙",
+		"hp": 150.0,
+		"cost": {"wood": 5},
+		"tiers": [
+			{"name": "木半身墙", "hp": 150.0, "up_cost": {"stone": 10, "wood": 2}},
+			{"name": "石半身墙", "hp": 420.0, "up_cost": {"stone": 8, "parts": 4}},
+			{"name": "铁半身墙", "hp": 900.0, "up_cost": {}},
+		],
+	},
+	"lowwall": {
+		"name": "矮墙",
+		"hp": 80.0,
+		"cost": {"wood": 3},
+		"tiers": [
+			{"name": "木矮墙", "hp": 80.0, "up_cost": {"stone": 6, "wood": 1}},
+			{"name": "石矮墙", "hp": 230.0, "up_cost": {"stone": 6, "parts": 3}},
+			{"name": "铁矮墙", "hp": 520.0, "up_cost": {}},
+		],
+	},
 	"window": {
 		"name": "窗墙",
 		"hp": 280.0,
 		"cost": {"wood": 7, "cloth": 1},
+	},
+	"stair": {
+		"name": "木楼梯",
+		"hp": 99999.0,
+		"cost": {"wood": 10},
+	},
+	"slab": {
+		"name": "木楼板",
+		"hp": 99999.0,
+		"cost": {"wood": 8},
 	},
 	"spike": {
 		"name": "地刺陷阱",
@@ -51,10 +87,12 @@ const STATS := {
 	},
 }
 
+const WALL_CLASS := ["wall", "halfwall", "lowwall"]
 const RES_NAMES := {"wood": "木材", "stone": "石头", "cloth": "布料", "parts": "零件", "bandage": "绷带", "food": "罐头", "crystal": "稀有矿"}
 const RES_SHORT := {"wood": "木", "stone": "石", "cloth": "布", "parts": "件", "crystal": "晶"}
 
 var piece_kind := "wall"
+var level := 0
 var tier := 1
 var hp := 300.0
 var max_hp := 300.0
@@ -95,17 +133,27 @@ static func tier_hp(k: String, t: int) -> float:
 
 
 static func upgrade_cost(k: String, t: int) -> Dictionary:
-	if k == "wall" or k == "door":
+	if k in WALL_CLASS or k == "door":
 		return (tier_info(k, t)["up_cost"] as Dictionary).duplicate()
 	return {}
 
 
 static func max_tier(k: String) -> int:
-	if k == "wall":
+	if k in WALL_CLASS:
 		return 3
 	if k == "door":
 		return 2
 	return 1
+
+
+static func height_of(k: String) -> float:
+	if k == "halfwall":
+		return HALF_H
+	if k == "lowwall":
+		return LOW_H
+	if k == "wall" or k == "door" or k == "window":
+		return WALL_H
+	return 0.0
 
 
 static func repair_cost(k: String, t: int) -> Dictionary:
@@ -122,7 +170,7 @@ static func demolish_return(k: String, t: int) -> Dictionary:
 	var out := {}
 	for ck in base.keys():
 		out[ck] = int(floor(float(base[ck]) * 0.5))
-	if k == "wall" and t >= 2:
+	if k in WALL_CLASS and t >= 2:
 		out["stone"] = 5 if t == 2 else 9
 	return out
 
@@ -184,10 +232,10 @@ func _build_all() -> void:
 	_vis = Node3D.new()
 	_vis.name = "Visuals"
 	add_child(_vis)
-	if piece_kind != "floor" and piece_kind != "spike":
+	if piece_kind in ["wall", "halfwall", "lowwall", "door", "window"]:
 		_body = StaticBody3D.new()
 		_body.name = "Body"
-		_body.collision_layer = 1
+		_body.collision_layer = 1 << clampi(level, 0, 5)
 		_body.collision_mask = 0
 		add_child(_body)
 	match piece_kind:
@@ -197,8 +245,16 @@ func _build_all() -> void:
 			_build_wall()
 		"door":
 			_build_door()
+		"halfwall":
+			_build_low(Vector2(1.10, 0.0), "half")
+		"lowwall":
+			_build_low(Vector2(0.55, 0.0), "low")
 		"window":
 			_build_window()
+		"stair":
+			_build_stair()
+		"slab":
+			_build_slab()
 		"spike":
 			_build_spike()
 	if is_ghost:
@@ -381,6 +437,92 @@ func _build_window() -> void:
 	_col_box(Vector3(2.0, 2.2, 0.20), Vector3(0.0, 1.1, 0.0))
 
 
+# 半身墙（高 1.10m，"half"）/ 矮墙（高 0.55m，"low"）：木→石→铁三阶，挡路碰撞与整墙同层
+func _build_low(sz: Vector2, mode: String) -> void:
+	var h := sz.x
+	var wood := Color(0.50, 0.35, 0.20)
+	if mode == "half":
+		wood = Color(0.50, 0.35, 0.20)
+	if tier == 1:
+		# 木板拼条 + 两端短柱 + 压顶木条
+		var rows := 3 if mode == "half" else 2
+		var plank_h := (h - 0.14) / float(rows) - 0.03
+		for i in rows:
+			var y0 := 0.10 + (float(i) + 0.5) * (h - 0.14) / float(rows)
+			var col := Color(0.52, 0.36, 0.21).lerp(Color(0.47, 0.33, 0.19), float(i) / maxf(1.0, float(rows - 1)))
+			_box(_vis, Vector3(1.98, plank_h, 0.12), col, Vector3(0.0, y0, 0.0))
+			_box(_vis, Vector3(1.94, 0.022, 0.012), Color(0.38, 0.26, 0.15), Vector3(0.0, y0 + plank_h * 0.30, 0.066))
+		for sx in [-0.92, 0.92]:
+			_box(_vis, Vector3(0.15, h + 0.05, 0.20), Color(0.36, 0.25, 0.14), Vector3(sx, (h + 0.05) * 0.5, 0.0))
+		_box(_vis, Vector3(2.04, 0.085, 0.20), Color(0.38, 0.27, 0.16), Vector3(0.0, h + 0.02, 0.0))
+	elif tier == 2:
+		# 石砌矮墙：错缝灰砖 + 压顶石
+		_box(_vis, Vector3(1.98, h - 0.02, 0.24), Color(0.27, 0.28, 0.28), Vector3(0.0, (h - 0.02) * 0.5, 0.0))
+		var br := 2 if mode == "half" else 1
+		for r in br:
+			var y := (float(r) + 0.5) * (h - 0.12) / float(br)
+			for c in 6:
+				var x0 := -1.0 + float(c) * 0.40 + (0.20 if r % 2 == 1 else 0.0)
+				var xa := maxf(x0, -1.0)
+				var xb := minf(x0 + 0.38, 1.0)
+				if xb - xa < 0.05:
+					continue
+				var tt := sin(float(r) * 7.1 + float(c) * 13.3) * 0.5 + 0.5
+				var col2 := Color(0.49, 0.50, 0.48).lerp(Color(0.62, 0.62, 0.59), tt)
+				_box(_vis, Vector3(xb - xa, (h - 0.12) / float(br) - 0.03, 0.30), col2, Vector3((xa + xb) * 0.5, y, 0.0))
+		_box(_vis, Vector3(2.04, 0.09, 0.32), Color(0.56, 0.57, 0.55), Vector3(0.0, h - 0.045, 0.0))
+	else:
+		# 钢制矮墙：钢板 + 竖肋 + 工字钢压顶 + 警示条
+		_box(_vis, Vector3(2.0, h, 0.12), Color(0.29, 0.32, 0.36), Vector3(0.0, h * 0.5, 0.0), Vector3.ZERO, 0.55, 0.35)
+		for i in 8:
+			_box(_vis, Vector3(0.05, h - 0.04, 0.17), Color(0.39, 0.43, 0.47), Vector3(-0.875 + float(i) * 0.25, h * 0.5, 0.0), Vector3.ZERO, 0.52, 0.35)
+		_box(_vis, Vector3(2.04, 0.11, 0.24), Color(0.23, 0.26, 0.30), Vector3(0.0, h - 0.05, 0.0), Vector3.ZERO, 0.5, 0.4)
+		_box(_vis, Vector3(0.72, 0.10, 0.19), Color(0.85, 0.68, 0.16), Vector3(0.42, h - 0.14, 0.0))
+	_col_box(Vector3(2.0, h, 0.22), Vector3(0.0, h * 0.5, 0.0))
+
+
+# 木楼梯（v0.81）：占一格 2m×2m，从本层（local z=-1 低端 y=0）沿 local +Z 斜上到上一层（local z=+1 高端 y=FLOOR_H）
+# 走上去靠 BuildSystem.surface_height() 的斜坡插值，不加挡路碰撞
+func _build_stair() -> void:
+	var steps := 8
+	var run := 1.9 / float(steps)
+	var rise := FLOOR_H / float(steps)
+	for i in steps:
+		var z := -0.95 + (float(i) + 0.5) * run
+		var y := float(i + 1) * rise
+		var col := Color(0.55, 0.39, 0.23) if i % 2 == 0 else Color(0.50, 0.35, 0.20)
+		_box(_vis, Vector3(1.72, 0.075, run + 0.03), col, Vector3(0.0, y - 0.0375, z))
+		_box(_vis, Vector3(1.62, rise - 0.075, 0.045), col.darkened(0.22), Vector3(0.0, y - rise * 0.5 - 0.03, z + run * 0.5 - 0.02))
+		_box(_vis, Vector3(0.03, 0.02, run + 0.02), Color(0.34, 0.23, 0.13), Vector3(-0.82, y + 0.008, z))
+		_box(_vis, Vector3(0.03, 0.02, run + 0.02), Color(0.34, 0.23, 0.13), Vector3(0.82, y + 0.008, z))
+	# 两侧斜梁
+	var slope := atan2(FLOOR_H, 1.9)
+	var slen := sqrt(FLOOR_H * FLOOR_H + 1.9 * 1.9) + 0.12
+	for sx in [-0.88, 0.88]:
+		_box(_vis, Vector3(0.12, 0.20, slen), Color(0.36, 0.25, 0.14), Vector3(sx, FLOOR_H * 0.5 - 0.10, 0.0), Vector3(-slope, 0.0, 0.0))
+		_box(_vis, Vector3(0.09, 0.09, slen), Color(0.42, 0.29, 0.16), Vector3(sx, FLOOR_H * 0.5 + 0.06, 0.0), Vector3(-slope, 0.0, 0.0))
+	# 顶端小平台收口（与上层楼板平齐）
+	_box(_vis, Vector3(1.72, 0.07, 0.12), Color(0.36, 0.25, 0.14), Vector3(0.0, FLOOR_H - 0.035, 0.94))
+
+
+# 木楼板（v0.81）：local y=0 为踩踏面（楼上地面），板厚与横梁在下面
+func _build_slab() -> void:
+	var base_cols := [Color(0.50, 0.37, 0.22), Color(0.54, 0.40, 0.24), Color(0.47, 0.34, 0.20), Color(0.55, 0.41, 0.25), Color(0.51, 0.38, 0.23)]
+	for i in 5:
+		var z := -0.80 + float(i) * 0.40
+		_box(_vis, Vector3(1.96, 0.06, 0.395), base_cols[i], Vector3(0.0, -0.03, z))
+		_box(_vis, Vector3(0.035, 0.014, 0.035), Color(0.25, 0.19, 0.12), Vector3(-0.88, 0.004, z))
+		_box(_vis, Vector3(0.035, 0.014, 0.035), Color(0.25, 0.19, 0.12), Vector3(0.88, 0.004, z))
+	# 边框梁 + 两根主搁栅（从下面能看到木梁）
+	_box(_vis, Vector3(1.99, 0.09, 0.08), Color(0.35, 0.25, 0.15), Vector3(0.0, -0.085, -0.96))
+	_box(_vis, Vector3(1.99, 0.09, 0.08), Color(0.35, 0.25, 0.15), Vector3(0.0, -0.085, 0.96))
+	for gx in [-0.62, 0.62]:
+		_box(_vis, Vector3(0.11, 0.13, 1.92), Color(0.33, 0.23, 0.14), Vector3(gx, -0.115, 0.0))
+	# 边缘檐口白线提示（区别于 1F 地板的纯平）
+	_box(_vis, Vector3(1.99, 0.035, 0.05), Color(0.46, 0.34, 0.20), Vector3(0.0, -0.01, -0.975))
+	_box(_vis, Vector3(1.99, 0.035, 0.05), Color(0.46, 0.34, 0.20), Vector3(0.0, -0.01, 0.975))
+
+
 func _build_spike() -> void:
 	# 地刺陷阱：贴地木框 + 4×4 削尖木桩，不挡行走（角色 y=0 踩在上面）
 	for z in [-0.80, 0.80]:
@@ -404,7 +546,14 @@ func _build_spike() -> void:
 
 func _build_hp_bar() -> void:
 	_hp_root = Node3D.new()
-	_hp_root.position = Vector3(0.0, 2.42, 0.0) if piece_kind != "spike" else Vector3(0.0, 0.86, 0.0)
+	var hb_y := 2.42
+	if piece_kind == "spike":
+		hb_y = 0.86
+	elif piece_kind == "halfwall":
+		hb_y = 1.36
+	elif piece_kind == "lowwall":
+		hb_y = 0.82
+	_hp_root.position = Vector3(0.0, hb_y, 0.0)
 	_vis.add_child(_hp_root)
 	_box(_hp_root, Vector3(1.02, 0.11, 0.03), Color(0.08, 0.09, 0.08), Vector3.ZERO)
 	_hp_fill = _box(_hp_root, Vector3(0.96, 0.075, 0.035), Color(0.35, 0.92, 0.40), Vector3(0.0, 0.0, 0.0), Vector3.ZERO)
@@ -416,7 +565,7 @@ func _build_hp_bar() -> void:
 func _update_hp_bar() -> void:
 	if _hp_root == null or not is_instance_valid(_hp_root) or _hp_fill == null:
 		return
-	if is_ghost or piece_kind == "floor":
+	if is_ghost or piece_kind in ["floor", "slab", "stair"]:
 		_hp_root.visible = false
 		return
 	var ratio := clampf(hp / maxf(max_hp, 1.0), 0.0, 1.0)
@@ -474,7 +623,7 @@ func get_closest_point(p: Vector3) -> Vector3:
 	var denom := maxf(ab.length_squared(), 0.0001)
 	var t := clampf((q - a).dot(ab) / denom, 0.0, 1.0)
 	var r := a + ab * t
-	return Vector3(r.x, 0.0, r.y)
+	return Vector3(r.x, global_position.y, r.y)
 
 
 func upgrade_to(new_tier: int) -> void:
@@ -506,7 +655,7 @@ func center_world() -> Vector3:
 
 
 func take_silent_wear(amount: float) -> void:
-	if destroyed or is_ghost:
+	if destroyed or is_ghost or piece_kind in ["floor", "slab", "stair"]:
 		return
 	hp = maxf(0.0, hp - amount)
 	_update_hp_bar()

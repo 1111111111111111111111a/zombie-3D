@@ -103,6 +103,12 @@ var mlock_mode := false       # 近战锁定最近的怪验收（--mlock，真�
 var build_sys: Node = null
 var builddemo_mode := false   # v0.56 建造系统正式俯视角演示（--builddemo）
 var buildtest_mode := false   # v0.56 建造系统无头测试（--build）
+var floortest_mode := false   # v0.81 多楼层家园建造无头测试（--floor）
+var floordemo_mode := false   # v0.81 多楼层家园建造正式俯视角演示（--floordemo）
+var _fd_t := 0.0
+var _fd_step := 0
+var _fd_timer := 0.0
+var _fd_done := {}
 var _bd_t := 0.0
 var _bd_done := {}
 var goredemo_mode := false   # v0.57 命中爆浆/断肢/飞头正式俯视角演示（--goredemo）
@@ -297,6 +303,8 @@ func _ready() -> void:
 	zomlife_mode = "--zomlife" in OS.get_cmdline_user_args()
 	builddemo_mode = "--builddemo" in OS.get_cmdline_user_args()
 	buildtest_mode = "--build" in OS.get_cmdline_user_args()
+	floortest_mode = "--floor" in OS.get_cmdline_user_args()
+	floordemo_mode = "--floordemo" in OS.get_cmdline_user_args()
 	goredemo_mode = "--goredemo" in OS.get_cmdline_user_args()
 	goretest_mode = "--gore" in OS.get_cmdline_user_args()
 	atmoshot_mode = "--atmoshot" in OS.get_cmdline_user_args()
@@ -448,7 +456,15 @@ func _ready() -> void:
 	build_sys.name = "BuildSystem"
 	add_child(build_sys)
 	build_sys.setup(player, cam, hud, self)
+	player.height_provider = Callable(build_sys, "surface_height")
 	hud.build_costs = BuildPieceScript.STATS
+	if floordemo_mode:
+		build_sys.demo_control_build = true
+		player.demo_control = true
+		player.demo_move = Vector3.ZERO
+		player.demo_run = false
+	if floortest_mode:
+		call_deferred("_run_floor_test")
 	if builddemo_mode:
 		build_sys.demo_control_build = true
 		player.demo_control = true
@@ -2731,6 +2747,8 @@ func _process(delta: float) -> void:
 		_run_zomlife(delta)
 	if builddemo_mode and cam != null and player != null:
 		_run_builddemo(delta)
+	if floordemo_mode and cam != null and player != null:
+		_run_floordemo(delta)
 	if goredemo_mode and cam != null and player != null:
 		_run_goredemo(delta)
 	if atmoshot_mode and cam != null and player != null:
@@ -3171,7 +3189,7 @@ func _setup_survival() -> void:
 		or mapdemo_mode or zomdemo_mode or zomidle_mode or zomwalk_mode or zomdown_mode
 		or gunpose_mode or topgun_mode or topwalk_mode or topdown_mode or toolclose_mode or geardemo_mode or geartest_mode or gearshot_mode or gatherbar_mode or gatherbardemo_mode
 		or builddemo_mode or buildtest_mode or goredemo_mode or goretest_mode or atmoshot_mode or cratedemo_mode or cardemo_mode or lightdemo_mode
-		or stationtest_mode or stationdemo_mode
+		or stationtest_mode or stationdemo_mode or floordemo_mode or floortest_mode
 	)
 	if _survival_core_on or stationtest_mode or stationdemo_mode:
 		if (_survival_core_on and not stationtest_mode and not stationdemo_mode) or stationdemo_mode:
@@ -3310,7 +3328,7 @@ func _update_survival(delta: float) -> void:
 			if _bkey_just(KEY_TAB, "tab") or _bkey_just(KEY_Q, "q"):
 				_on_hud_action("build_rotate")
 			if build_sys.mode == "build":
-				for bki in 5:
+				for bki in BuildSysScript.PIECE_ORDER.size():
 					if _bkey_just(KEY_1 + bki, "bk" + str(bki)):
 						_on_hud_action("build_piece:" + String(BuildSysScript.PIECE_ORDER[bki]))
 			if _bkey_just(KEY_SPACE, "space") or _bkey_just(KEY_ENTER, "enter"):
@@ -6879,3 +6897,310 @@ func _run_stationdemo(delta: float) -> void:
 			if _stn_t >= 2.8 and not _stn_done:
 				_stn_done = true
 				print("STATION_DEMO_RESULT gear_lv=%d medic_lv=%d gear_q=%d ammo_q=%d medic_q=%d crowbar_dur=%.0f bandage=%d ammo=%d wood=%d cloth=%d parts=%d" % [int(gear.level), int(medic.level), gear.queue.size(), ammo.queue.size(), medic.queue.size(), float(player.weapon_dur.get("crowbar", 0.0)), int(player.inv.get("bandage", 0)), int(player.model.reserve_ammo.get("ammo", 0)), int(player.inv.get("wood", 0)), int(player.inv.get("cloth", 0)), int(player.inv.get("parts", 0))])
+
+# —————————————————— v0.81 多楼层家园建造（楼板/楼梯/半身墙/矮墙 + 逐层承重墙等级门槛）：无头测试（--floor） ——————————————————
+
+func _run_floor_test() -> void:
+	for i in 4:
+		await get_tree().physics_frame
+	var results: Array = []
+	var cnts := {"pass": 0, "fail": 0}
+	var check := func(name_s: String, ok: bool) -> void:
+		results.append("%s:%s" % [name_s, "OK" if ok else "FAIL"])
+		cnts["pass"] = int(cnts["pass"]) + (1 if ok else 0)
+		cnts["fail"] = int(cnts["fail"]) + (0 if ok else 1)
+	var bs: Node = build_sys
+	var BP = BuildPieceScript
+	bs.demo_control_build = true
+	player.demo_control = true
+	player.demo_move = Vector3.ZERO
+	player.demo_run = false
+	_bd_clear_area(Vector3(13.0, 0.0, 15.0), 30.0)
+	await get_tree().physics_frame
+	player.global_position = Vector3(15.0, 0.0, 20.0)
+	player.velocity = Vector3.ZERO
+	player.yaw = 0.0
+	player.rotation.y = 0.0
+	player.facing = Vector3(0.0, 0.0, -1.0)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+	player.add_item("wood", 600 - int(player.inv.get("wood", 0)))
+	player.add_item("stone", 400 - int(player.inv.get("stone", 0)))
+	player.add_item("parts", 100 - int(player.inv.get("parts", 0)))
+	player.add_item("cloth", 40 - int(player.inv.get("cloth", 0)))
+	bs.open_build()
+	await get_tree().physics_frame
+	(check as Callable).call("unlock_default", int(bs.unlocked_floors) == 2)
+
+	# 1) 1F 四面木墙（格 (6,7) 中心 13,15）
+	var wpts := [Vector3(13, 0, 14), Vector3(13, 0, 16), Vector3(12, 0, 15), Vector3(14, 0, 15)]
+	var w_ok := true
+	for pt in wpts:
+		if not bs.do_build("wall", pt):
+			w_ok = false
+	(check as Callable).call("walls_1f_4", w_ok and bs.pieces.has("e:h:6,7") and bs.pieces.has("e:h:6,8") and bs.pieces.has("e:v:6,7") and bs.pieces.has("e:v:7,7"))
+	var w1: Node = bs.pieces.get("e:h:6,7", null)
+	(check as Callable).call("wall_layer_1f", w1 != null and w1._body != null and w1._body.collision_layer == 1 and int(w1.level) == 0)
+
+	# 2) 没楼梯走不上去 → 不能盖 2F 楼板
+	(check as Callable).call("slab2_needs_stair", (not bs.do_build("slab", Vector3(13, 0, 15))) and not bs.pieces.has("b:6,7@1"))
+
+	# 3) 楼梯（朝西：edge_dir=3 → yaw 270°，低端在东 x=15.95，高端在西 x=14.05 接 2F 楼板）
+	bs.edge_dir = 3
+	(check as Callable).call("stair_built", bs.do_build("stair", Vector3(15, 0, 15)) and bs.pieces.has("t:7,7") and int(bs.pieces["t:7,7"].level) == 0)
+
+	# 4) 2F 楼板正下方要有一面承重墙托着：没墙的格 (8,7) 被拒
+	(check as Callable).call("slab2_needs_wall", (not bs.do_build("slab", Vector3(17, 0, 15))) and not bs.pieces.has("b:8,7"))
+	(check as Callable).call("slab2_ok", bs.do_build("slab", Vector3(13, 0, 15)) and bs.pieces.has("b:6,7@1") and absf(bs.pieces["b:6,7@1"].global_position.y - 2.4) < 0.01 and int(bs.pieces["b:6,7@1"].level) == 1)
+
+	# 5) 支撑高度：1F 地面 / 楼板 / 楼梯斜坡
+	(check as Callable).call("surface_ground", absf(bs.surface_height(Vector3(13, 0, 15), 0.0)) < 0.01)
+	(check as Callable).call("surface_under_slab", absf(bs.surface_height(Vector3(13, 0, 15), 0.0)) < 0.01)
+	(check as Callable).call("surface_slab", absf(bs.surface_height(Vector3(13, 2.4, 15), 2.4) - 2.4) < 0.01)
+	(check as Callable).call("surface_stair_mid", absf(bs.surface_height(Vector3(15, 1.2, 15), 1.2) - 1.2) < 0.08)
+	(check as Callable).call("surface_stair_low", bs.surface_height(Vector3(15.95, 0.0, 15), 0.0) < 0.25 and bs.surface_height(Vector3(14.05, 2.4, 15), 2.4) > 2.2)
+
+	# 6) 实际走楼梯：从东侧 x=16.6 往西走 → 高度连续升到 2.4，踩上 2F 楼板
+	player.global_position = Vector3(16.6, 0.0, 15.0)
+	player.velocity = Vector3.ZERO
+	await get_tree().physics_frame
+	player.demo_move = Vector3(-1.0, 0.0, 0.0)
+	var mid_y := -1.0
+	for i in 70:
+		await get_tree().physics_frame
+		if i == 24:
+			mid_y = player.global_position.y
+	player.demo_move = Vector3.ZERO
+	await get_tree().physics_frame
+	var on_slab: bool = absf(player.global_position.y - 2.4) < 0.12 and player.global_position.x < 14.0 and player.global_position.x > 12.3
+	(check as Callable).call("climb_continuous", mid_y > 0.15 and mid_y < 2.2)
+	(check as Callable).call("walk_on_slab", on_slab)
+	(check as Callable).call("player_level_2f", int(bs.player_level()) == 1)
+	# 1F 时看不到 2F 构件（防俯视遮挡）；上到 2F 才显示（上面已自动切到 view_level=1）
+	(check as Callable).call("view_2f_visible", bs.pieces["b:6,7@1"].visible == true and bs.pieces["b:6,7@1"].visible == (int(bs.view_level) >= 1))
+
+	# 7) 未解锁层：默认只解锁 2 层 → 3F 楼板被拒
+	(check as Callable).call("unlock_3f_blocked", (not bs.do_build("slab", Vector3(13, 0, 15))) and not bs.pieces.has("b:6,7@2") and int(bs.unlocked_floors) == 2)
+	bs.set_unlocked_floors(5)
+	await get_tree().physics_frame
+	(check as Callable).call("unlock_set_5", int(bs.unlocked_floors) == 5)
+
+	# 8) 3F：先要有 2F→3F 楼梯（放在 2 层） + 2F 四面墙
+	(check as Callable).call("stair_2f_built", bs.edge_dir == 3 and bs.do_build("stair", Vector3(15, 0, 15)) and bs.pieces.has("t:7,7@1"))
+	bs.edge_dir = 0
+	var w2_ok := true
+	for pt in wpts:
+		if not bs.do_build("wall", pt):
+			w2_ok = false
+	(check as Callable).call("walls_2f_4", w2_ok and bs.pieces.has("e:h:6,7@1") and bs.pieces.has("e:v:7,7@1"))
+	var w2: Node = bs.pieces.get("e:h:6,7@1", null)
+	(check as Callable).call("wall_layer_2f", w2 != null and w2._body != null and w2._body.collision_layer == 2)
+	# 全是木墙（Lv1）→ 3F 被拒，原因点名石墙
+	var pv3: Dictionary = bs.resolve_preview(Vector3(13, 0, 15))
+	var slab_old: String = bs.cur_piece
+	bs.cur_piece = "slab"
+	pv3 = bs.resolve_preview(Vector3(13, 0, 15))
+	bs.cur_piece = slab_old
+	(check as Callable).call("f3_needs_stone", (not bool(pv3["ok"])) and String(pv3["reason"]).contains("石墙") and (not bs.do_build("slab", Vector3(13, 0, 15))))
+
+	# 9) 只把 1F 墙升到石墙仍不够（下面两层都要）→ 2F 也全升石墙 → 3F 通过
+	var up_ok := true
+	for k in ["e:h:6,7", "e:h:6,8", "e:v:6,7", "e:v:7,7"]:
+		var p1: Node = bs.pieces.get(k, null)
+		if p1 == null or not bs.do_upgrade(p1):
+			up_ok = false
+	(check as Callable).call("f3_after_1f_stone_still_blocked", up_ok and (not bs.do_build("slab", Vector3(13, 0, 15))))
+	for k in ["e:h:6,7@1", "e:h:6,8@1", "e:v:6,7@1", "e:v:7,7@1"]:
+		var p2: Node = bs.pieces.get(k, null)
+		if p2 == null or not bs.do_upgrade(p2):
+			up_ok = false
+	(check as Callable).call("f3_ok_after_stone", up_ok and bs.do_build("slab", Vector3(13, 0, 15)) and bs.pieces.has("b:6,7@2") and absf(bs.pieces["b:6,7@2"].global_position.y - 4.8) < 0.01)
+
+	# 10) 上到 3F 试盖 4F：下面要全铁墙（三级）→ 被拒
+	player.global_position = Vector3(13.0, 4.8, 15.0)
+	player.velocity = Vector3.ZERO
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	(check as Callable).call("player_level_3f", int(bs.player_level()) == 2 and absf(player.global_position.y - 4.8) < 0.12)
+	bs.cur_piece = "slab"
+	var pv4: Dictionary = bs.resolve_preview(Vector3(13, 0, 15))
+	bs.cur_piece = slab_old
+	(check as Callable).call("f4_needs_iron_or_stair", (not bool(pv4["ok"])) and (not bs.do_build("slab", Vector3(13, 0, 15))))
+
+	# 11) 补齐：3F→4F 楼梯 + 3F 四面墙（木，升到铁）+ 1F/2F 全升铁 → 4F 通过
+	check.call("stair_3f_built", bs.do_build("stair", Vector3(15, 0, 15)) and bs.pieces.has("t:7,7@2"))
+	bs.edge_dir = 0
+	var w3_ok := true
+	for pt in wpts:
+		if not bs.do_build("wall", pt):
+			w3_ok = false
+	# 2F 墙升到铁（此时 1F=石、3F=木）→ 仍被拒
+	var up4_ok := true
+	for k in ["e:h:6,7@1", "e:h:6,8@1", "e:v:6,7@1", "e:v:7,7@1"]:
+		var p3: Node = bs.pieces.get(k, null)
+		if p3 == null or not bs.do_upgrade(p3):
+			up4_ok = false
+	(check as Callable).call("f4_still_blocked_2f_wood", w3_ok and up4_ok and (not bs.do_build("slab", Vector3(13, 0, 15))))
+	# 1F 石→铁；3F 木→石→铁
+	for k in ["e:h:6,7", "e:h:6,8", "e:v:6,7", "e:v:7,7"]:
+		var p4: Node = bs.pieces.get(k, null)
+		if p4 == null or not bs.do_upgrade(p4):
+			up4_ok = false
+	for k in ["e:h:6,7@2", "e:h:6,8@2", "e:v:6,7@2", "e:v:7,7@2"]:
+		var p5: Node = bs.pieces.get(k, null)
+		if p5 == null:
+			up4_ok = false
+		else:
+			if not bs.do_upgrade(p5):
+				up4_ok = false
+			if not bs.do_upgrade(p5):
+				up4_ok = false
+	(check as Callable).call("f4_ok_after_iron", up4_ok and bs.do_build("slab", Vector3(13, 0, 15)) and bs.pieces.has("b:6,7@3") and absf(bs.pieces["b:6,7@3"].global_position.y - 7.2) < 0.01)
+
+	# 12) 5F：软上限 5 层；升到 4F 后再盖 5F 需要 4F 也有承重墙 + 楼梯 → 被拒
+	player.global_position = Vector3(13.0, 7.2, 15.0)
+	player.velocity = Vector3.ZERO
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	(check as Callable).call("player_level_4f", int(bs.player_level()) == 3 and absf(player.global_position.y - 7.2) < 0.12)
+	(check as Callable).call("f5_blocked_no_4f_walls", (not bs.do_build("slab", Vector3(13, 0, 15))) and not bs.pieces.has("b:6,7@4"))
+	bs.set_unlocked_floors(9)
+	(check as Callable).call("unlock_clamped_5", int(bs.unlocked_floors) == 5)
+
+	# 13) 半身墙 / 矮墙：高度、碰撞层、升阶链（木→石→铁）
+	player.global_position = Vector3(17.0, 0.0, 15.6)
+	player.velocity = Vector3.ZERO
+	player.demo_move = Vector3.ZERO
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	bs.edge_dir = 0
+	var hw_ok: bool = bs.do_build("halfwall", Vector3(17, 0, 12))
+	var lw_ok: bool = bs.do_build("lowwall", Vector3(17, 0, 14))
+	var hw: Node = bs.pieces.get("e:h:8,6", null)
+	var lw: Node = bs.pieces.get("e:h:8,7", null)
+	(check as Callable).call("halfwall_lowwall_built", hw_ok and lw_ok and hw != null and lw != null and absf(BP.height_of("halfwall") - 1.1) < 0.001 and absf(BP.height_of("lowwall") - 0.55) < 0.001 and hw._body != null and hw._body.collision_layer == 1)
+	var hw_up: bool = hw != null and bs.do_upgrade(hw) and hw.tier == 2 and absf(hw.max_hp - 420.0) < 0.1
+	hw_up = hw_up and hw != null and bs.do_upgrade(hw) and hw.tier == 3 and absf(hw.max_hp - 900.0) < 0.1
+	var hw_max: bool = hw != null and bs.do_upgrade(hw) == false and hw.tier == 3
+	var lw_up: bool = lw != null and bs.do_upgrade(lw) and lw.tier == 2 and absf(lw.max_hp - 230.0) < 0.1
+	(check as Callable).call("halfwall_upgrade_chain", hw_up and hw_max)
+	(check as Callable).call("lowwall_upgrade", lw_up)
+
+	# 14) 回到 1F：2F 构件自动隐藏（防俯视遮挡），楼板/楼梯不可修理
+	player.demo_move = Vector3.ZERO
+	player.global_position = Vector3(17.0, 0.0, 15.6)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	var pb: Node = bs.pieces.get("b:6,7@1", null)
+	var pw2: Node = bs.pieces.get("e:h:6,7@1", null)
+	var pw1: Node = bs.pieces.get("e:h:6,7", null)
+	(check as Callable).call("view_1f_hides_upper", int(bs.view_level) == 0 and pb != null and pb.visible == false and pw2 != null and pw2.visible == false and pw1 != null and pw1.visible == true)
+	var pt1: Node = bs.pieces.get("t:7,7", null)
+	(check as Callable).call("slab_stair_no_repair", pb != null and pt1 != null and bs.do_repair(pb) == false and bs.do_repair(pt1) == false)
+
+	bs.close_build()
+	print("FLOOR_RESULT pass=%d fail=%d pieces=%d %s" % [int(cnts["pass"]), int(cnts["fail"]), bs.pieces.size(), ",".join(results)])
+	get_tree().quit(0 if int(cnts["fail"]) == 0 else 1)
+
+
+# —————————————————— v0.81 多楼层家园建造：正式俯视角演示（--floordemo） ——————————————————
+
+func _run_floordemo(delta: float) -> void:
+	_fd_t += delta
+	var t := _fd_t
+	var bs: Node = build_sys
+	# 2×2 四格屋：A(5,6) B(6,6) / C(5,7) D(6,7)，东侧 (7,7) 放楼梯
+	var perim := [Vector3(11, 0, 12), Vector3(13, 0, 12), Vector3(14, 0, 13), Vector3(14, 0, 15), Vector3(13, 0, 16), Vector3(11, 0, 16), Vector3(10, 0, 15), Vector3(10, 0, 13)]
+	var slabs := [Vector3(13, 0, 15), Vector3(13, 0, 13), Vector3(11, 0, 13), Vector3(11, 0, 15)]
+	if _bd_once(0, t >= 0.02):
+		_bd_clear_area(Vector3(12.0, 0.0, 14.0), 26.0)
+		player.global_position = Vector3(17.4, 0.0, 15.0)
+		player.velocity = Vector3.ZERO
+		player.yaw = PI * 0.5
+		player.rotation.y = PI * 0.5
+		player.facing = Vector3(-1.0, 0.0, 0.0)
+		player.demo_move = Vector3.ZERO
+		player.add_item("wood", 600 - int(player.inv.get("wood", 0)))
+		player.add_item("stone", 400 - int(player.inv.get("stone", 0)))
+		player.add_item("parts", 80 - int(player.inv.get("parts", 0)))
+		player.add_item("cloth", 20 - int(player.inv.get("cloth", 0)))
+		player.model.equip_weapon("machete")
+		hud.title_alpha = 0.0
+	if _bd_once(1, t >= 0.7):
+		_on_hud_action("toggle_build")
+		hud.show_toast("v0.81 家园多楼层：层高 2.4m · 楼板 / 楼梯 / 半身墙 / 矮墙（明日之后口径）")
+	# 1F 外围 8 面木墙（2×2 四格一间屋）
+	for i in perim.size():
+		if _bd_once(100 + i, t >= 1.2 + float(i) * 0.34):
+			if i == 0:
+				_on_hud_action("build_piece:wall")
+				bs.set_preview_at(perim[0])
+			else:
+				_on_hud_action("build_confirm")
+			if i + 1 < perim.size():
+				bs.set_preview_at(perim[i + 1])
+	# 木楼梯：旋转 3 次朝西（低端在东，往西走上 2F 进 D 格）
+	if _bd_once(10, t >= 4.1):
+		_on_hud_action("build_piece:stair")
+		bs.set_preview_at(Vector3(15, 0, 15))
+		hud.show_toast("② 木楼梯：占一格 2m×2m 斜上 2.4m，旋转键换 4 个朝向")
+	for i in 3:
+		if _bd_once(110 + i, t >= 4.6 + float(i) * 0.25):
+			_on_hud_action("build_rotate")
+	if _bd_once(11, t >= 5.4):
+		_on_hud_action("build_confirm")
+		player.model.equip_weapon("torch")
+		hud.show_toast("楼梯朝西：点把火把照亮，从东侧低端走上去接 2 层楼板")
+	# 2F 木楼板：铺在头顶 4 格（每格下面 1F 有承重墙托着）
+	if _bd_once(12, t >= 5.95):
+		_on_hud_action("build_piece:slab")
+		bs.set_preview_at(slabs[0])
+		hud.show_toast("③ 木楼板铺在头顶（2F 地面 2.4m）——站 1 层看不见，上楼才显示")
+	for i in range(1, slabs.size()):
+		if _bd_once(200 + i, t >= 6.55 + float(i - 1) * 0.45):
+			_on_hud_action("build_confirm")
+			bs.set_preview_at(slabs[i])
+	if _bd_once(13, t >= 6.55 + float(slabs.size() - 1) * 0.45):
+		_on_hud_action("build_confirm")
+		hud.show_toast("4 格 2F 楼板铺好：每格正下方都要有一面承重墙（木墙就够）")
+	# 走上楼梯到 2F 房间中央
+	if _bd_once(14, t >= 8.35):
+		_on_hud_action("build_piece:floor")
+		bs.set_preview_at(Vector3(17, 0, 15))
+		player.demo_move = Vector3(-1.0, 0.0, 0.0)
+		hud.show_toast("④ 走上木楼梯：高度连续升到 2.4m，2 层构件自动显现（1 层墙不再挡你）")
+	if _bd_once(15, t >= 8.35 and player.global_position.x <= 12.45 and player.global_position.y > 2.0):
+		player.demo_move = Vector3.ZERO
+		hud.show_toast("到 2 层了：脚下是木楼板，视野只显示到本层（俯视不挡）")
+	# 2F 半身墙（北 2 面 + 西 2 面）
+	var hw2 := [Vector3(11, 0, 12), Vector3(13, 0, 12), Vector3(10, 0, 13), Vector3(10, 0, 15)]
+	if _bd_once(20, t >= 10.3):
+		_on_hud_action("build_piece:halfwall")
+		bs.set_preview_at(hw2[0])
+	for i in range(1, hw2.size()):
+		if _bd_once(300 + i, t >= 10.8 + float(i - 1) * 0.42):
+			_on_hud_action("build_confirm")
+			bs.set_preview_at(hw2[i])
+	if _bd_once(21, t >= 10.8 + float(hw2.size() - 1) * 0.42):
+		_on_hud_action("build_confirm")
+		hud.show_toast("⑤ 半身墙（高 1.10m）：2 层护栏，能升石/铁，挡人不挡视线")
+	# 2F 东侧矮墙（2 面）
+	var lw2 := [Vector3(14, 0, 13), Vector3(14, 0, 15)]
+	if _bd_once(22, t >= 12.75):
+		_on_hud_action("build_piece:lowwall")
+		bs.set_preview_at(lw2[0])
+	if _bd_once(23, t >= 13.15):
+		_on_hud_action("build_confirm")
+		bs.set_preview_at(lw2[1])
+	if _bd_once(24, t >= 13.55):
+		_on_hud_action("build_confirm")
+		hud.show_toast("⑥ 矮墙（高 0.55m）：比半身墙还矮一半，窗台 / 阳台边用")
+	# 试盖 3 层：被石墙门槛拒绝（红色幽灵 + 原因）
+	if _bd_once(25, t >= 14.3):
+		_on_hud_action("build_piece:slab")
+		bs.set_preview_at(Vector3(13, 0, 15))
+		hud.show_toast("⑦ 直接盖 3 层被拒：3 层起下面两层承重墙必须全升到石墙（二级）")
+	if _bd_once(26, t >= 16.6):
+		hud.show_toast("v0.81 规则：2 层无门槛 · 3 层要两层石墙 · 4 层起下面全铁墙 · 每层要楼梯连通 · 营地等级解锁层数")

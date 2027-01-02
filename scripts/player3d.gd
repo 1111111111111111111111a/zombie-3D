@@ -157,6 +157,8 @@ var heal_t := 0.0
 var heal_dur := 1.5
 var ui_menu_open := false
 var build_mode := false       # 建造模式：不锁移动/摇杆，只抑制普通攻击、切枪、换弹和踢击
+var height_provider: Callable = Callable()   # v0.81 楼层：BuildSystem.surface_height(pos, cur_y) 提供脚下支撑高度
+const FLOOR_STEP_H := 2.40
 
 # 演示机器人接管
 var demo_control := false
@@ -207,6 +209,24 @@ func _ready() -> void:
 	model.hide_backpack = true   # v0.72 素体默认不背背包（白短裤 + 裸上身，后续由装备系统挂）
 	model.build("player")
 	add_to_group("player")
+
+
+# v0.81 楼层：脚下支撑高度（1F 地面=0 / 楼板 / 楼梯坡面）+ 按所在层切换可碰撞的墙层
+func _apply_floor_y(delta: float) -> void:
+	if not height_provider.is_valid():
+		global_position.y = 0.0
+		return
+	var cur := global_position.y
+	var target := float(height_provider.call(global_position, cur))
+	if target > cur:
+		global_position.y = minf(target, cur + delta * 9.0)
+	elif target < cur:
+		global_position.y = maxf(target, cur - delta * 7.5)
+	# 按腰高（脚底 +0.72m）判所在层碰撞：踩楼梯过半时提前切到上一层，避免被楼下的墙顶住
+	var lv := clampi(int(floor((global_position.y + 0.72) / FLOOR_STEP_H)), 0, 5)
+	var m := (1 << lv) | (1 << (lv + 1))
+	if collision_mask != m:
+		set_deferred("collision_mask", m)
 
 
 func _physics_process(delta: float) -> void:
@@ -441,7 +461,7 @@ func _physics_process(delta: float) -> void:
 	move_and_slide()
 	global_position.x = clampf(global_position.x, bound_min.x, bound_max.x)
 	global_position.z = clampf(global_position.z, bound_min.y, bound_max.y)
-	global_position.y = 0.0
+	_apply_floor_y(delta)
 
 	_hit_flash = maxf(0.0, _hit_flash - delta)
 	if _key_just(KEY_H):
@@ -943,7 +963,7 @@ func _kick_physics(delta: float) -> void:
 	move_and_slide()
 	global_position.x = clampf(global_position.x, bound_min.x, bound_max.x)
 	global_position.z = clampf(global_position.z, bound_min.y, bound_max.y)
-	global_position.y = 0.0
+	_apply_floor_y(delta)
 	model.move_speed = 0.0
 	model.move_input = false
 	model.chop_loop = false

@@ -56,6 +56,8 @@ var build_mode := "build"
 var build_piece := "wall"
 var build_target_sub := ""
 var build_cost_hint := ""
+var build_unlocked_floors := 2
+var build_cur_level := 1
 var door_prompt := ""
 # —— v0.78 工作台制作面板（照 2D 版《废土孤影》station_ui / 《明日之后》：左配方列表 + 右材料制作 + 底制作队列）——
 const StationData := preload("res://scripts/stations3d.gd")
@@ -73,9 +75,9 @@ var ground_tap := Vector2.ZERO
 var mouse_canvas_pos := Vector2(-100, -100)
 var mouse_has_pos := false
 var build_costs: Dictionary = {}
-const BUILD_PIECE_KEYS := ["floor", "wall", "door", "window", "spike"]
+const BUILD_PIECE_KEYS := ["floor", "wall", "halfwall", "lowwall", "door", "window", "stair", "slab", "spike"]
 const BUILD_MODE_KEYS := ["build", "upgrade", "repair", "demolish"]
-const BUILD_PIECE_NAMES := {"floor": "木地板", "wall": "木墙", "door": "木门墙", "window": "窗墙", "spike": "地刺"}
+const BUILD_PIECE_NAMES := {"floor": "木地板", "wall": "木墙", "halfwall": "半身墙", "lowwall": "矮墙", "door": "木门墙", "window": "窗墙", "stair": "木楼梯", "slab": "木楼板", "spike": "地刺"}
 const BUILD_MODE_NAMES := {"build": "建造", "upgrade": "升级", "repair": "修理", "demolish": "拆除"}
 
 var canvas: Control
@@ -218,16 +220,19 @@ func _door_btn_c() -> Vector2:
 	return Vector2(_w - 434.0, _h - 334.0)
 
 func _rotate_c() -> Vector2:
-	return Vector2(292.0, _h - 194.0)
+	return Vector2(292.0, _h - 250.0)
 
 func _build_tab_rect(i: int) -> Rect2:
-	return Rect2(378.0 + float(i) * 118.0, _h - 190.0, 110.0, 38.0)
+	return Rect2(378.0 + float(i) * 118.0, _h - 268.0, 110.0, 38.0)
 
 func _build_card_rect(i: int) -> Rect2:
-	return Rect2(334.0 + float(i) * 112.0, _h - 142.0, 104.0, 128.0)
+	# v0.81：9 个建造件 → 5 + 4 两行
+	var col := i % 5
+	var row := int(i / 5)
+	return Rect2(334.0 + float(col) * 112.0, _h - 224.0 + float(row) * 106.0, 104.0, 100.0)
 
 func _build_close_rect() -> Rect2:
-	return Rect2(328.0, _h - 190.0, 42.0, 38.0)
+	return Rect2(328.0, _h - 268.0, 42.0, 38.0)
 
 func _touch_down(idx: int, pos: Vector2) -> bool:
 	if station_open:
@@ -236,17 +241,19 @@ func _touch_down(idx: int, pos: Vector2) -> bool:
 		return _attr_click(pos)
 	if bag_open:
 		return _bag_click(pos)
-	if pos.distance_to(_build_btn_c()) <= 40.0:
-		trigger_ui("toggle_build")
-		return true
+	# 开关门 / 工作台圆钮在面板上方（不重叠），先判定
 	if door_prompt != "" and pos.distance_to(_door_btn_c()) <= 40.0:
 		trigger_ui("door_toggle")
 		return true
 	if station_prompt != "" and pos.distance_to(_station_btn_c()) <= 40.0:
 		trigger_ui("st_open_near")
 		return true
+	# v0.81 建造面板变高后盖住了右侧建造钮区域：开着面板时先让面板自己吃点击（关面板用面板上的「退出」）
 	if build_open:
 		return _build_click(idx, pos)
+	if pos.distance_to(_build_btn_c()) <= 40.0:
+		trigger_ui("toggle_build")
+		return true
 	if pos.distance_to(_bandage_c()) <= 42.0:
 		flash_button("bandage", 0.22)
 		trigger_ui("bandage")
@@ -298,7 +305,7 @@ func _build_click(idx: int, pos: Vector2) -> bool:
 			trigger_ui("build_mode:" + String(BUILD_MODE_KEYS[mi]))
 			return true
 	if build_mode == "build":
-		for pi in 5:
+		for pi in BUILD_PIECE_KEYS.size():
 			if _build_card_rect(pi).has_point(pos):
 				trigger_ui("build_piece:" + String(BUILD_PIECE_KEYS[pi]))
 				return true
@@ -1479,7 +1486,7 @@ func _b_cost(k: String) -> Dictionary:
 	if build_costs.has(k):
 		var s: Dictionary = build_costs[k]
 		return s.get("cost", {})
-	return {"floor": {"wood": 6}, "wall": {"wood": 8}, "door": {"wood": 8, "parts": 1}, "window": {"wood": 7, "cloth": 1}, "spike": {"wood": 6, "stone": 2}}.get(k, {})
+	return {"floor": {"wood": 6}, "wall": {"wood": 8}, "halfwall": {"wood": 5}, "lowwall": {"wood": 3}, "door": {"wood": 8, "parts": 1}, "window": {"wood": 7, "cloth": 1}, "stair": {"wood": 10}, "slab": {"wood": 8}, "spike": {"wood": 6, "stone": 2}}.get(k, {})
 
 
 func _b_cost_str(cost: Dictionary) -> String:
@@ -1557,22 +1564,26 @@ func _draw_build_bar(c: Control) -> void:
 	bg.border_color = Color(0.90, 0.82, 0.60, 0.28)
 	bg.set_border_width_all(1)
 	bg.set_corner_radius_all(10)
-	c.draw_style_box(bg, Rect2(318.0, _h - 198.0, 574.0, 190.0))
+	c.draw_style_box(bg, Rect2(318.0, _h - 276.0, 574.0, 268.0))
 
 	# 面板上方：目标/当前构件状态提示条
-	var ip := Rect2(328.0, _h - 228.0, 558.0, 24.0)
+	var ip := Rect2(328.0, _h - 306.0, 558.0, 26.0)
 	c.draw_rect(ip, Color(0.04, 0.06, 0.06, 0.76))
 	c.draw_rect(Rect2(ip.position, Vector2(4.0, ip.size.y)), Color(0.45, 0.92, 1.0) if build_mode != "build" else Color(0.55, 1.0, 0.60))
 	var info_line := ""
 	if build_mode == "build":
 		var desc: String = String({
-			"floor": "木地板：铺地基（HP 不挡怪，可与地刺叠放）",
-			"wall": "木墙：HP 300，围家挡丧尸，可升级石墙→铁墙",
-			"door": "木门墙：HP 260，门洞 1.4m，F / 门按钮开关门",
-			"window": "窗墙：HP 280，带十字窗格实心挡怪",
-			"spike": "地刺陷阱：踩中减速 45% + 每 1.2s 受 18 伤",
+			"floor": "木地板：铺地基，不挡怪",
+			"wall": "木墙：HP300，可升石墙→铁墙",
+			"halfwall": "半身墙 1.10m：挡人不挡视线，可升石/铁",
+			"lowwall": "矮墙 0.55m：比半身墙矮一半，窗台/阳台边",
+			"door": "木门墙：HP260，门洞 1.4m，F 开关门",
+			"window": "窗墙：HP280，带十字窗格挡怪",
+			"stair": "木楼梯：占一格斜上 2.4m，旋转换朝向",
+			"slab": "木楼板：铺在头顶做上层地面；3层起要石墙",
+			"spike": "地刺：减速 45% + 每 1.2s 18 伤",
 		}.get(build_piece, "木墙"))
-		info_line = desc if build_target_sub == "" else build_target_sub
+		info_line = ("[%dF·可建到%d层] " % [int(build_cur_level), int(build_unlocked_floors)]) + desc if build_target_sub == "" else build_target_sub
 	else:
 		info_line = build_target_sub
 	_draw_outlined(c, Vector2(ip.position.x + 12.0, ip.position.y + 17.0), info_line, 14, Color(0.92, 0.98, 0.90), HORIZONTAL_ALIGNMENT_LEFT, ip.size.x - 16.0, 3)
@@ -1610,29 +1621,29 @@ func _draw_build_bar(c: Control) -> void:
 		_draw_outlined(c, Vector2(rc.x - 30.0, rc.y - 31.0), "旋转", 12, Color(0.86, 0.96, 1.0), HORIZONTAL_ALIGNMENT_CENTER, 60.0, 3)
 		if _flash.has("build_rotate"):
 			c.draw_arc(rc, 30.0, 0.0, TAU, 32, Color(0.65, 0.95, 1.0, 0.9), 3.0, true)
-		for pi in 5:
+		for pi in BUILD_PIECE_KEYS.size():
 			var pk: String = BUILD_PIECE_KEYS[pi]
 			var r2 := _build_card_rect(pi)
 			var act2 := build_piece == pk
 			c.draw_style_box(_sb_slot_act if act2 else _sb_slot_idle, r2)
-			_draw_outlined(c, Vector2(r2.position.x, r2.position.y + 23.0), String(BUILD_PIECE_NAMES[pk]), 15, Color(1.0, 0.92, 0.64) if act2 else Color(0.92, 0.89, 0.82), HORIZONTAL_ALIGNMENT_CENTER, r2.size.x, 3)
-			_draw_build_piece_icon(c, pk, Vector2(r2.position.x + r2.size.x * 0.5, r2.position.y + 61.0))
+			_draw_outlined(c, Vector2(r2.position.x, r2.position.y + 21.0), String(BUILD_PIECE_NAMES[pk]), 15, Color(1.0, 0.92, 0.64) if act2 else Color(0.92, 0.89, 0.82), HORIZONTAL_ALIGNMENT_CENTER, r2.size.x, 3)
+			_draw_build_piece_icon(c, pk, Vector2(r2.position.x + r2.size.x * 0.5, r2.position.y + 52.0))
 			var cost := _b_cost(pk)
 			var aff := _b_afford(cost)
-			_draw_outlined(c, Vector2(r2.position.x, r2.position.y + 108.0), _b_cost_str(cost), 12, Color(0.62, 0.96, 0.68) if aff else Color(1.0, 0.54, 0.42), HORIZONTAL_ALIGNMENT_CENTER, r2.size.x, 3)
+			_draw_outlined(c, Vector2(r2.position.x, r2.position.y + 93.0), _b_cost_str(cost), 12, Color(0.62, 0.96, 0.68) if aff else Color(1.0, 0.54, 0.42), HORIZONTAL_ALIGNMENT_CENTER, r2.size.x, 3)
 			c.draw_string(font, r2.position + Vector2(6.0, 14.0), str(pi + 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(1.0, 1.0, 1.0, 0.38))
 			if _flash.has("build_piece:" + pk):
 				c.draw_rect(r2.grow(2.0), Color(1.0, 0.88, 0.4, 0.55), false, 3.0)
 	else:
-		var cr := Rect2(378.0, _h - 142.0, 464.0, 128.0)
+		var cr := Rect2(378.0, _h - 224.0, 464.0, 208.0)
 		c.draw_style_box(_sb_card, cr)
 		var lines: Array = []
 		if build_mode == "upgrade":
 			lines = [
 				"升级模式（点已有建筑或移动光标选中，再点右下「升级」）",
-				"木墙→石墙：石×10 木×2（HP 300→800）",
-				"石墙→铁墙：石×8 件×4（HP 800→1800）",
-				"木门→加固铁门：木×4 件×3（HP 260→700）",
+				"木墙/半身墙/矮墙→石：石×10 木×2（半身150→420 矮80→230）",
+				"石→铁：石×8 件×4（墙800→1800 半身420→900 矮230→520）",
+				"木门→加固铁门：木×4 件×3（HP 260→700）；楼板/楼梯无需修理",
 			]
 		elif build_mode == "repair":
 			lines = [
@@ -1674,6 +1685,41 @@ func _draw_build_piece_icon(c: Control, kind: String, p: Vector2) -> void:
 			c.draw_rect(Rect2(p.x - 13.0, p.y - 15.0, 26.0, 35.0), wood)
 			c.draw_rect(Rect2(p.x - 11.0, p.y - 11.0, 22.0, 11.0), wood.darkened(0.12))
 			c.draw_circle(p + Vector2(7.0, 4.0), 2.5, Color(0.16, 0.16, 0.16))
+		"halfwall":
+			# 半身墙：只有下半截（1.10m），压顶木条 + 短柱
+			c.draw_rect(Rect2(p.x - 22.0, p.y - 2.0, 44.0, 18.0), wood)
+			for i in 2:
+				c.draw_line(p + Vector2(-22.0, 3.0 + float(i) * 7.0), p + Vector2(22.0, 3.0 + float(i) * 7.0), wood_dk, 2.0)
+			c.draw_rect(Rect2(p.x - 23.0, p.y - 5.0, 46.0, 4.0), wood_dk)
+			c.draw_rect(Rect2(p.x - 23.0, p.y - 4.0, 5.0, 20.0), wood_dk)
+			c.draw_rect(Rect2(p.x + 18.0, p.y - 4.0, 5.0, 20.0), wood_dk)
+			c.draw_line(p + Vector2(-22.0, -16.0), p + Vector2(-22.0, -6.0), Color(0.62, 0.96, 0.68, 0.55), 1.5)
+			c.draw_line(p + Vector2(22.0, -16.0), p + Vector2(22.0, -6.0), Color(0.62, 0.96, 0.68, 0.55), 1.5)
+		"lowwall":
+			# 矮墙：再矮一半（0.55m）
+			c.draw_rect(Rect2(p.x - 22.0, p.y + 4.0, 44.0, 10.0), wood)
+			c.draw_line(p + Vector2(-22.0, 9.0), p + Vector2(22.0, 9.0), wood_dk, 1.5)
+			c.draw_rect(Rect2(p.x - 23.0, p.y + 1.0, 46.0, 4.0), wood_dk)
+			c.draw_rect(Rect2(p.x - 23.0, p.y + 2.0, 4.0, 12.0), wood_dk)
+			c.draw_rect(Rect2(p.x + 19.0, p.y + 2.0, 4.0, 12.0), wood_dk)
+			c.draw_line(p + Vector2(-22.0, -14.0), p + Vector2(-22.0, 1.0), Color(0.62, 0.96, 0.68, 0.45), 1.5)
+			c.draw_line(p + Vector2(22.0, -14.0), p + Vector2(22.0, 1.0), Color(0.62, 0.96, 0.68, 0.45), 1.5)
+		"stair":
+			# 楼梯：4 级台阶斜上
+			for i in 4:
+				var sx := p.x - 24.0 + float(i) * 12.0
+				var sy := p.y + 18.0 - float(i) * 9.0
+				c.draw_rect(Rect2(sx, sy - 5.0, 12.0, 5.0), wood if i % 2 == 0 else Color(0.56, 0.40, 0.23))
+				c.draw_rect(Rect2(sx, sy, 3.0, 8.0), wood_dk)
+			c.draw_colored_polygon(PackedVector2Array([p + Vector2(-26.0, 20.0), p + Vector2(22.0, -18.0), p + Vector2(26.0, -18.0), p + Vector2(-22.0, 20.0)]), Color(0.38, 0.26, 0.14, 0.55))
+		"slab":
+			# 楼板：水平木板 + 下面两根横梁
+			for i in 3:
+				c.draw_rect(Rect2(p.x - 23.0, p.y - 10.0 + float(i) * 7.0, 46.0, 6.0), wood if i % 2 == 0 else Color(0.54, 0.39, 0.23))
+			c.draw_rect(Rect2(p.x - 23.0, p.y + 11.0, 46.0, 3.0), wood_dk)
+			c.draw_rect(Rect2(p.x - 17.0, p.y + 14.0, 6.0, 5.0), wood_dk)
+			c.draw_rect(Rect2(p.x + 11.0, p.y + 14.0, 6.0, 5.0), wood_dk)
+			c.draw_line(p + Vector2(-23.0, -11.0), p + Vector2(23.0, -11.0), Color(0.86, 0.94, 1.0, 0.5), 1.5)
 		"window":
 			c.draw_rect(Rect2(p.x - 21.0, p.y - 17.0, 42.0, 34.0), wood)
 			c.draw_rect(Rect2(p.x - 15.0, p.y - 11.0, 30.0, 22.0), Color(0.14, 0.20, 0.22))

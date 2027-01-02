@@ -14,15 +14,25 @@ const SPIKE_RANGE := 0.88
 const SPIKE_DMG := 18.0
 const SPIKE_PERIOD := 1.2
 
+# 楼层（v0.81）：层高 FLOOR_H=2.4m；楼板/楼梯/墙都带 level（0=1F）；key 0 层不带后缀，高层加 "@L"
+const FLOOR_H := 2.40
+const MAX_FLOORS := 5
+const SLAB_STEP := 0.55
+const STAIR_LIFT := 0.9
+const WALL_CLASS := ["wall", "halfwall", "lowwall"]
+const CELL_KINDS := ["floor", "spike", "slab", "stair"]
+
 const MODE_NAMES := {"build": "建造", "upgrade": "升级", "repair": "修理", "demolish": "拆除"}
-const PIECE_ORDER := ["floor", "wall", "door", "window", "spike"]
-const PIECE_NAMES := {"floor": "木地板", "wall": "木墙", "door": "木门墙", "window": "窗墙", "spike": "地刺"}
+const PIECE_ORDER := ["floor", "wall", "halfwall", "lowwall", "door", "window", "stair", "slab", "spike"]
+const PIECE_NAMES := {"floor": "木地板", "wall": "木墙", "halfwall": "半身墙", "lowwall": "矮墙", "door": "木门墙", "window": "窗墙", "stair": "木楼梯", "slab": "木楼板", "spike": "地刺"}
 
 var player: Node3D = null
 var cam: Camera3D = null
 var hud: Node = null
 var main_ref: Node = null
 var demo_control_build := false       # 演示/无头测试时接管幽灵光标，不跟随鼠标
+var unlocked_floors := 2              # 营地等级解锁的可建层数（软上限 5，留给营地经营系统调）
+var view_level := -1                  # 当前渲染可见到的楼层（按玩家所在层，楼上构件隐藏防俯视遮挡）
 
 var active := false
 var mode := "build"
@@ -41,6 +51,7 @@ var _ghost_state := -1
 var _spike_cd: Dictionary = {}
 var _grid_overlay: MeshInstance3D = null
 var _grid_center := Vector2i(99999, 99999)
+var _grid_level := -1
 var _outline_root: Node3D = null
 var _outline_bars: Array = []
 var _outline_col := Color(0.4, 1.0, 0.5)
@@ -76,6 +87,18 @@ static func cell_center(c: Vector2i) -> Vector3:
 
 static func edge_key(etype: String, ex: int, ez: int) -> String:
 	return "e:%s:%d,%d" % [etype, ex, ez]
+
+
+static func _kv(base: String, lv: int) -> String:
+	return base if lv <= 0 else "%s@%d" % [base, lv]
+
+
+static func _tier_label(t: int) -> String:
+	if t <= 1:
+		return "木墙（一级）"
+	if t == 2:
+		return "石墙（二级）"
+	return "铁墙（三级）"
 
 
 static func edge_segment(etype: String, ex: int, ez: int) -> Array:
@@ -154,13 +177,123 @@ func _res_near_segment(a: Vector3, b: Vector3, rad: float) -> bool:
 	return false
 
 
-func _actors_on_segment(a: Vector3, b: Vector3, rad: float) -> bool:
-	if player != null and seg_dist_2d(player.global_position, a, b) < rad:
+func _actors_on_segment(a: Vector3, b: Vector3, rad: float, lv: int = 0) -> bool:
+	var ly := float(lv) * FLOOR_H
+	if player != null and absf(player.global_position.y - ly) < 1.25 and seg_dist_2d(player.global_position, a, b) < rad:
 		return true
-	for z in get_tree().get_nodes_in_group("zombies"):
-		if z != null and is_instance_valid(z) and not z.dead and seg_dist_2d(z.global_position, a, b) < rad:
+	if lv == 0:
+		for z in get_tree().get_nodes_in_group("zombies"):
+			if z != null and is_instance_valid(z) and not z.dead and seg_dist_2d(z.global_position, a, b) < rad:
+				return true
+	return false
+
+
+# —————————————————— 楼层工具（v0.81） ——————————————————
+
+func set_unlocked_floors(n: int) -> void:
+	unlocked_floors = clampi(n, 1, MAX_FLOORS)
+
+
+func player_level() -> int:
+	if player == null:
+		return 0
+	return clampi(int(floor((player.global_position.y + 0.34) / FLOOR_H)), 0, MAX_FLOORS - 1)
+
+
+# 建造光标所在平面高度：楼板建在头顶（当前层 +1），其余在当前层
+func cursor_plane_y() -> float:
+	if cur_piece == "slab" and mode == "build" and active:
+		return float(player_level() + 1) * FLOOR_H
+	return float(player_level()) * FLOOR_H
+
+
+func set_view_level(lv: int) -> void:
+	if lv == view_level:
+		return
+	view_level = lv
+	for k in pieces.keys():
+		var p: Node = pieces[k]
+		if p != null and is_instance_valid(p):
+			p.visible = int(p.level) <= lv
+
+
+# 玩家脚下支撑高度：1F 地面 0；楼板（只算不高于 cur_y+可踏台阶的最高那层）；楼梯斜坡面
+func surface_height(pos: Vector3, cur_y: float) -> float:
+	if pieces.is_empty():
+		return 0.0
+	var c := cell_of(pos)
+	var best := 0.0
+	for lv in range(1, MAX_FLOORS):
+		if pieces.has(_kv("b:%d,%d" % [c.x, c.y], lv)):
+			var h := float(lv) * FLOOR_H
+			if h <= cur_y + SLAB_STEP and h > best:
+				best = h
+	for lv in range(0, MAX_FLOORS - 1):
+		var k := _kv("t:%d,%d" % [c.x, c.y], lv)
+		if not pieces.has(k):
+			continue
+		var st: Node = pieces[k]
+		if st == null or not is_instance_valid(st):
+			continue
+		var rel := Vector3(pos.x - st.global_position.x, 0.0, pos.z - st.global_position.z)
+		rel = rel.rotated(Vector3.UP, -st.rotation.y)
+		var t := clampf((rel.z + 1.0) * 0.5, 0.0, 1.0)
+		var hh := float(lv) * FLOOR_H + t * FLOOR_H
+		if hh <= cur_y + STAIR_LIFT and hh > best:
+			best = hh
+	return best
+
+
+func _has_stair(lv: int) -> bool:
+	for k in pieces.keys():
+		var p: Node = pieces[k]
+		if p != null and is_instance_valid(p) and not p.destroyed and p.piece_kind == "stair" and int(p.level) == lv:
 			return true
 	return false
+
+
+func _count_walls(c: Vector2i, lv: int) -> int:
+	var cnt := 0
+	for ei in 4:
+		var ed := _cell_edge(c, ei)
+		var ek := _kv(edge_key(String(ed[0]), int(ed[1]), int(ed[2])), lv)
+		if not pieces.has(ek):
+			continue
+		var pc: Node = pieces[ek]
+		if pc != null and is_instance_valid(pc) and not pc.destroyed and pc.piece_kind in WALL_CLASS:
+			cnt += 1
+	return cnt
+
+
+# 盖 slv+1 层（slv = 楼板 level）的结构检查（明日之后口径：3 层起下面各层承重墙必须全升到石/铁）
+# 1F 无要求；2F 只要正下方(1F)该格有一面承重墙托着（木即可）；3F 下面 1、2F 全 ≥Lv2；4F 起下面各层全 ≥Lv3
+func _structure_check(c: Vector2i, slv: int) -> Dictionary:
+	var fno := slv + 1
+	if slv <= 0:
+		return {"ok": true, "reason": ""}
+	if slv == 1:
+		if _count_walls(c, 0) < 1:
+			return {"ok": false, "reason": "2 层楼板下面要有一面承重墙托着（先在这格四周砌墙）"}
+		return {"ok": true, "reason": ""}
+	var need := mini(fno - 1, 3)
+	for lv in range(0, slv):
+		var cnt := 0
+		var low_tier := 99
+		for ei in 4:
+			var ed := _cell_edge(c, ei)
+			var ek := _kv(edge_key(String(ed[0]), int(ed[1]), int(ed[2])), lv)
+			if not pieces.has(ek):
+				continue
+			var pc: Node = pieces[ek]
+			if pc == null or not is_instance_valid(pc) or pc.destroyed or not (pc.piece_kind in WALL_CLASS):
+				continue
+			cnt += 1
+			low_tier = mini(low_tier, int(pc.tier))
+		if cnt == 0:
+			return {"ok": false, "reason": "%d 层楼板下面每层都要有承重墙托着（%dF 这格缺墙）" % [fno, lv + 1]}
+		if low_tier < need:
+			return {"ok": false, "reason": "%d 层需要下面 %d 层承重墙全部升到%s" % [fno, slv, _tier_label(need)]}
+	return {"ok": true, "reason": ""}
 
 
 # —————————————————— 预览解算与合法性检查 ——————————————————
@@ -173,13 +306,17 @@ func resolve_preview(world_pt: Vector3) -> Dictionary:
 		var sub := _mode_target_sub(p)
 		return {"ok": true, "state": 0, "reason": "", "pos": p.global_position, "target": p, "sub": sub}
 	var player_p: Vector3 = player.global_position if player != null else Vector3.ZERO
+	var plv := player_level()
 	if cur_piece == "floor" or cur_piece == "spike":
 		var c := cell_of(world_pt)
 		var center := cell_center(c)
 		var key := ("f:%d,%d" if cur_piece == "floor" else "s:%d,%d") % [c.x, c.y]
 		var ok := true
 		var reason := ""
-		if pieces.has(key):
+		if cur_piece == "spike" and plv > 0:
+			ok = false
+			reason = "地刺只能铺在一楼地面"
+		elif pieces.has(key):
 			ok = false
 			reason = "这格已经铺了木地板" if cur_piece == "floor" else "这格已经有地刺了"
 		elif Vector2(center.x - player_p.x, center.z - player_p.z).length() > BUILD_REACH:
@@ -188,13 +325,70 @@ func resolve_preview(world_pt: Vector3) -> Dictionary:
 		elif cur_piece == "spike" and Vector2(center.x - player_p.x, center.z - player_p.z).length() < 0.85:
 			ok = false
 			reason = "别放在自己脚下"
-		elif _res_near(center, 0.85):
+		elif plv == 0 and _res_near(center, 0.85):
 			ok = false
 			reason = "先砍掉/挖掉这里的树或矿再建"
 		var cost: Dictionary = BP.STATS[cur_piece]["cost"]
 		var st := (0 if _can_afford(cost) else 2) if ok else 1
 		return {"ok": ok, "state": st, "reason": reason, "pos": center, "key": key, "yaw": 0.0, "cost": cost, "afford": _can_afford(cost)}
-	# 墙/门/窗：吸附最近格边
+	if cur_piece == "slab":
+		# 楼板：铺在当前所在层头顶（slv = 当前层+1），楼上是第 slv+1 层
+		var slv := plv + 1
+		var c3 := cell_of(world_pt)
+		var cc3 := cell_center(c3)
+		var center3 := Vector3(cc3.x, float(slv) * FLOOR_H, cc3.z)
+		var key3 := _kv("b:%d,%d" % [c3.x, c3.y], slv)
+		var ok3 := true
+		var r3 := ""
+		var cost3: Dictionary = BP.STATS[cur_piece]["cost"]
+		if slv >= MAX_FLOORS:
+			ok3 = false
+			r3 = "已到最高 %d 层（软上限）" % MAX_FLOORS
+		elif pieces.has(key3):
+			ok3 = false
+			r3 = "这格上面已经有楼板了"
+		elif slv + 1 > unlocked_floors:
+			ok3 = false
+			r3 = "第 %d 层还没解锁（当前最多可建 %d 层）" % [slv + 1, unlocked_floors]
+		elif Vector2(center3.x - player_p.x, center3.z - player_p.z).length() > BUILD_REACH:
+			ok3 = false
+			r3 = "离太远（走近到 7.5m 内再建）"
+		elif not _has_stair(slv - 1):
+			ok3 = false
+			r3 = "先造一段从 %d 层上 %d 层的木楼梯（放在 %d 层地面）" % [slv, slv + 1, slv]
+		else:
+			var sc := _structure_check(c3, slv)
+			ok3 = bool(sc["ok"])
+			r3 = String(sc["reason"])
+		var st3 := (0 if _can_afford(cost3) else 2) if ok3 else 1
+		return {"ok": ok3, "state": st3, "reason": r3, "pos": center3, "key": key3, "yaw": float(edge_dir) * PI * 0.5, "cost": cost3, "afford": _can_afford(cost3), "square": true}
+	if cur_piece == "stair":
+		# 楼梯：放在当前层（plv），从 plv 斜上到 plv+1；需要目标层已解锁
+		var c4 := cell_of(world_pt)
+		var cc4 := cell_center(c4)
+		var pz := Vector3(cc4.x, float(plv) * FLOOR_H, cc4.z)
+		var key4 := _kv("t:%d,%d" % [c4.x, c4.y], plv)
+		var ok4 := true
+		var r4 := ""
+		var cost4: Dictionary = BP.STATS[cur_piece]["cost"]
+		if plv >= MAX_FLOORS - 1:
+			ok4 = false
+			r4 = "已到最高 %d 层（软上限）" % MAX_FLOORS
+		elif pieces.has(key4):
+			ok4 = false
+			r4 = "这格已经有楼梯了"
+		elif plv + 2 > unlocked_floors:
+			ok4 = false
+			r4 = "第 %d 层还没解锁（当前最多可建 %d 层）" % [plv + 2, unlocked_floors]
+		elif Vector2(pz.x - player_p.x, pz.z - player_p.z).length() > BUILD_REACH:
+			ok4 = false
+			r4 = "离太远（走近到 7.5m 内再建）"
+		elif plv == 0 and _res_near(pz, 0.85):
+			ok4 = false
+			r4 = "先砍掉/挖掉这里的树或矿再建"
+		var st4 := (0 if _can_afford(cost4) else 2) if ok4 else 1
+		return {"ok": ok4, "state": st4, "reason": r4, "pos": pz, "key": key4, "yaw": float(edge_dir) * PI * 0.5, "cost": cost4, "afford": _can_afford(cost4), "square": true}
+	# 墙/半身墙/矮墙/门/窗：吸附当前层最近格边
 	var c2 := cell_of(world_pt)
 	var lx := world_pt.x - float(c2.x) * GRID
 	var lz := world_pt.z - float(c2.y) * GRID
@@ -218,7 +412,7 @@ func resolve_preview(world_pt: Vector3) -> Dictionary:
 	var b: Vector3 = seg[1]
 	var mid: Vector3 = seg[2]
 	var yaw := atan2(-(b.z - a.z), b.x - a.x)
-	var key2 := edge_key(etype, ex, ez)
+	var key2 := _kv(edge_key(etype, ex, ez), plv)
 	var ok2 := true
 	var reason2 := ""
 	if pieces.has(key2):
@@ -227,26 +421,30 @@ func resolve_preview(world_pt: Vector3) -> Dictionary:
 	elif seg_dist_2d(player_p, a, b) > BUILD_REACH:
 		ok2 = false
 		reason2 = "离太远（走近到 7.5m 内再建）"
-	elif _actors_on_segment(a, b, 0.52):
+	elif _actors_on_segment(a, b, 0.52, plv):
 		ok2 = false
 		reason2 = "有角色挡在墙位上，走开一点再放"
-	elif _res_near_segment(a, b, 0.32):
+	elif plv == 0 and _res_near_segment(a, b, 0.32):
 		ok2 = false
 		reason2 = "先砍掉/挖掉墙位上的树或矿"
 	var cost2: Dictionary = BP.STATS[cur_piece]["cost"]
 	var st2 := (0 if _can_afford(cost2) else 2) if ok2 else 1
-	return {"ok": ok2, "state": st2, "reason": reason2, "pos": mid, "a": a, "b": b, "key": key2, "yaw": yaw, "cost": cost2, "afford": _can_afford(cost2)}
+	var pos2 := Vector3(mid.x, float(plv) * FLOOR_H, mid.z)
+	return {"ok": ok2, "state": st2, "reason": reason2, "pos": pos2, "a": a, "b": b, "key": key2, "yaw": yaw, "cost": cost2, "afford": _can_afford(cost2)}
 
 
-func find_piece_near(world_pt: Vector3, rad: float) -> Node:
+func find_piece_near(world_pt: Vector3, rad: float, lv: int = -1) -> Node:
+	var tl := player_level() if lv < 0 else lv
 	var best: Node = null
 	var best_d := rad
 	for k in pieces.keys():
 		var p: Node = pieces[k]
 		if p == null or not is_instance_valid(p) or p.destroyed:
 			continue
+		if int(p.level) != tl:
+			continue
 		var d := 0.0
-		if p.piece_kind == "floor" or p.piece_kind == "spike":
+		if p.piece_kind in CELL_KINDS:
 			d = Vector2(p.global_position.x - world_pt.x, p.global_position.z - world_pt.z).length()
 		else:
 			d = seg_dist_2d(world_pt, p.seg_a, p.seg_b)
@@ -270,6 +468,14 @@ func _mode_target_sub(p: Node) -> String:
 		if mode == "repair":
 			return "木地板 · 地基无需修理"
 		return "木地板（地基） · 拆除返还 %s" % p.cost_text(p.demolish_return(p.piece_kind, p.tier))
+	if p.piece_kind == "slab":
+		if mode == "repair":
+			return "木楼板（%dF 地面） · 无需修理" % (int(p.level) + 1)
+		return "木楼板（%dF 地面） · 拆除返还 %s" % [int(p.level) + 1, p.cost_text(p.demolish_return(p.piece_kind, p.tier))]
+	if p.piece_kind == "stair":
+		if mode == "repair":
+			return "木楼梯（%dF→%dF） · 无需修理" % [int(p.level) + 1, int(p.level) + 2]
+		return "木楼梯（%dF→%dF） · 拆除返还 %s" % [int(p.level) + 1, int(p.level) + 2, p.cost_text(p.demolish_return(p.piece_kind, p.tier))]
 	if mode == "repair":
 		return "%s · %s %d/%d" % [p.tier_name(p.piece_kind, p.tier), hp_label, int(ceil(p.hp)), int(p.max_hp)]
 	return "%s · %s %d/%d · 拆除返还 %s" % [p.tier_name(p.piece_kind, p.tier), hp_label, int(ceil(p.hp)), int(p.max_hp), p.cost_text(p.demolish_return(p.piece_kind, p.tier))]
@@ -385,14 +591,21 @@ func do_build(kind: String, world_pt: Vector3, ignore_cost: bool = false) -> boo
 				hud.show_toast("材料不足，还缺：" + BP.cost_lack_text(cost, player.inv))
 			return false
 		_pay(cost)
+	var lv := player_level()
+	if kind == "slab":
+		lv = player_level() + 1
+	elif kind == "floor" or kind == "spike":
+		lv = 0
 	var p: Node = BP.new()
-	p.name = "BP_%s" % String(info["key"]).replace(":", "_").replace(",", "_")
+	p.name = "BP_%s" % String(info["key"]).replace(":", "_").replace(",", "_").replace("@", "_L")
+	p.level = lv
 	add_child(p)
+	p.global_position = info["pos"]
 	if kind == "floor" or kind == "spike":
-		p.global_position = info["pos"]
 		p.rotation.y = 0.0
+	elif kind == "slab" or kind == "stair":
+		p.rotation.y = float(info["yaw"])
 	else:
-		p.global_position = info["pos"]
 		p.rotation.y = float(info["yaw"])
 	p.setup(kind, 1, info.get("a", Vector3.ZERO), info.get("b", Vector3.ZERO), String(info["key"]), false)
 	p.piece_key = String(info["key"])
@@ -400,9 +613,11 @@ func do_build(kind: String, world_pt: Vector3, ignore_cost: bool = false) -> boo
 	p.piece_damaged.connect(_on_piece_damaged)
 	p.add_to_group("build_pieces")
 	pieces[String(info["key"])] = p
+	if view_level >= 0:
+		p.visible = lv <= view_level
 	_stats["built"] = int(_stats["built"]) + 1
 	var nm: String = BP.STATS[kind]["name"]
-	FX3D.spawn_number(self, info["pos"] + Vector3(0.0, 2.3 if kind != "floor" else 0.6, 0.0), "建造 " + nm, Color(0.55, 1.0, 0.64), null, 40)
+	FX3D.spawn_number(self, info["pos"] + Vector3(0.0, 2.3 if not (kind in CELL_KINDS) else 0.6, 0.0), "建造 " + nm, Color(0.55, 1.0, 0.64), null, 40)
 	if hud != null:
 		hud.show_toast("建造完成：%s（-%s）" % [nm, BP.cost_text(cost)])
 	return true
@@ -416,7 +631,7 @@ func do_upgrade(p: Node) -> bool:
 		if hud != null:
 			hud.show_toast("「%s」已是最高级" % BP.tier_name(p.piece_kind, p.tier))
 		return false
-	if p.piece_kind != "wall" and p.piece_kind != "door":
+	if not (p.piece_kind in WALL_CLASS) and p.piece_kind != "door":
 		if hud != null:
 			hud.show_toast("「%s」暂不支持升阶（可拆旧建新）" % BP.tier_name(p.piece_kind, p.tier))
 		return false
@@ -438,7 +653,7 @@ func do_upgrade(p: Node) -> bool:
 
 
 func do_repair(p: Node) -> bool:
-	if p == null or not is_instance_valid(p) or p.destroyed or p.piece_kind == "floor":
+	if p == null or not is_instance_valid(p) or p.destroyed or p.piece_kind in ["floor", "slab", "stair"]:
 		if hud != null:
 			hud.show_toast("请选择要修理的墙/门/地刺")
 		return false
@@ -516,6 +731,8 @@ func nearest_door(pos: Vector3, max_d: float = 2.7) -> Node:
 		var p: Node = pieces[k]
 		if p == null or not is_instance_valid(p) or p.destroyed or p.piece_kind != "door":
 			continue
+		if absf(p.global_position.y - pos.y) > 1.5:
+			continue
 		var d := Vector2(p.global_position.x - pos.x, p.global_position.z - pos.z).length()
 		if d < best_d:
 			best_d = d
@@ -542,6 +759,8 @@ func find_blocking_wall(zpos: Vector3, to_player_dir: Vector3, radius: float) ->
 		var p: Node = pieces[k]
 		if p == null or not is_instance_valid(p) or p.destroyed:
 			continue
+		if int(p.level) != 0:
+			continue
 		if p.piece_kind != "wall" and p.piece_kind != "door" and p.piece_kind != "window":
 			continue
 		if p.piece_kind == "door" and p.is_open:
@@ -562,6 +781,11 @@ func find_blocking_wall(zpos: Vector3, to_player_dir: Vector3, radius: float) ->
 
 func _process(delta: float) -> void:
 	manual_timer = maxf(0.0, manual_timer - delta)
+	if player != null:
+		set_view_level(player_level())
+	if hud != null:
+		hud.set("build_unlocked_floors", unlocked_floors)
+		hud.set("build_cur_level", player_level() + 1)
 	if active and player != null:
 		# 鼠标悬停驱动幽灵（非演示接管时）
 		if not demo_control_build and hud != null and cam != null and manual_timer <= 0.0:
@@ -582,9 +806,11 @@ func _process(delta: float) -> void:
 			hud.door_prompt = ""
 
 
-func screen_to_ground(screen_pos: Vector2) -> Vector3:
+func screen_to_ground(screen_pos: Vector2, plane_y: float = 1e9) -> Vector3:
 	if cam == null:
 		return Vector3.INF
+	if plane_y > 1e8:
+		plane_y = cursor_plane_y() if active else 0.0
 	# hud 逻辑画布为 1280×720，实际视口可能不同尺寸，先按画布比例换算到视口坐标
 	var vp_size := cam.get_viewport().get_visible_rect().size
 	var px := screen_pos.x * (vp_size.x / 1280.0)
@@ -593,7 +819,7 @@ func screen_to_ground(screen_pos: Vector2) -> Vector3:
 	var dir := cam.project_ray_normal(Vector2(px, py))
 	if absf(dir.y) < 0.0001:
 		return Vector3.INF
-	var t := -orig.y / dir.y
+	var t := (plane_y - orig.y) / dir.y
 	if t < 0.0:
 		return Vector3.INF
 	return orig + dir * t
@@ -609,22 +835,19 @@ func _update_preview_transform() -> void:
 		if hud != null:
 			hud.build_target_sub = ""
 			hud.build_cost_hint = BP.cost_text(info.get("cost", {})) + ("（材料不足）" if not bool(info.get("afford", true)) and info.get("cost", {}).size() > 0 else "")
+		var is_cell := cur_piece in CELL_KINDS
+		if _ghost == null or _ghost_kind != cur_piece:
+			_make_ghost(cur_piece, 1)
+		_ghost.visible = active
+		_ghost.global_position = info["pos"]
 		if cur_piece == "floor" or cur_piece == "spike":
-			if _ghost == null or _ghost_kind != cur_piece:
-				_make_ghost(cur_piece, 1)
-			_ghost.visible = active
-			_ghost.global_position = info["pos"]
 			_ghost.rotation.y = 0.0
 		else:
-			if _ghost == null or _ghost_kind != cur_piece:
-				_make_ghost(cur_piece, 1)
-			_ghost.visible = active
-			_ghost.global_position = info["pos"]
-			_ghost.rotation.y = float(info["yaw"])
+			_ghost.rotation.y = float(info.get("yaw", 0.0))
 		if _ghost != null and is_instance_valid(_ghost):
 			_ghost.set_ghost_state(int(info["state"]))
 		_outline_root.visible = active
-		_layout_outline(info["pos"], 0.0, cur_piece == "floor" or cur_piece == "spike", Color(0.35, 1.0, 0.45) if bool(info["ok"]) else Color(1.0, 0.28, 0.22))
+		_layout_outline(info["pos"], float(info.get("yaw", 0.0)) if is_cell else 0.0, is_cell, Color(0.35, 1.0, 0.45) if bool(info["ok"]) else Color(1.0, 0.28, 0.22))
 	else:
 		if _ghost != null and is_instance_valid(_ghost):
 			_ghost.visible = false
@@ -633,7 +856,7 @@ func _update_preview_transform() -> void:
 			target_key = tp.piece_key
 			target_hint = _mode_target_sub(tp)
 			_outline_root.visible = active
-			_layout_outline(tp.global_position, tp.rotation.y, tp.piece_kind == "floor" or tp.piece_kind == "spike", Color(0.35, 0.92, 1.0) if mode != "demolish" else Color(1.0, 0.35, 0.25))
+			_layout_outline(tp.global_position, 0.0 if tp.piece_kind == "floor" or tp.piece_kind == "spike" else tp.rotation.y, tp.piece_kind in CELL_KINDS, Color(0.35, 0.92, 1.0) if mode != "demolish" else Color(1.0, 0.35, 0.25))
 		else:
 			target_key = ""
 			target_hint = "把光标移到要「%s」的建筑上" % String(MODE_NAMES[mode])
@@ -697,7 +920,7 @@ func _solid_outline_mat(c: Color) -> StandardMaterial3D:
 
 
 func _layout_outline(pos: Vector3, yaw: float, square: bool, col: Color) -> void:
-	_outline_root.global_position = Vector3(pos.x, 0.075, pos.z)
+	_outline_root.global_position = Vector3(pos.x, pos.y + 0.075, pos.z)
 	_outline_root.rotation.y = yaw
 	_outline_root.visible = active
 	if absf(col.a - _outline_col.a) > 0.01 or col.r != _outline_col.r or col.g != _outline_col.g:
@@ -708,29 +931,28 @@ func _layout_outline(pos: Vector3, yaw: float, square: bool, col: Color) -> void
 	if square:
 		# 2m×2m 方格外框
 		var half := 1.03
+		for bi in 4:
+			var bn := _outline_bars[bi] as Node3D
+			bn.visible = true
+			bn.scale = Vector3(1.0, 1.0, 1.0)
 		(_outline_bars[0] as Node3D).position = Vector3(0.0, 0.0, -half)
-		(_outline_bars[0] as Node3D).scale = Vector3(1.0, 1.0, 1.0)
+		(_outline_bars[0] as Node3D).rotation = Vector3.ZERO
 		(_outline_bars[1] as Node3D).position = Vector3(0.0, 0.0, half)
-		(_outline_bars[1] as Node3D).scale = Vector3(1.0, 1.0, 1.0)
+		(_outline_bars[1] as Node3D).rotation = Vector3.ZERO
 		(_outline_bars[2] as Node3D).position = Vector3(-half, 0.0, 0.0)
 		(_outline_bars[2] as Node3D).rotation = Vector3(0.0, PI * 0.5, 0.0)
-		(_outline_bars[2] as Node3D).scale = Vector3(1.0, 1.0, 1.0)
 		(_outline_bars[3] as Node3D).position = Vector3(half, 0.0, 0.0)
 		(_outline_bars[3] as Node3D).rotation = Vector3(0.0, PI * 0.5, 0.0)
-		(_outline_bars[3] as Node3D).scale = Vector3(1.0, 1.0, 1.0)
-		for bi in 4:
-			(_outline_bars[bi] as Node3D).rotation = Vector3.ZERO if bi < 2 else Vector3(0.0, PI * 0.5, 0.0)
 	else:
 		# 墙段条带外框（沿墙方向两条平行线）
 		(_outline_bars[0] as Node3D).position = Vector3(0.0, 0.0, -0.18)
+		(_outline_bars[0] as Node3D).rotation = Vector3.ZERO
+		(_outline_bars[0] as Node3D).visible = true
 		(_outline_bars[1] as Node3D).position = Vector3(0.0, 0.0, 0.18)
+		(_outline_bars[1] as Node3D).rotation = Vector3.ZERO
+		(_outline_bars[1] as Node3D).visible = true
 		(_outline_bars[2] as Node3D).visible = false
 		(_outline_bars[3] as Node3D).visible = false
-		for bi in 2:
-			(_outline_bars[bi] as Node3D).scale = Vector3(1.0, 1.0, 1.0)
-	if square:
-		for b2 in _outline_bars:
-			(b2 as Node3D).visible = true
 
 
 func _sync_grid_overlay() -> void:
@@ -740,9 +962,12 @@ func _sync_grid_overlay() -> void:
 		return
 	_grid_overlay.visible = true
 	var cc := Vector2i(floori(player.global_position.x / GRID), floori(player.global_position.z / GRID))
-	if cc == _grid_center:
+	var plv := player_level()
+	if cc == _grid_center and plv == _grid_level:
 		return
 	_grid_center = cc
+	_grid_level = plv
+	var gy := float(plv) * FLOOR_H + 0.058
 	var im := _grid_overlay.mesh as ImmediateMesh
 	im.clear_surfaces()
 	im.surface_begin(Mesh.PRIMITIVE_LINES)
@@ -751,10 +976,10 @@ func _sync_grid_overlay() -> void:
 	for i in range(-5, 6):
 		var gx := ox + float(i) * GRID
 		var gz := oz + float(i) * GRID
-		im.surface_add_vertex(Vector3(gx, 0.058, oz - 10.0))
-		im.surface_add_vertex(Vector3(gx, 0.058, oz + 10.0))
-		im.surface_add_vertex(Vector3(ox - 10.0, 0.058, gz))
-		im.surface_add_vertex(Vector3(ox + 10.0, 0.058, gz))
+		im.surface_add_vertex(Vector3(gx, gy, oz - 10.0))
+		im.surface_add_vertex(Vector3(gx, gy, oz + 10.0))
+		im.surface_add_vertex(Vector3(ox - 10.0, gy, gz))
+		im.surface_add_vertex(Vector3(ox + 10.0, gy, gz))
 	im.surface_end()
 
 
@@ -769,7 +994,7 @@ func _physics_process(delta: float) -> void:
 		return
 	for k in pieces.keys():
 		var p: Node = pieces[k]
-		if p == null or not is_instance_valid(p) or p.destroyed or p.piece_kind != "spike":
+		if p == null or not is_instance_valid(p) or p.destroyed or p.piece_kind != "spike" or int(p.level) != 0:
 			continue
 		for z in zombies:
 			if z == null or not is_instance_valid(z) or z.dead:
