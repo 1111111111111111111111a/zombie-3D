@@ -185,6 +185,7 @@ var _at_step := 0
 var _at_done := false
 var _gs_t := 0.0
 var _gs_shots := []
+var gs_portrait := false          # v0.83.6 --gearshot --portrait：头像近景
 var _ud_step := 0
 var _ud_t := 0.0
 var _tb_t := 0.0
@@ -6026,6 +6027,9 @@ func _setup_hudshot() -> void:
 	player.facing = Vector3(0.0, 0.0, -1.0)
 	player.hp = player.MAX_HP
 	player.hp_changed.emit(player.hp, player.MAX_HP)
+	player.satiety = 74.0
+	player.health_val = 88.0
+	player.prof_exp = {"combat": 180, "craft": 65, "gather": 240}
 	player.wep_slots = ["machete", "uzi"]
 	player.wep_slot = 0
 	player._auto_tool = ""
@@ -6065,7 +6069,19 @@ func _run_hudshot(delta: float) -> void:
 				_ud_tap(hud._switch_btn_c(), 432)
 				hud.show_toast("③ 再点「切换」圆键 → 切回柴刀；底部不再有主/副武器两格与「换」键，主界面无「属性」圆钮")
 		2:
-			if _hudshot_t >= 1.6 and not _hudshot_done:
+			if _hudshot_t >= 1.6:
+				_hudshot_t = 0.0
+				_hudshot_step = 3
+				_ud_tap(hud._avatar_rect().get_center(), 501)
+				hud.show_toast("④ 左上角血条参考《地球末日生存》：单血条 + 右侧罐头图标/数字 = 饱食度、十字图标/数字 = 健康值；点人物头像打开角色面板")
+		3:
+			if _hudshot_t >= 1.6:
+				_hudshot_t = 0.0
+				_hudshot_step = 4
+				_ud_tap(hud._attr_close_rect().get_center(), 502)
+				hud.show_toast("⑤ 角色面板 · 三围页：战斗 / 制作 / 采集 等级与熟练度经验条（照 2D 版《废土孤影》），点「关闭」回到主界面")
+		4:
+			if _hudshot_t >= 1.4 and not _hudshot_done:
 				_hudshot_done = true
 				print("HUD_SHOT_DONE")
 
@@ -6410,6 +6426,12 @@ func _setup_gearshot() -> void:
 		[Vector3(0.40, 1.02, -1.32), Vector3(0.0, 0.90, 0.0)],
 		[Vector3(-0.95, 1.38, 1.65), Vector3(0.0, 1.05, 0.0)],
 	]
+	gs_portrait = "--portrait" in OS.get_cmdline_user_args()
+	if gs_portrait:
+		# v0.83.6 头像贴图：正脸头肩近景（单机位，约 0.8s 后存 /tmp/gear_shot_0.png）
+		_gs_shots = [
+			[Vector3(0.18, 1.72, -1.02), Vector3(0.0, 1.61, 0.0)],
+		]
 
 
 func _run_gearshot(delta: float) -> void:

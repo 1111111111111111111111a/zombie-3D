@@ -54,6 +54,8 @@ const ATTRS := preload("res://scripts/attrs.gd")
 var attr_open := false      # v0.76 人物属性面板（从 2D 版搬来的 8 大类属性总表）
 var attr_cat := 0           # 当前大类 0..7
 var attr_page := 0          # 当前页
+var attr_tab := 1           # v0.83.6 角色面板页签：0 = 三围（战斗/制作/采集），1 = 属性（8 大类总表）
+var _avatar_tex: Texture2D = null   # v0.83.6 左上人物头像贴图（assets/ui/portrait_player.png）
 const SLOT_KINDS := ["machete", "rifle", "pistol", "shotgun", "uzi", "stone_axe", "stone_pickaxe", "crowbar", "shovel", "torch"]
 const WEP_NAMES := {"machete":"柴刀", "rifle":"步枪", "pistol":"手枪", "shotgun":"猎枪", "uzi":"UZI", "stone_axe":"石斧", "stone_pickaxe":"石镐", "crowbar":"撬棍", "shovel":"工兵铲", "torch":"火把", "unarmed":"徒手"}
 # 背包「主副武器」页的列表顺序（近战工具在前、枪械在后）
@@ -110,6 +112,8 @@ var _h := 720.0
 func _ready() -> void:
 	layer = 10
 	font = load("res://assets/fonts/game_sans.ttf")
+	if ResourceLoader.exists("res://assets/ui/portrait_player.png"):
+		_avatar_tex = load("res://assets/ui/portrait_player.png")
 	_bg = StyleBoxFlat.new()
 	_bg.bg_color = Color(0.05, 0.06, 0.055, 0.72)
 	_bg.border_color = Color(1.0, 1.0, 0.95, 0.10)
@@ -271,6 +275,11 @@ func _touch_down(idx: int, pos: Vector2) -> bool:
 		return _attr_click(pos)
 	if bag_open:
 		return _bag_click(pos)
+	# v0.83.6 左上人物头像：点一下打开角色面板的「三围」页（战斗/制作/采集 等级 + 经验条，参考 2D 版）
+	if _avatar_rect().has_point(pos):
+		flash_button("avatar", 0.22)
+		open_attr(0)
+		return true
 	# 开关门 / 工作台圆钮在面板上方（不重叠），先判定
 	if door_prompt != "" and pos.distance_to(_door_btn_c()) <= 40.0:
 		trigger_ui("door_toggle")
@@ -466,8 +475,8 @@ func _on_draw() -> void:
 
 	# —— 柴刀命中范围参数条（开启范围显示时可见）——
 	if player != null and player.show_hit_range:
-		c.draw_style_box(_bg, Rect2(28.0, 182.0, 505.0, 36.0))
-		c.draw_string(font, Vector2(42.0, 207.0), "柴刀命中：半径 1.70m · 扇形 ±60° · 单体（只打最近 1 只）", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0, 0.86, 0.48))
+		c.draw_style_box(_bg, Rect2(28.0, 132.0, 505.0, 36.0))
+		c.draw_string(font, Vector2(42.0, 157.0), "柴刀命中：半径 1.70m · 扇形 ±60° · 单体（只打最近 1 只）", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1.0, 0.86, 0.48))
 
 	# —— 顶部中央：击杀数 ——
 	if kills > 0:
@@ -1023,12 +1032,18 @@ func _attr_pager_rect(which: int) -> Rect2:
 	var pr := _attr_panel_rect()
 	return Rect2(pr.position.x + 28.0 + float(which) * 88.0, pr.position.y + pr.size.y - 54.0, 80.0, 34.0)
 
-func open_attr() -> void:
+func _attr_tab_rect(i: int) -> Rect2:
+	var pr := _attr_panel_rect()
+	return Rect2(pr.position.x + 104.0 + float(i) * 92.0, pr.position.y + 16.0, 86.0, 38.0)
+
+
+func open_attr(tab: int = 1) -> void:
 	if bag_open:
 		close_bag()
 	station_open = false
 	if build_open:
 		trigger_ui("toggle_build")
+	attr_tab = clampi(tab, 0, 1)
 	attr_open = true
 	move_vec = Vector2.ZERO
 	fire_held = false
@@ -1054,6 +1069,12 @@ func _attr_click(pos: Vector2) -> bool:
 	if _attr_close_rect().has_point(pos) or not _attr_panel_rect().has_point(pos):
 		close_attr()
 		return true
+	for ti in 2:
+		if _attr_tab_rect(ti).has_point(pos):
+			attr_tab = ti
+			return true
+	if attr_tab == 0:
+		return true
 	for ci in ATTRS.CATS.size():
 		if _attr_cat_rect(ci).has_point(pos):
 			if attr_cat != ci:
@@ -1072,11 +1093,22 @@ func _draw_attr_panel(c: Control) -> void:
 	c.draw_rect(Rect2(0.0, 0.0, _w, _h), Color(0.02, 0.025, 0.02, 0.58))
 	var pr := _attr_panel_rect()
 	c.draw_style_box(_sb_panel, pr)
-	_draw_outlined(c, pr.position + Vector2(28.0, 44.0), "人物属性", 26, Color(0.99, 0.93, 0.78), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
-	_draw_outlined(c, pr.position + Vector2(162.0, 42.0), "属性总表 · 8 大类 · 灰「—」为 3D 尚未启用", 15, Color(0.72, 0.74, 0.64), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	# 标题「角色」+ 两页签「三围 / 属性」（参考 2D 版《废土孤影》的角色面板）
+	_draw_outlined(c, pr.position + Vector2(28.0, 44.0), "角色", 26, Color(0.99, 0.93, 0.78), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+	var tab_names := ["三围", "属性"]
+	for i in 2:
+		var tr := _attr_tab_rect(i)
+		var on_t := (attr_tab == i)
+		c.draw_rect(tr, Color(0.34, 0.28, 0.12, 0.96) if on_t else Color(0.12, 0.13, 0.12, 0.96))
+		c.draw_rect(tr, Color(1.0, 0.82, 0.38, 0.9) if on_t else Color(0.6, 0.6, 0.55, 0.35), false, 2.0)
+		_draw_outlined(c, Vector2(tr.position.x, tr.position.y + 26.0), tab_names[i], 19, Color(1.0, 0.92, 0.66) if on_t else Color(0.80, 0.80, 0.76), HORIZONTAL_ALIGNMENT_CENTER, tr.size.x, 3)
 	var cr := _attr_close_rect()
 	c.draw_style_box(_sb_card, cr)
 	_draw_outlined(c, Vector2(cr.position.x, cr.position.y + 29.0), "关闭", 20, Color(1.0, 0.86, 0.62), HORIZONTAL_ALIGNMENT_CENTER, cr.size.x, 4)
+	if attr_tab == 0:
+		_draw_attr_sanwei(c, pr)
+		return
+	_draw_outlined(c, pr.position + Vector2(288.0, 42.0), "8 大类 · 灰「—」为 3D 未启用", 15, Color(0.72, 0.74, 0.64), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
 	for i in ATTRS.CATS.size():
 		var tr := _attr_cat_rect(i)
 		var on := (attr_cat == i)
@@ -1116,6 +1148,64 @@ func _draw_attr_panel(c: Control) -> void:
 			_draw_outlined(c, Vector2(pgr.position.x, pgr.position.y + 24.0), "上一页" if b == 0 else "下一页", 16, Color(0.92, 0.86, 0.62), HORIZONTAL_ALIGNMENT_CENTER, pgr.size.x, 3)
 		_draw_outlined(c, Vector2(pr.position.x + 208.0, pr.position.y + pr.size.y - 29.0), "%d / %d 页" % [attr_page + 1, pc], 17, Color(0.92, 0.86, 0.62), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
 	_draw_outlined(c, Vector2(pr.position.x + 300.0, pr.position.y + pr.size.y - 29.0), "共 %d 项 · 灰「—」为 3D 尚未启用" % rows.size(), 15, Color(0.66, 0.66, 0.56), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+
+
+func _draw_attr_sanwei(c: Control, pr: Rect2) -> void:
+	# v0.83.6 三围页（照 2D 版《废土孤影》角色面板：彩色徽章 + 名称 + Lv + 经验条，经验「已得/需要」写在条里）
+	_draw_outlined(c, pr.position + Vector2(288.0, 42.0), "三围等级 · 每 100 熟练度升 1 级", 15, Color(0.72, 0.74, 0.64), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	var rows := [
+		["combat", "战斗", Color(0.88, 0.38, 0.26), Color(0.96, 0.62, 0.46), Color(0.30, 0.13, 0.10), "击杀丧尸 +25 熟练度"],
+		["craft", "制作", Color(0.86, 0.64, 0.28), Color(0.98, 0.86, 0.52), Color(0.28, 0.20, 0.08), "工作台制作出货 +12 熟练度"],
+		["gather", "采集", Color(0.42, 0.70, 0.36), Color(0.70, 0.92, 0.60), Color(0.12, 0.24, 0.12), "采集完成 +10 + 数量×5 熟练度"],
+	]
+	var y0 := pr.position.y + 110.0
+	var step := 108.0
+	for i in rows.size():
+		var kind := String(rows[i][0])
+		var c1: Color = rows[i][2]
+		var c2: Color = rows[i][3]
+		var c_dk: Color = rows[i][4]
+		var y := y0 + float(i) * step
+		var total := int(player.prof_exp.get(kind, 0)) if player != null else 0
+		var lv := 1 + total / Player3D.PROF_LEVEL_EXP
+		var got := total % Player3D.PROF_LEVEL_EXP
+		var need := Player3D.PROF_LEVEL_EXP
+		# 行底
+		c.draw_rect(Rect2(pr.position.x + 28.0, y, pr.size.x - 56.0, 82.0), Color(0.10, 0.11, 0.09, 0.55))
+		# 徽章 56×56
+		var bg := Rect2(pr.position.x + 44.0, y + 13.0, 56.0, 56.0)
+		c.draw_rect(bg.grow(3.0), Color(0.02, 0.02, 0.02, 0.9))
+		c.draw_rect(bg, c_dk, true)
+		c.draw_rect(bg.grow(-4.0), Color(c1.r, c1.g, c1.b, 0.26), true)
+		c.draw_rect(bg, c1, false, 2.0)
+		if kind == "combat":
+			_draw_weapon_icon(c, "machete", bg.get_center() + Vector2(0.0, -2.0), 0.78, Color(1.0, 0.95, 0.90))
+		elif kind == "gather":
+			_draw_weapon_icon(c, "stone_axe", bg.get_center() + Vector2(0.0, -2.0), 0.78, Color(1.0, 0.95, 0.90))
+		else:
+			_draw_surv_icon(c, "parts", bg.get_center() + Vector2(0.0, -1.0), 0.82)
+		# 名称 + 等级
+		_draw_outlined(c, Vector2(pr.position.x + 122.0, y + 44.0), String(rows[i][1]), 26, c2.lightened(0.15), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+		_draw_outlined(c, Vector2(pr.position.x + 216.0, y + 45.0), "Lv.%d" % lv, 28, Color(0.98, 0.94, 0.82), HORIZONTAL_ALIGNMENT_LEFT, -1, 4)
+		_draw_outlined(c, Vector2(pr.position.x + 122.0, y + 70.0), String(rows[i][5]), 14, Color(0.68, 0.68, 0.58), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+		# 经验条：数值写在条里 + 四等分刻度（参考 2D）
+		var bx := pr.position.x + 336.0
+		var bw := pr.size.x - 336.0 - 44.0
+		var bh := 24.0
+		var bar := Rect2(bx, y + 18.0, bw, bh)
+		c.draw_rect(bar.grow(2.0), Color(0.02, 0.02, 0.02, 0.95), true)
+		c.draw_rect(bar, Color(0.13, 0.14, 0.11, 0.96), true)
+		var r := clampf(float(got) / float(maxi(need, 1)), 0.0, 1.0)
+		if r > 0.0:
+			var fw := maxf(bar.size.x * r, 3.0)
+			c.draw_rect(Rect2(bx, y + 18.0, fw, bh), c1, true)
+			c.draw_rect(Rect2(bx, y + 18.0, fw, 4.0), Color(c2.r, c2.g, c2.b, 0.55), true)
+			c.draw_rect(Rect2(bx, y + 18.0 + bh - 3.0, fw, 3.0), Color(0.0, 0.0, 0.0, 0.28), true)
+		for k in 3:
+			c.draw_rect(Rect2(bx + bw * float(k + 1) / 4.0, y + 18.0, 1.5, bh), Color(0.0, 0.0, 0.0, 0.24), true)
+		c.draw_rect(bar.grow(2.0), Color(0.42, 0.39, 0.29, 0.95), false, 1.5)
+		_draw_outlined(c, Vector2(bx, y + 36.0), "%d / %d" % [got, need], 15, Color(0.98, 0.96, 0.88), HORIZONTAL_ALIGNMENT_CENTER, bw, 3)
+		_draw_outlined(c, Vector2(bx, y + 61.0), "累计熟练度 %d" % total, 13, Color(0.62, 0.62, 0.52), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
 
 
 func push_pickup(text: String, col: Color) -> void:
@@ -1344,87 +1434,78 @@ func _draw_surv_icon(c: Control, kind: String, p: Vector2, sc: float = 1.0) -> v
 			_draw_stone_icon(c, p - Vector2(18.0, 0.0))
 
 
+func _vitals_panel_rect() -> Rect2:
+	# v0.83.6 照《地球末日生存》左上角口径：只有一条血条，饱食度/健康值只作为小图标+数字贴在血条右边（不再各占一条）
+	return Rect2(28.0, 24.0, 472.0, 98.0)
+
+
+func _avatar_rect() -> Rect2:
+	# 左上人物头像（参考 2D 版《废土孤影》HUD：头像在左，点头像开「角色 · 三围」面板）
+	var pr := _vitals_panel_rect()
+	return Rect2(pr.position.x + 12.0, pr.position.y + 12.0, 74.0, 74.0)
+
+
 func _draw_vitals(c: Control) -> void:
-	# v0.83.5 照《明日之后》左上状态区：血量（红·粗主条）+ 饱食度（橙）+ 健康值（绿）三条，下面一排「战斗 / 制作 / 采集」三维等级
-	var px := 28.0
-	var py := 24.0
-	var pw := 352.0
-	var ph := 150.0
-	c.draw_style_box(_bg, Rect2(px, py, pw, ph))
+	# v0.83.6 左上状态区（LDoE 口径）：人物头像（可点开角色三围面板）+ 一条血量条 + 血条右侧小图标数字（饱食度 / 健康值）
+	var pr := _vitals_panel_rect()
+	var px := pr.position.x
+	var py := pr.position.y
+	var pw := pr.size.x
+	var ph := pr.size.y
+	var cy := py + ph * 0.5
+	c.draw_style_box(_bg, pr)
 	var hp_v: float = hp
 	var hp_m: float = maxf(hp_max, 1.0)
 	var sat_v := 100.0
 	var hlt_v := 100.0
-	var p_lv := {"combat": 1, "craft": 1, "gather": 1}
-	var p_pr := {"combat": 0.0, "craft": 0.0, "gather": 0.0}
 	if player != null:
 		sat_v = float(player.satiety)
 		hlt_v = float(player.health_val)
-		for k in p_lv.keys():
-			p_lv[k] = int(player.prof_level(k))
-			p_pr[k] = float(player.prof_progress(k))
 
-	# ① 血量：心形图标 + 粗红条（条内右侧写数值）
-	var hc := Vector2(px + 28.0, py + 30.0)
+	# —— 人物头像（金框 + 右下「可点」小三角）——
+	var ar := _avatar_rect()
+	c.draw_rect(Rect2(ar.position - Vector2(3.0, 3.0), ar.size + Vector2(6.0, 6.0)), Color(0.04, 0.04, 0.03, 0.92))
+	if _avatar_tex != null:
+		c.draw_texture_rect(_avatar_tex, ar, false)
+	else:
+		c.draw_rect(ar, Color(0.17, 0.15, 0.12, 1.0))
+		c.draw_circle(ar.position + Vector2(37.0, 28.0), 15.0, Color(0.72, 0.55, 0.43))
+		c.draw_rect(Rect2(ar.position.x + 15.0, ar.position.y + 46.0, 44.0, 28.0), Color(0.72, 0.55, 0.43))
+	c.draw_rect(ar, Color(0.76, 0.66, 0.40, 0.95), false, 2.0)
+	var asz: float = ar.size.x
+	c.draw_colored_polygon(PackedVector2Array([ar.position + Vector2(asz - 18.0, asz), ar.position + Vector2(asz, asz), ar.position + Vector2(asz, asz - 18.0)]), Color(0.10, 0.09, 0.06, 0.92))
+	c.draw_colored_polygon(PackedVector2Array([ar.position + Vector2(asz - 12.0, asz - 2.0), ar.position + Vector2(asz - 2.0, asz - 2.0), ar.position + Vector2(asz - 2.0, asz - 12.0)]), Color(0.95, 0.86, 0.56, 0.95))
+	if _flash.has("avatar"):
+		c.draw_rect(ar.grow(5.0), Color(1.0, 0.86, 0.48, 0.9), false, 3.0)
+
+	# —— 唯一一条血条（心形图标 + 粗红条 + 当前/上限数值）——
+	var hc := Vector2(px + 105.0, cy + 1.0)
 	var hcol := Color(0.92, 0.26, 0.22)
-	c.draw_circle(hc + Vector2(-5.5, -3.0), 6.2, hcol)
-	c.draw_circle(hc + Vector2(5.5, -3.0), 6.2, hcol)
-	c.draw_colored_polygon(PackedVector2Array([hc + Vector2(-11.0, 0.5), hc + Vector2(11.0, 0.5), hc + Vector2(0.0, 13.0)]), hcol)
-	_draw_outlined(c, Vector2(px + 46.0, py + 37.0), "血量", 17, Color(0.95, 0.92, 0.86), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-	var bar_h := Rect2(px + 92.0, py + 15.0, 244.0, 25.0)
+	c.draw_circle(hc + Vector2(-5.0, -3.0), 5.6, hcol)
+	c.draw_circle(hc + Vector2(5.0, -3.0), 5.6, hcol)
+	c.draw_colored_polygon(PackedVector2Array([hc + Vector2(-10.0, 0.4), hc + Vector2(10.0, 0.4), hc + Vector2(0.0, 11.5)]), hcol)
+	var bar_h := Rect2(px + 122.0, cy - 13.0, 216.0, 26.0)
 	c.draw_style_box(_bar_bg, bar_h)
 	var r_h := clampf(hp_v / hp_m, 0.0, 1.0)
 	if r_h > 0.001:
 		var fw := maxf(8.0, bar_h.size.x * r_h)
-		var h_rect := Rect2(bar_h.position.x, bar_h.position.y, fw, bar_h.size.y)
-		c.draw_rect(h_rect, Color(0.56, 0.11, 0.12, 1.0))
-		c.draw_rect(Rect2(h_rect.position.x, h_rect.position.y, fw, h_rect.size.y * 0.48), Color(0.86, 0.26, 0.24, 1.0))
-		c.draw_rect(Rect2(h_rect.position.x + 3.0, h_rect.position.y + 3.0, maxf(0.0, fw - 6.0), 4.0), Color(1.0, 0.74, 0.66, 0.34))
+		c.draw_rect(Rect2(bar_h.position.x, bar_h.position.y, fw, bar_h.size.y), Color(0.56, 0.11, 0.12, 1.0))
+		c.draw_rect(Rect2(bar_h.position.x, bar_h.position.y, fw, bar_h.size.y * 0.48), Color(0.86, 0.26, 0.24, 1.0))
+		c.draw_rect(Rect2(bar_h.position.x + 3.0, bar_h.position.y + 3.0, maxf(0.0, fw - 6.0), 4.0), Color(1.0, 0.74, 0.66, 0.34))
 	_draw_outlined(c, Vector2(bar_h.position.x, bar_h.position.y + 19.0), "%d / %d" % [int(ceil(hp_v)), int(hp_m)], 14, Color(1.0, 0.97, 0.92), HORIZONTAL_ALIGNMENT_RIGHT, bar_h.size.x - 8.0, 3)
 
-	# ② 饱食度：罐头图标 + 细橙条
-	_draw_surv_icon(c, "food", Vector2(px + 28.0, py + 57.0), 0.42)
-	_draw_outlined(c, Vector2(px + 46.0, py + 62.0), "饱食度", 14, Color(0.95, 0.86, 0.70), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-	var bar_s := Rect2(px + 108.0, py + 50.0, 228.0, 12.0)
-	c.draw_style_box(_bar_bg, bar_s)
-	var r_s := clampf(sat_v / 100.0, 0.0, 1.0)
-	if r_s > 0.001:
-		c.draw_rect(Rect2(bar_s.position.x, bar_s.position.y, maxf(6.0, bar_s.size.x * r_s), bar_s.size.y), Color(0.93, 0.63, 0.22, 0.96))
-		c.draw_rect(Rect2(bar_s.position.x + 2.0, bar_s.position.y + 2.0, maxf(0.0, bar_s.size.x * r_s - 4.0), 3.0), Color(1.0, 0.86, 0.60, 0.32))
-	_draw_outlined(c, Vector2(bar_s.position.x, bar_s.position.y + 11.0), "%d" % int(round(sat_v)), 11, Color(1.0, 0.96, 0.88), HORIZONTAL_ALIGNMENT_RIGHT, bar_s.size.x - 6.0, 3)
-
-	# ③ 健康值：医疗十字 + 细绿条
-	var gc := Vector2(px + 28.0, py + 83.0)
-	var gcol := Color(0.42, 0.82, 0.52)
-	c.draw_rect(Rect2(gc.x - 3.5, gc.y - 9.0, 7.0, 18.0), gcol)
-	c.draw_rect(Rect2(gc.x - 9.0, gc.y - 3.5, 18.0, 7.0), gcol)
-	_draw_outlined(c, Vector2(px + 46.0, py + 88.0), "健康值", 14, Color(0.88, 0.94, 0.86), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-	var bar_l := Rect2(px + 108.0, py + 76.0, 228.0, 12.0)
-	c.draw_style_box(_bar_bg, bar_l)
-	var r_l := clampf(hlt_v / 100.0, 0.0, 1.0)
-	if r_l > 0.001:
-		c.draw_rect(Rect2(bar_l.position.x, bar_l.position.y, maxf(6.0, bar_l.size.x * r_l), bar_l.size.y), Color(0.32, 0.72, 0.48, 0.96))
-		c.draw_rect(Rect2(bar_l.position.x + 2.0, bar_l.position.y + 2.0, maxf(0.0, bar_l.size.x * r_l - 4.0), 3.0), Color(0.70, 0.95, 0.78, 0.30))
-	_draw_outlined(c, Vector2(bar_l.position.x, bar_l.position.y + 11.0), "%d" % int(round(hlt_v)), 11, Color(1.0, 0.96, 0.88), HORIZONTAL_ALIGNMENT_RIGHT, bar_l.size.x - 6.0, 3)
-
-	# 分隔线
-	c.draw_line(Vector2(px + 14.0, py + 102.0), Vector2(px + pw - 14.0, py + 102.0), Color(1.0, 1.0, 0.95, 0.12), 1.0)
-
-	# ④ 三维：战斗 / 制作 / 采集（等级 + 熟练度细条）
-	var defs := [["combat", "战斗", Color(0.94, 0.52, 0.38)], ["craft", "制作", Color(0.95, 0.78, 0.40)], ["gather", "采集", Color(0.52, 0.88, 0.55)]]
-	for i in defs.size():
-		var d: Array = defs[i]
-		var k := String(d[0])
-		var col: Color = d[2]
-		var rx := px + 12.0 + float(i) * 112.0
-		var ry := py + 110.0
-		c.draw_style_box(_bar_bg, Rect2(rx, ry, 104.0, 30.0))
-		c.draw_rect(Rect2(rx + 6.0, ry + 8.0, 4.0, 14.0), col)                 # 左侧色条
-		_draw_outlined(c, Vector2(rx + 15.0, ry + 20.0), String(d[1]), 14, Color(0.95, 0.92, 0.85), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
-		_draw_outlined(c, Vector2(rx + 48.0, ry + 20.0), "Lv.%d" % int(p_lv[k]), 14, col.lightened(0.18), HORIZONTAL_ALIGNMENT_RIGHT, 50.0, 3)
-		# 熟练度细条（底部）
-		c.draw_rect(Rect2(rx + 6.0, ry + 25.0, 92.0, 2.5), Color(0.0, 0.0, 0.0, 0.5))
-		c.draw_rect(Rect2(rx + 6.0, ry + 25.0, maxf(0.0, 92.0 * clampf(float(p_pr[k]), 0.0, 1.0)), 2.5), Color(col.r, col.g, col.b, 0.85))
+	# —— 血条右侧：饱食度（罐头小图标 + 数字）——
+	var fx := px + 352.0
+	_draw_surv_icon(c, "food", Vector2(fx + 7.0, cy + 1.0), 0.50)
+	var sat_col := Color(0.98, 0.80, 0.44) if sat_v >= 25.0 else Color(1.0, 0.45, 0.32)
+	_draw_outlined(c, Vector2(fx + 20.0, cy + 7.0), "%d" % int(round(sat_v)), 17, sat_col, HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
+	# —— 血条右侧：健康值（医疗十字小图标 + 数字）——
+	var gx := px + 416.0
+	var gc := Vector2(gx + 8.0, cy + 1.0)
+	var gcol := Color(0.42, 0.82, 0.52) if hlt_v >= 35.0 else Color(1.0, 0.50, 0.36)
+	c.draw_rect(Rect2(gc.x - 3.2, gc.y - 8.0, 6.4, 16.0), gcol)
+	c.draw_rect(Rect2(gc.x - 8.0, gc.y - 3.2, 16.0, 6.4), gcol)
+	_draw_outlined(c, Vector2(gx + 22.0, cy + 7.0), "%d" % int(round(hlt_v)), 17, gcol.lightened(0.28), HORIZONTAL_ALIGNMENT_LEFT, -1, 3)
 
 
 func _map_panel_rect() -> Rect2:
