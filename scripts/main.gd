@@ -195,6 +195,11 @@ const PICKUP_REACH := 1.80
 const CORPSE_REACH := 2.00
 const INTERACT_THREAT_R := 2.60
 var _ground_pickups: Array = []     # 地上待拾取的 Pickup3D
+# v0.86 拾取窗口上下文（明日之后式：先列出能拿的东西，再逐件拿或全部拾取）
+var _loot_mode := ""                # "" / "corpse" / "ground"
+var _loot_corpse: Node = null
+var _loot_pickups: Array = []
+var _loot_seq := 0
 var _respawn_t := -1.0
 var _play_secs := 0.0
 var _save_timer := 0.0
@@ -2471,6 +2476,16 @@ func _run_topgun(delta: float) -> void:
 func _on_hud_action(action: String) -> void:
 	if player == null:
 		return
+	# v0.86 拾取窗口：逐件拿取 / 全部拾取 / 关闭
+	if action == "loot_close":
+		_close_loot_window()
+		return
+	if action == "loot_take_all":
+		_loot_take_all()
+		return
+	if action.begins_with("loot_take:"):
+		_loot_take(int(action.substr(10)))
+		return
 	if action.begins_with("slot_"):
 		var sk := action.substr(5)
 		if not hud.build_open:
@@ -3397,9 +3412,13 @@ func _update_ground_interact() -> void:
 			for j in leftovers.size():
 				var e: Dictionary = leftovers[j]
 				_spawn_ground_pickup(String(e["id"]), int(e["n"]), z.global_position + Vector3(0.0, 0.35, 0.0), j)
+			if _loot_mode == "corpse" and _loot_corpse == z:
+				_close_loot_window()
+				if hud != null:
+					hud.show_toast("尸体快消失了 — 剩下的东西已经摊到地上，按主键拾取")
 	if player == null or hud == null:
 		return
-	if player.dead or player.hp <= 0.0 or hud.bag_open or hud.attr_open or hud.station_open or hud.build_open or player.is_healing() or (player._swing_t > 0.0 and player._swing_mode == "kick"):
+	if player.dead or player.hp <= 0.0 or hud.loot_open or hud.bag_open or hud.attr_open or hud.station_open or hud.build_open or player.is_healing() or (player._swing_t > 0.0 and player._swing_mode == "kick"):
 		_set_interact_target(null, "")
 		return
 	# LDoE 战斗优先：近身有活丧尸 → 主键先打怪
@@ -3438,74 +3457,153 @@ func _on_player_interact(kind: String, target: Node) -> void:
 	if player == null or target == null or not is_instance_valid(target):
 		return
 	if kind == "pickup" and target.get_script() == Pickup3DScript:
-		_try_take_pickup(target)
+		_open_loot_ground(target)
 	elif kind == "corpse":
-		_loot_corpse(target)
+		_open_loot_corpse(target)
 
 
-func _try_take_pickup(p: Node3D) -> void:
-	if p == null or not is_instance_valid(p):
+func _loot_entries() -> Array:
+	var out: Array = []
+	if _loot_mode == "corpse":
+		if _loot_corpse != null and is_instance_valid(_loot_corpse):
+			for e in _loot_corpse.corpse_loot:
+				out.append({"id": String(e["id"]), "n": int(e["n"])})
+	elif _loot_mode == "ground":
+		for p in _loot_pickups:
+			if p != null and is_instance_valid(p) and not p.is_queued_for_deletion():
+				out.append({"id": String(p.id), "n": int(p.n), "ref": p})
+	return out
+
+
+func _close_other_panels() -> void:
+	if hud == null:
 		return
-	var nm := String(Player3D.ITEM_NAMES.get(p.id, p.id))
-	if not player.bag_can_add(p.id, p.n):
-		if hud != null:
-			hud.show_toast("背包满了 — %s 先留在地上" % nm)
-		return
-	player.add_item(p.id, p.n)
-	if _sfx_pick != null and is_instance_valid(_sfx_pick):
-		_sfx_pick.play()
-	if hud != null:
-		hud.push_pickup("+拾取：%s×%d" % [nm, p.n], _loot_col(p.id))
-	FX3D.spawn_number(self, player.global_position + Vector3(0.0, 2.05, 0.0), "+拾取：%s×%d" % [nm, p.n], _loot_col(p.id), hud.font if hud != null else null, 44)
-	player.add_prof("gather", 6)
-	player.add_noise(float(Player3D.NOISE_GAIN["loot"]))
-	_ground_pickups.erase(p)
-	p.queue_free()
-	_clear_interact()
-	if _normal_play:
-		save_now("", true)
+	if hud.bag_open:
+		hud.close_bag()
+	if hud.attr_open:
+		hud.close_attr()
+	if hud.station_open:
+		hud.close_station()
+	if hud.build_open and build_sys != null:
+		build_sys.close_build()
 
 
-## v0.86 照《明日之后》口径：尸体摆在那里，走近按主键直接搜尸把东西拿进背包（不弹面板）；背包满就先留在尸体里，下次再来拿
-func _loot_corpse(z: Node) -> void:
-	if z == null or not is_instance_valid(z) or not z.dead:
+## v0.86 照《明日之后》：走近按主键「搜尸」→ 打开拾取窗口，先看清尸体里有哪些物品，再逐件点拿 / 全部拾取
+func _open_loot_corpse(z: Node) -> void:
+	if z == null or not is_instance_valid(z) or not z.dead or hud == null:
 		return
 	if z.corpse_loot.size() <= 0:
-		if hud != null:
-			hud.show_toast("尸体里没什么可拿的了")
+		hud.show_toast("尸体里没什么可拿的了")
 		z.set_corpse_highlight(false)
 		return
-	var took_any := false
-	var full_nm := ""
-	var guard := 0
-	while z.corpse_loot.size() > 0 and guard < 32:
-		guard += 1
-		var e: Dictionary = z.corpse_loot[0]
-		var id := String(e["id"])
-		var n := int(e["n"])
-		var nm := String(Player3D.ITEM_NAMES.get(id, id))
-		if not player.bag_can_add(id, n):
-			full_nm = nm
-			break
-		player.add_item(id, n)
-		z.corpse_loot.remove_at(0)
-		if _sfx_pick != null and is_instance_valid(_sfx_pick):
-			_sfx_pick.play()
-		if hud != null:
-			hud.push_pickup("+拿取：%s×%d" % [nm, n], _loot_col(id))
-			FX3D.spawn_number(self, player.global_position + Vector3(0.0, 2.05 + 0.36 * float(guard - 1), 0.0), "+拿取：%s×%d" % [nm, n], _loot_col(id), hud.font, 44)
-		player.add_prof("gather", 6)
-		took_any = true
-	if full_nm != "":
-		if hud != null:
-			hud.show_toast("背包满了 — %s 先留在尸体里" % full_nm)
-	elif z.corpse_loot.is_empty():
-		if hud != null and took_any:
-			hud.show_toast("搜完了：尸体空了")
-		z.set_corpse_highlight(false)
+	_close_other_panels()
+	_loot_mode = "corpse"
+	_loot_corpse = z
+	_loot_pickups.clear()
+	_loot_seq = 0
+	z.set_corpse_highlight(false)
+	hud.open_loot(_loot_entries(), z.corpse_kind_title())
 	_clear_interact()
-	if took_any and _normal_play:
+
+
+## 走近按主键「拾取」→ 打开拾取窗口，列出附近地上的物资（一件/一箱散落的一簇），点哪件拿哪件
+func _open_loot_ground(p: Node3D) -> void:
+	if p == null or not is_instance_valid(p) or p.is_queued_for_deletion() or hud == null:
+		return
+	_close_other_panels()
+	var cluster: Array = []
+	for gp in _ground_pickups:
+		if gp == null or not is_instance_valid(gp) or gp.is_queued_for_deletion():
+			continue
+		var d := Vector2(gp.global_position.x - p.global_position.x, gp.global_position.z - p.global_position.z).length()
+		if d <= 1.45:
+			cluster.append(gp)
+	if cluster.is_empty():
+		return
+	cluster.sort_custom(func(a, b) -> bool:
+		var da := Vector2(a.global_position.x - p.global_position.x, a.global_position.z - p.global_position.z).length()
+		var db := Vector2(b.global_position.x - p.global_position.x, b.global_position.z - p.global_position.z).length()
+		return da < db)
+	if cluster.size() > 8:
+		cluster.resize(8)
+	_loot_mode = "ground"
+	_loot_corpse = null
+	_loot_pickups = cluster
+	_loot_seq = 0
+	for gp in _ground_pickups:
+		if gp != null and is_instance_valid(gp):
+			gp.set_highlight(false)
+	hud.open_loot(_loot_entries(), "地上的物资")
+	_clear_interact()
+
+
+func _close_loot_window(save: bool = false) -> void:
+	if hud != null and hud.loot_open:
+		hud.close_loot()
+	_loot_mode = ""
+	_loot_corpse = null
+	_loot_pickups.clear()
+	if save and _normal_play:
 		save_now("", true)
+
+
+func _loot_take(i: int) -> bool:
+	if hud == null or not hud.loot_open:
+		return false
+	var es := _loot_entries()
+	if i < 0 or i >= es.size():
+		return false
+	var e: Dictionary = es[i]
+	var id := String(e["id"])
+	var n := int(e["n"])
+	var nm := String(Player3D.ITEM_NAMES.get(id, id))
+	var place := "尸体里" if _loot_mode == "corpse" else "地上"
+	if not player.bag_can_add(id, n):
+		hud.loot_set_feedback("背包满了 — %s 先留在%s" % [nm, place], false)
+		return false
+	player.add_item(id, n)
+	_loot_seq += 1
+	if _sfx_pick != null and is_instance_valid(_sfx_pick):
+		_sfx_pick.play()
+	var verb := "拿取" if _loot_mode == "corpse" else "拾取"
+	hud.push_pickup("+%s：%s×%d" % [verb, nm, n], _loot_col(id))
+	FX3D.spawn_number(self, player.global_position + Vector3(0.0, 2.05 + 0.30 * float((_loot_seq - 1) % 6), 0.0), "+%s：%s×%d" % [verb, nm, n], _loot_col(id), hud.font, 40)
+	player.add_prof("gather", 6)
+	if _loot_mode == "corpse":
+		if _loot_corpse != null and is_instance_valid(_loot_corpse):
+			_loot_corpse.corpse_loot.remove_at(i)
+	else:
+		var p = e.get("ref", null)
+		if p != null and is_instance_valid(p):
+			_ground_pickups.erase(p)
+			_loot_pickups.erase(p)
+			p.queue_free()
+		player.add_noise(float(Player3D.NOISE_GAIN["loot"]))
+	var es2 := _loot_entries()
+	if es2.is_empty():
+		var was_corpse: bool = _loot_mode == "corpse"
+		if was_corpse and _loot_corpse != null and is_instance_valid(_loot_corpse):
+			_loot_corpse.set_corpse_highlight(false)
+		hud.show_toast("搜完了：尸体空了" if was_corpse else "拾取完了")
+		_close_loot_window()
+	else:
+		hud.set_loot_entries(es2)
+	if _normal_play:
+		save_now("", true)
+	return true
+
+
+func _loot_take_all() -> void:
+	if hud == null or not hud.loot_open:
+		return
+	var guard := 0
+	while guard < 40:
+		guard += 1
+		var es := _loot_entries()
+		if es.is_empty():
+			break
+		if not _loot_take(0):
+			break
 
 
 ## v0.86 同步 2D 规范：地面掉落物弹出落地后留在原地（Pickup3D），不再自动飞向角色；走近亮金圈+「拾取 名称×N」小牌，按主键手动拾取
@@ -3565,7 +3663,7 @@ func _open_loot_crate(c: Node3D) -> void:
 
 
 func _update_survival(delta: float) -> void:
-	player.ui_menu_open = hud.bag_open or hud.attr_open or hud.station_open
+	player.ui_menu_open = hud.bag_open or hud.attr_open or hud.station_open or hud.loot_open
 	_update_death(delta)
 	if _normal_play:
 		_update_normal_save(delta)
@@ -3592,7 +3690,7 @@ func _update_survival(delta: float) -> void:
 						_on_hud_action("build_piece:" + String(BuildSysScript.PIECE_ORDER[bki]))
 			if _bkey_just(KEY_SPACE, "space") or _bkey_just(KEY_ENTER, "enter"):
 				_on_hud_action("build_confirm")
-	if hud.bag_open or hud.attr_open:
+	if hud.bag_open or hud.attr_open or hud.loot_open:
 		player.touch_fire = false
 		player.touch_move = Vector2.ZERO
 
@@ -3607,7 +3705,7 @@ func _update_survival(delta: float) -> void:
 	if v_now and not _v_key_was and not player.demo_control:
 		hud.toggle_attr()
 	_v_key_was = v_now
-	if g_now and not _g_key_was and not player.demo_control and not hud.bag_open and not hud.attr_open:
+	if g_now and not _g_key_was and not player.demo_control and not hud.bag_open and not hud.attr_open and not hud.loot_open:
 		if player.start_heal("bandage"):
 			hud.flash_button("bandage", 0.3)
 	_g_key_was = g_now
@@ -3615,7 +3713,7 @@ func _update_survival(delta: float) -> void:
 	# 补给箱自动搜刮：距箱 2.15m 内停稳 → 蹲下翻找 1.3s 开盖；走动/离开/背包/治疗时停翻并回退进度
 	var near_c: Node3D = null
 	var best_d := 2.15
-	var can_search := player.hp > 0.0 and not hud.bag_open and not hud.attr_open and not hud.build_open and not player.is_healing()
+	var can_search := player.hp > 0.0 and not hud.bag_open and not hud.attr_open and not hud.loot_open and not hud.build_open and not player.is_healing()
 	if can_search:
 		for cr in _crates:
 			if cr == null or not is_instance_valid(cr) or cr.looted:
@@ -3714,12 +3812,21 @@ func _run_survival(delta: float) -> void:
 			if dir_c.length() < 0.05:
 				dir_c = Vector3(0.0, 0.0, 1.0)
 			player.global_position = corpse.global_position + dir_c.normalized() * 1.05
-			hud.show_toast("走到尸体旁：右下主键变成「搜尸」")
+			hud.show_toast("走到尸体旁：右下主键变成「搜尸」，按一下看尸体里有什么")
 	if _sv_once("corpse_press", t >= 5.80):
-		# 走近尸体按右下主键 → 直接搜尸拿进背包（不弹面板）
+		# 走近尸体按右下主键 → 打开拾取窗口，先看清丧尸尸体里有哪些东西
 		hud._touch_down(11, hud._fire_c())
 	if _sv_once("corpse_release", t >= 5.94):
 		hud._touch_up(11)
+	if _sv_once("corpse_take_one", t >= 6.02 and hud.loot_open):
+		# 先点第一件（布料）逐件拿取，再看清单点「全部拾取」收尾
+		var c0 := hud._loot_cell_rect(0).get_center()
+		hud._touch_down(12, c0)
+		hud._touch_up(12)
+	if _sv_once("corpse_take_all", t >= 6.24 and hud.loot_open):
+		var ar := hud._loot_all_rect().get_center()
+		hud._touch_down(13, ar)
+		hud._touch_up(13)
 
 	if _sv_once("bandage_btn", t >= 6.25):
 		hud._touch_down(1, hud._bandage_c())
@@ -3741,11 +3848,15 @@ func _run_survival(delta: float) -> void:
 	if _sv_once("joy_up", t >= 17.4):
 		hud._touch_up(2)
 	# v0.86 地面掉落物：补给箱开盖掉在地上的物资不再自动飞包 → 走近亮金圈，按右下主键「拾取」拿一件
-	if _sv_once("pickup_press", t >= 17.30):
+	if _sv_once("pickup_press", t >= 17.26):
 		hud._touch_down(14, hud._fire_c())
-		hud.show_toast("开盖物资落在地上：走近亮金圈，右下主键变「拾取」")
-	if _sv_once("pickup_release", t >= 17.50):
+		hud.show_toast("开盖物资落在地上：走近亮金圈，主键变「拾取」，按一下先看清单")
+	if _sv_once("pickup_release", t >= 17.42):
 		hud._touch_up(14)
+	if _sv_once("pickup_take_all", t >= 18.06 and hud.loot_open):
+		var ar2 := hud._loot_all_rect().get_center()
+		hud._touch_down(15, ar2)
+		hud._touch_up(15)
 
 	if _sv_once("bite_wave", t >= 17.6):
 		_spawn_mob_ring([40.0, 220.0], 2.0, true)
@@ -8183,6 +8294,7 @@ func _on_player_died() -> void:
 			hud.close_attr()
 		if hud.station_open and hud.has_method("close_station"):
 			hud.close_station()
+	_close_loot_window()
 	_clear_interact()
 	_drop_death_bag()
 	_respawn_t = 1.8

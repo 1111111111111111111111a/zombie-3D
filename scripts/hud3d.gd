@@ -89,6 +89,14 @@ var door_prompt := ""
 # —— v0.78 工作台制作面板（照 2D 版《废土孤影》station_ui / 《明日之后》：左配方列表 + 右材料制作 + 底制作队列）——
 const StationData := preload("res://scripts/stations3d.gd")
 var station_open := false
+# —— v0.86 拾取窗口（照《明日之后》搜刮/拾取：小窗口列出尸体/地上物资的图标+名称+数量，点哪件拿哪件，可全部拾取/关闭）——
+var loot_open := false
+var loot_title := ""
+var loot_entries: Array = []      # [{id, n}]
+var loot_feedback := ""
+var loot_feedback_ok := true
+var loot_feedback_t := 0.0
+var loot_flash_i := -1
 var station_kind := "gear"
 var station_sel := 0
 var station_qty := 1
@@ -189,6 +197,10 @@ func _process(delta: float) -> void:
 		_toast_t = maxf(0.0, _toast_t - delta)
 	if station_toast_t > 0.0:
 		station_toast_t = maxf(0.0, station_toast_t - delta)
+	if loot_feedback_t > 0.0:
+		loot_feedback_t = maxf(0.0, loot_feedback_t - delta)
+		if loot_feedback_t <= 0.0:
+			loot_feedback = ""
 	for k in _flash.keys():
 		_flash[k] = float(_flash[k]) - delta
 		if float(_flash[k]) <= 0.0:
@@ -273,6 +285,8 @@ func _build_close_rect() -> Rect2:
 	return Rect2(328.0, _h - 268.0, 42.0, 38.0)
 
 func _touch_down(idx: int, pos: Vector2) -> bool:
+	if loot_open:
+		return _loot_click(pos)
 	if station_open:
 		return _station_click(pos)
 	if attr_open:
@@ -392,7 +406,7 @@ func _input(event: InputEvent) -> void:
 		else:
 			_touch_up(event.index)
 	elif event is InputEventScreenDrag:
-		if bag_open or attr_open or station_open:
+		if bag_open or attr_open or station_open or loot_open:
 			get_viewport().set_input_as_handled()
 			return
 		if event.index == _joy_id:
@@ -500,6 +514,8 @@ func _on_draw() -> void:
 		_draw_attr_panel(c)
 	if station_open:
 		_draw_station_panel(c)
+	if loot_open:
+		_draw_loot_panel(c)
 	if build_open:
 		_draw_build_bar(c)
 	c.draw_string(font, Vector2(338.0, _h - 2.0), "键盘：WASD 移动  1 主武器  2 副武器  R 换弹  U 建造  F 开关门  空格 攻击/建造确认  C 蹲  B 背包  V 属性  G 绷带", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.94, 0.93, 0.88, 0.46))
@@ -2485,6 +2501,122 @@ func _draw_cell_icon(c: Control, k: String, p: Vector2, sc: float, col: Color) -
 		_draw_weapon_icon(c, k, p, sc, col)
 	else:
 		_draw_surv_icon(c, k, p, sc)
+
+
+# ———————————————— v0.86 拾取窗口（明日之后式：尸体/地上物资的小窗口列表，看得到有哪些东西再逐件拿） ————————————————
+func _loot_panel_rect() -> Rect2:
+	return Rect2(_w * 0.5 - 240.0, _h * 0.5 - 186.0, 480.0, 372.0)
+
+func _loot_cell_rect(i: int) -> Rect2:
+	var pr := _loot_panel_rect()
+	return Rect2(pr.position.x + 24.0 + float(i % 4) * 108.0, pr.position.y + 64.0 + float(i / 4) * 108.0, 100.0, 100.0)
+
+func _loot_all_rect() -> Rect2:
+	var pr := _loot_panel_rect()
+	return Rect2(pr.position.x + 24.0, pr.position.y + 312.0, 150.0, 44.0)
+
+func _loot_close_rect() -> Rect2:
+	var pr := _loot_panel_rect()
+	return Rect2(pr.position.x + pr.size.x - 120.0, pr.position.y + 312.0, 96.0, 44.0)
+
+
+func open_loot(entries: Array, title: String) -> void:
+	loot_open = true
+	loot_entries = entries
+	loot_title = title
+	loot_feedback = ""
+	loot_feedback_t = 0.0
+	loot_flash_i = -1
+	if canvas != null:
+		canvas.queue_redraw()
+
+
+func set_loot_entries(entries: Array) -> void:
+	loot_entries = entries
+	loot_feedback = ""
+	loot_feedback_t = 0.0
+	if canvas != null:
+		canvas.queue_redraw()
+
+
+func close_loot() -> void:
+	loot_open = false
+	loot_entries = []
+	loot_title = ""
+	loot_feedback = ""
+	loot_feedback_t = 0.0
+	loot_flash_i = -1
+
+
+func loot_set_feedback(text: String, ok: bool) -> void:
+	loot_feedback = text
+	loot_feedback_ok = ok
+	loot_feedback_t = 2.6
+
+
+func _loot_click(pos: Vector2) -> bool:
+	for i in mini(loot_entries.size(), 8):
+		if _loot_cell_rect(i).has_point(pos):
+			loot_flash_i = i
+			flash_button("loot_take", 0.2)
+			trigger_ui("loot_take:%d" % i)
+			return true
+	if _loot_all_rect().has_point(pos):
+		flash_button("loot_all", 0.2)
+		trigger_ui("loot_take_all")
+		return true
+	if _loot_close_rect().has_point(pos):
+		trigger_ui("loot_close")
+		return true
+	return true   # 模态：吞掉窗口外点击，锁住角色操作
+
+
+func _draw_loot_panel(c: Control) -> void:
+	c.draw_rect(Rect2(0.0, 0.0, _w, _h), Color(0.02, 0.025, 0.02, 0.34))
+	var pr := _loot_panel_rect()
+	c.draw_style_box(_sb_panel, pr)
+	# 标题条（暗底金字）+ 右上背包容量
+	var tb := Rect2(pr.position.x + 2.0, pr.position.y + 2.0, pr.size.x - 4.0, 48.0)
+	c.draw_rect(tb, Color(0.12, 0.10, 0.07, 0.96), true)
+	_draw_outlined(c, Vector2(tb.position.x + 22.0, tb.position.y + 34.0), "拾取 · %s" % loot_title, 24, Color(0.99, 0.86, 0.50), HORIZONTAL_ALIGNMENT_LEFT, -1, 5)
+	var used: int = player.bag_used_slots() if player != null else 0
+	var cap: int = Player3D.BAG_CAPACITY
+	_draw_outlined(c, Vector2(tb.position.x, tb.position.y + 32.0), "背包 %d/%d" % [used, cap], 16, Color(1.0, 0.58, 0.46) if used >= cap else Color(0.92, 0.90, 0.80), HORIZONTAL_ALIGNMENT_RIGHT, tb.size.x - 22.0, 4)
+	# 物品格（图标 + 名称 + ×数量，点哪件拿哪件）
+	var n_draw := mini(loot_entries.size(), 8)
+	for i in n_draw:
+		var e: Dictionary = loot_entries[i]
+		var id := String(e.get("id", ""))
+		var cnt := int(e.get("n", 0))
+		var def: Dictionary = Player3D.BAG_ITEM_DEFS.get(id, {})
+		var q := int(def.get("q", 0))
+		var r := _loot_cell_rect(i)
+		c.draw_style_box(_bag_cell_sb(q), r)
+		c.draw_rect(Rect2(r.position.x + 8.0, r.position.y + r.size.y - 9.0, r.size.x - 16.0, 3.0), BAG_Q_COLORS[clampi(q, 0, BAG_Q_COLORS.size() - 1)])
+		_draw_bag_item_icon(c, id, r.position + Vector2(50.0, 38.0), 1.12)
+		_draw_outlined(c, Vector2(r.position.x, r.position.y + 18.0), "×%d" % cnt, 15, Color(0.98, 0.95, 0.86), HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 8.0, 3)
+		_draw_outlined(c, Vector2(r.position.x, r.position.y + r.size.y - 10.0), String(Player3D.ITEM_NAMES.get(id, id)), 14, Color(0.98, 0.95, 0.86), HORIZONTAL_ALIGNMENT_CENTER, r.size.x, 3)
+		if loot_flash_i == i and _flash.has("loot_take"):
+			c.draw_rect(r.grow(1.5), Color(1.0, 0.90, 0.45, 0.75), false, 3.0)
+	if n_draw == 0:
+		_draw_outlined(c, Vector2(pr.position.x, pr.position.y + 150.0), "这里已经空了", 21, Color(0.78, 0.80, 0.74), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, 4)
+	if loot_entries.size() > 8:
+		_draw_outlined(c, Vector2(pr.position.x, pr.position.y + 276.0), "还有 %d 件放不下，先拿前面的" % (loot_entries.size() - 8), 13, Color(1.0, 0.72, 0.50), HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, 3)
+	# 反馈行（背包满了 — XX 先留在这里）
+	if loot_feedback != "" and loot_feedback_t > 0.0:
+		var fcol := Color(1.0, 0.86, 0.50) if loot_feedback_ok else Color(1.0, 0.60, 0.44)
+		_draw_outlined(c, Vector2(pr.position.x, pr.position.y + 300.0), loot_feedback, 17, fcol, HORIZONTAL_ALIGNMENT_CENTER, pr.size.x, 4)
+	# 底部：左「全部拾取」绿按钮，右「关闭」，中间操作提示
+	var ar := _loot_all_rect()
+	var has_any: bool = not loot_entries.is_empty()
+	c.draw_style_box(_sb_btn_ok if has_any else _sb_btn_dim, ar)
+	if _flash.has("loot_all"):
+		c.draw_rect(ar.grow(2.0), Color(0.55, 1.0, 0.60, 0.35), false, 3.0)
+	_draw_outlined(c, Vector2(ar.position.x, ar.position.y + 29.0), "全部拾取", 19, Color(0.92, 1.0, 0.92) if has_any else Color(0.62, 0.64, 0.60), HORIZONTAL_ALIGNMENT_CENTER, ar.size.x, 4)
+	var cr2 := _loot_close_rect()
+	c.draw_style_box(_sb_btn_dim, cr2)
+	_draw_outlined(c, Vector2(cr2.position.x, cr2.position.y + 29.0), "关闭", 19, Color(1.0, 0.88, 0.66), HORIZONTAL_ALIGNMENT_CENTER, cr2.size.x, 4)
+	_draw_outlined(c, Vector2(pr.position.x + 176.0, pr.position.y + 338.0), "点物品逐件拿取 · 或全部拾取", 12, Color(0.72, 0.76, 0.70), HORIZONTAL_ALIGNMENT_CENTER, 182.0, 3)
 
 
 func _draw_station_panel(c: Control) -> void:
