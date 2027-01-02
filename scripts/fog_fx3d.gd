@@ -1,140 +1,113 @@
 class_name FogFx3D
 extends Node3D
-## v0.88.1 迷雾可见化（对标《僵尸毁灭工程》那种明显浓雾）：
-##   ① 屏幕雾层（CanvasLayer 0，调色层之上、HUD 之下）：漂移雾团 + 四周雾墙，整屏发灰发白；
-##   ② 世界空间雾席：5 大片水平贴地雾团，世界坐标锚定噪声缓慢漂移，跟焦点格子吸附、随镜头移动无缝铺满视野。
-## 雾档：0 已驱雾家园（无雾）/ 2 雾线（明显）/ 3 浓雾（很浓）。
+## v0.88.2 迷雾可见化（有边缘的雾团，对标《僵尸毁灭工程》那种看得出来边界的雾）：
+##   · 不再用整屏 2D 雾罩（进区域就满屏白雾是错的）
+##   · 改为 3 层世界空间贴地雾场平面（y=0.7/1.6/2.6，depth_test_disabled 压在场景之上），
+##     由 shaders/fog_field.gdshader 按世界坐标噪声生成一片片有软边的雾团：
+##       雾线——雾团稀疏、空隙多，靠近雾团边缘才看得到白雾，走进去才置身雾中；
+##       浓雾——雾团更密更厚；
+##       开局家园是一整团有边界的雾（campfire_lit=0），点燃篝火后家园圈内清空（软边过渡）。
+##   · 夜色环境深度雾只保留基础薄雾，不再整屏发白。
 
-const SCREEN_DENSITY := [0.0, 0.0, 0.40, 0.54]
-const SHEET_ALPHA := [0.0, 0.0, 0.34, 0.44]
-const SHEET_CELL := 34.0
-const SHEET_SIZE := 38.0
+const LAYER_Y := [0.70, 1.60, 2.60]
+const LAYER_W := [0.72, 0.62, 0.52]
+const ALPHA_FOGLINE := 0.58
+const ALPHA_DENSE := 0.74
+const HOME_C := Vector2(0.0, -6.0)
+const HOME_R := 18.0
+const DEMO_BANK_C := Vector2(20.0, 1.5)
+const DEMO_BANK_R := 11.5
 
-var _screen_layer: CanvasLayer = null
-var _screen_mat: ShaderMaterial = null
-var _sheets: Array[MeshInstance3D] = []
-var _sheet_mats: Array[ShaderMaterial] = []
-var _sheet_offsets: Array[Vector2] = [Vector2(0, 0), Vector2(-1, -1), Vector2(1, -1), Vector2(-1, 1), Vector2(1, 1)]
-var _sheet_heights: Array[float] = [1.0, 1.6, 2.1, 1.8, 1.3]
-var _cur_screen := 0.0
-var _cur_sheet := 0.0
-var _target_level := 0
-var _focus := Vector3.ZERO
+var _planes: Array[MeshInstance3D] = []
+var _mats: Array[ShaderMaterial] = []
+var _cur_alpha := 0.0
+var _target_alpha := 0.0
+var _home_lit := 0.0
+var _densify := 0.0
 var _active := false
+var mapoverview_active := false
+var _focus := Vector3.ZERO
 
 
 func _ready() -> void:
-	_build_screen()
-	_build_sheets()
+	_build_planes()
 	_apply_visuals(0.0)
 	set_process(true)
 
 
-func _build_screen() -> void:
-	var headless := DisplayServer.get_name() == "headless"
-	_screen_layer = CanvasLayer.new()
-	_screen_layer.name = "FogScreen"
-	_screen_layer.layer = 0     # 与 PostFX 同层、在本节点（晚于 PostFX 加入）之后绘制 → 压在调色层上、HUD(layer 1) 之下
-	add_child(_screen_layer)
-	var rect := ColorRect.new()
-	rect.name = "FogVeil"
-	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	rect.color = Color(1, 1, 1, 1)
-	rect.anchor_left = 0.0
-	rect.anchor_top = 0.0
-	rect.anchor_right = 1.0
-	rect.anchor_bottom = 1.0
-	rect.offset_left = 0.0
-	rect.offset_top = 0.0
-	rect.offset_right = 0.0
-	rect.offset_bottom = 0.0
-	_screen_mat = ShaderMaterial.new()
-	if not headless:
-		_screen_mat.shader = load("res://shaders/fog_screen.gdshader")
-	_screen_mat.set_shader_parameter("density", 0.0)
-	rect.material = _screen_mat
-	_screen_layer.add_child(rect)
-
-
-func _build_sheets() -> void:
+func _build_planes() -> void:
 	var headless := DisplayServer.get_name() == "headless"
 	var shader: Shader = null
 	if not headless:
-		shader = load("res://shaders/fog_sheet.gdshader")
+		shader = load("res://shaders/fog_field.gdshader")
 	var mesh := PlaneMesh.new()
-	mesh.size = Vector2(SHEET_SIZE, SHEET_SIZE)
-	for i in _sheet_offsets.size():
+	mesh.size = Vector2(260.0, 260.0)
+	for i in LAYER_Y.size():
 		var mi := MeshInstance3D.new()
-		mi.name = "FogSheet%d" % i
+		mi.name = "FogField%d" % i
 		mi.mesh = mesh
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.position = Vector3(0.0, LAYER_Y[i], 0.0)
 		var mat := ShaderMaterial.new()
 		if shader != null:
 			mat.shader = shader
-		mat.set_shader_parameter("alpha_scale", 0.0)
+		mat.set_shader_parameter("layer", float(i))
 		mat.set_shader_parameter("seed", float(i) * 1.37 + 0.6)
-		mat.set_shader_parameter("drift_speed", 0.050 + 0.012 * float(i))
+		mat.set_shader_parameter("drift_speed", 0.022 + 0.007 * float(i))
+		mat.set_shader_parameter("home_c", HOME_C)
+		mat.set_shader_parameter("home_r", HOME_R)
+		mat.set_shader_parameter("bank_c", DEMO_BANK_C)
+		mat.set_shader_parameter("bank_r", DEMO_BANK_R)
+		mat.set_shader_parameter("bank_on", 1.0)
+		mat.set_shader_parameter("alpha_scale", 0.0)
 		mi.material_override = mat
 		mi.visible = false
 		add_child(mi)
-		_sheets.append(mi)
-		_sheet_mats.append(mat)
+		_planes.append(mi)
+		_mats.append(mat)
 
 
-func set_state(level: int, focus: Vector3, delta: float, active: bool = true) -> void:
-	_target_level = clampi(level, 0, 3) if active else 0
+func set_state(level: int, home_lit: bool, focus: Vector3, delta: float, active: bool = true) -> void:
 	_active = active
 	_focus = focus
-	if _active:
-		_update_sheet_positions()
+	_home_lit = 1.0 if home_lit else 0.0
+	_densify = 1.0 if (active and level >= 3) else 0.0
+	# 只要不是地图总览，雾场平面就开着（已点篝火时家园圈内会被 clear_m 压成 0，只留圈外的雾团）
+	if not active:
+		_target_alpha = 0.0
+	else:
+		_target_alpha = ALPHA_DENSE if level >= 3 else ALPHA_FOGLINE
 	_apply_visuals(delta)
 
 
-func _update_sheet_positions() -> void:
-	# 按 34m 格子对齐，保证移动镜头时雾席无缝铺满且不抖动
-	var cx: float = round(_focus.x / SHEET_CELL) * SHEET_CELL
-	var cz: float = round(_focus.z / SHEET_CELL) * SHEET_CELL
-	for i in _sheets.size():
-		var off: Vector2 = _sheet_offsets[i]
-		_sheets[i].global_position = Vector3(cx + off.x * SHEET_CELL + float(i) * 3.1, _sheet_heights[i], cz + off.y * SHEET_CELL - float(i) * 2.3)
-
-
 func _apply_visuals(delta: float) -> void:
-	var screen_t: float = SCREEN_DENSITY[_target_level] if _active else 0.0
-	var sheet_t: float = SHEET_ALPHA[_target_level] if _active else 0.0
 	if delta <= 0.0:
-		_cur_screen = screen_t
-		_cur_sheet = sheet_t
+		_cur_alpha = _target_alpha
 	else:
-		var k: float = 1.0 - exp(-2.2 * delta)
-		_cur_screen = lerpf(_cur_screen, screen_t, k)
-		_cur_sheet = lerpf(_cur_sheet, sheet_t, k)
-	if _screen_mat != null:
-		_screen_mat.set_shader_parameter("density", _cur_screen)
-		_screen_mat.set_shader_parameter("fog_color", fog_color_for_level(_target_level))
-	var show_sheets: bool = _active and _cur_sheet > 0.015
-	for i in _sheets.size():
-		_sheet_mats[i].set_shader_parameter("alpha_scale", _cur_sheet)
-		var want: bool = show_sheets and not mapoverview_active
-		if _sheets[i].visible != want:
-			_sheets[i].visible = want
-
-
-var mapoverview_active := false
-
-
-func screen_density() -> float:
-	return _cur_screen
+		var k: float = 1.0 - exp(-2.4 * delta)
+		_cur_alpha = lerpf(_cur_alpha, _target_alpha, k)
+	var show_planes: bool = mapoverview_active == false and (_cur_alpha > 0.01)
+	for i in _planes.size():
+		var mat := _mats[i]
+		mat.set_shader_parameter("home_lit", _home_lit)
+		mat.set_shader_parameter("densify", _densify)
+		mat.set_shader_parameter("alpha_scale", _cur_alpha * float(LAYER_W[i]))
+		if _planes[i].visible != show_planes:
+			_planes[i].visible = show_planes
 
 
 func sheet_alpha() -> float:
-	return _cur_sheet
+	return _cur_alpha
 
 
-func fog_color_for_level(level: int) -> Color:
-	match level:
-		2:
-			return Color(0.78, 0.82, 0.88)
-		3:
-			return Color(0.84, 0.87, 0.92)
-	return Color(0.72, 0.76, 0.84)
+func home_fog_enabled() -> bool:
+	return _home_lit < 0.5
+
+
+func densify() -> float:
+	return _densify
+
+
+func screen_density() -> float:
+	# v0.88.2 起不再使用整屏 2D 雾罩（保留接口给旧测试/调用）
+	return 0.0

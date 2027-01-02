@@ -9180,28 +9180,26 @@ func _apply_fog_env(delta: float) -> void:
 	if fog_fx != null:
 		fog_fx.mapoverview_active = mapoverview_mode
 		var ffocus: Vector3 = player.global_position if player != null else _cam_pos
-		fog_fx.set_state(fog_level_now, ffocus, delta, not mapoverview_mode)
+		fog_fx.set_state(fog_level_now, fog_campfire_lit, ffocus, delta, not mapoverview_mode)
 	if mapoverview_mode:
 		return
-	# v0.88.1 对标《僵尸毁灭工程》明显雾：密度拉高、雾色改成泛灰白的冷雾（不再压成近黑），远处发白、近处有漂移雾团
-	var dens := 0.012
+	# v0.88.2 雾的可见部分交给世界空间雾场平面（一片片有边缘的雾团，见 fog_field.gdshader）；
+	# 环境深度雾只保留夜色基础薄雾，不再随雾档整屏发白（否则进区域就满屏糊白、看不到雾的边缘）
+	var dens := 0.013
 	var col := Color(0.085, 0.100, 0.130)
 	match fog_level_now:
-		1:
-			dens = 0.018
-			col = Color(0.22, 0.26, 0.32)
 		2:
-			dens = 0.032
-			col = Color(0.32, 0.37, 0.45)
+			dens = 0.015
+			col = Color(0.100, 0.120, 0.160)
 		3:
-			dens = 0.052
-			col = Color(0.42, 0.48, 0.57)
+			dens = 0.019
+			col = Color(0.125, 0.145, 0.190)
 	var k: float = 1.0 if delta <= 0.0 else (1.0 - exp(-2.6 * delta))
 	_env.fog_enabled = true
 	_env.fog_density = lerpf(_env.fog_density, dens, k)
 	_env.fog_light_color = _env.fog_light_color.lerp(col, k)
-	_env.fog_light_energy = lerpf(_env.fog_light_energy, 1.0 if fog_level_now < 2 else 1.2, k)
-	_env.fog_sky_affect = lerpf(_env.fog_sky_affect, 0.55 if fog_level_now < 2 else 0.85, k)
+	_env.fog_light_energy = lerpf(_env.fog_light_energy, 1.0, k)
+	_env.fog_sky_affect = lerpf(_env.fog_sky_affect, 0.55, k)
 
 
 func _update_fire_prompt() -> void:
@@ -9278,7 +9276,7 @@ func _run_fog_test() -> void:
 	player.global_position = Vector3(-3.0, 0.0, 1.8)
 	_tick_fog(0.0)
 	check.call("home_fog_initial", fog_level_now == 2 and not fog_campfire_lit)
-	check.call("fog_visual_visible", fog_fx != null and fog_fx.screen_density() > 0.35 and fog_fx.sheet_alpha() > 0.3)
+	check.call("fog_visual_visible", fog_fx != null and fog_fx.home_fog_enabled() and fog_fx.sheet_alpha() > 0.5)
 	player.fog_sick = 0.0
 	_tick_fog(1.0)
 	check.call("home_fog_rate", absf(player.fog_sick - 1.1) < 0.08)
@@ -9309,7 +9307,7 @@ func _run_fog_test() -> void:
 	hud._touch_up(1)
 	_tick_fog(0.0)
 	check.call("hud_light_fire_clears_home", bool(fp.campfire_lit) and fog_campfire_lit and fog_level_now == 0 and hud.fire_prompt == "")
-	check.call("fog_visual_clears_home", fog_fx != null and fog_fx.screen_density() < 0.01 and fog_fx.sheet_alpha() < 0.01)
+	check.call("fog_visual_clears_home", fog_fx != null and not fog_fx.home_fog_enabled() and fog_fx.screen_density() < 0.01)
 	fog_hint_stage = 0
 
 	# 5) 已驱雾家园里雾症缓慢退（-1.4/s）
@@ -9328,7 +9326,7 @@ func _run_fog_test() -> void:
 	player.global_position = Vector3(30.0, 0.0, 4.0)
 	_tick_fog(0.0)
 	check.call("far_is_dense_fog", fog_level_now == 3)
-	check.call("fog_visual_denser_in_deep", fog_fx != null and fog_fx.screen_density() > 0.5 and fog_fx.sheet_alpha() > 0.4)
+	check.call("fog_visual_denser_in_deep", fog_fx != null and fog_fx.densify() > 0.5 and fog_fx.sheet_alpha() > 0.7)
 	player.fog_sick = 0.0
 	_tick_fog(1.0)
 	check.call("dense_rate", absf(player.fog_sick - 2.2) < 0.1)
